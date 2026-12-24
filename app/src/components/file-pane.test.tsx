@@ -117,7 +117,7 @@ vi.mock("@/hooks/use-web-scrollbar-style", () => ({
 }));
 
 vi.mock("@/styles/markdown-styles", () => ({
-  createMarkdownStyles: () => ({}),
+  createMarkdownFileStyles: () => ({}),
 }));
 
 vi.mock("@/attachments/use-attachment-preview-url", () => ({
@@ -140,7 +140,7 @@ function renderFilePane(filePath: string, onNewAgent = vi.fn(), onNewTmux = vi.f
   return { ...result, onNewAgent, onNewTmux, queryClient };
 }
 
-describe("FilePane markdown agent action", () => {
+describe("FilePane markdown preview", () => {
   afterEach(() => {
     cleanup();
   });
@@ -156,6 +156,21 @@ describe("FilePane markdown agent action", () => {
         modifiedAt: 1,
       },
     });
+  });
+
+  it("renders the body without OKF metadata and keeps the full file in the cache", async () => {
+    const content = "---\ntitle: Internal title\ntype: Guide\ntags: [demo]\n---\n# Guide";
+    exploreFileSystemMock.mockResolvedValueOnce({
+      file: { kind: "text", path: "docs/guide.md", content, size: content.length, modifiedAt: 1 },
+    });
+    const { queryClient } = renderFilePane("docs/guide.md");
+
+    await screen.findByTestId("markdown-refresh");
+    expect(screen.getByTestId("workspace-file-pane").textContent).not.toContain("Internal title");
+    expect(screen.getByText("# Guide")).toBeTruthy();
+    const cached = queryClient.getQueryData(["workspaceFile", "server", "/repo", "docs/guide.md"]);
+    expect(cached).toMatchObject({ file: { content } });
+    queryClient.clear();
   });
 
   it("opens a new agent with the previewed markdown file", async () => {

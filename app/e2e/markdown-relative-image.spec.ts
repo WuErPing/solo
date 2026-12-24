@@ -34,14 +34,27 @@ test.beforeAll(async () => {
       {
         path: "docs/guide.md",
         content: [
+          "---",
+          "type: Guide",
+          "title: Hidden metadata",
+          "---",
           "# Guide",
+          "",
+          "| 名称 | [参考资料](https://example.org/docs) |",
+          "| --- | --- |",
+          "| 入门 | 参见 [使用说明](./指南.md) 和 [**官网**](https://example.org) |",
+          "| 其他 | [外部路径](../../outside.md) |",
           "",
           `![Architecture](imgs/architecture.svg)`,
           "",
           "![Missing Diagram](imgs/does-not-exist.svg)",
           "",
+          "~~~yaml",
+          "type: Visible sample",
+          "~~~",
         ].join("\n"),
       },
+      { path: "docs/指南.md", content: "# 本地文档" },
       { path: "docs/imgs/architecture.svg", content: SVG_SOURCE },
     ],
   });
@@ -65,6 +78,37 @@ async function openGuide(page: Parameters<typeof gotoWorkspace>[0]): Promise<voi
   await openFileFromExplorer(page, "guide.md");
   await expectFileTabOpen(page, "docs/guide.md");
 }
+
+test("hides OKF metadata and preserves YAML examples in the Markdown body", async ({ page }) => {
+  await openGuide(page);
+
+  const pane = page.getByTestId("workspace-file-pane");
+  await expect(pane).toContainText("Guide");
+  await expect(pane).toContainText("Visible sample");
+  await expect(pane).not.toContainText("Hidden metadata");
+});
+
+test("renders links in table headers and cells and opens relative files in the workspace", async ({ page }) => {
+  await openGuide(page);
+  const pane = page.getByTestId("workspace-file-pane");
+  await expect(pane).toContainText("参见 使用说明 和 官网");
+  await expect(pane.getByText("外部路径", { exact: true })).toHaveCSS("text-decoration-line", "none");
+  await expect(pane.getByRole("link", { name: "参考资料" })).toHaveAttribute(
+    "href",
+    "https://example.org/docs",
+  );
+  await expect(pane.getByRole("link", { name: "官网" })).toHaveAttribute(
+    "href",
+    "https://example.org",
+  );
+  await expect(pane.getByText("使用说明", { exact: true })).toHaveCSS(
+    "text-decoration-line",
+    "underline",
+  );
+  await pane.getByRole("link", { name: "使用说明" }).click();
+  await expectFileTabOpen(page, "docs/指南.md");
+  await expect(page.getByText("本地文档", { exact: true })).toBeVisible();
+});
 
 test.describe("Markdown relative images", () => {
   test("renders an imported SVG and opens the fullscreen viewer", async ({ page }) => {

@@ -5,6 +5,7 @@ import invariant from "tiny-invariant";
 import { FilePane } from "@/components/file-pane";
 import { NewTmuxAgentPicker } from "@/components/new-tmux-agent-picker";
 import { usePaneContext } from "@/panels/pane-context";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import type { PanelRegistration } from "@/panels/panel-registry";
 import { useWorkspaceExecutionAuthority } from "@/stores/session-store-hooks";
 
@@ -27,7 +28,8 @@ function useFilePanelDescriptor(target: { kind: "file"; path: string }) {
 }
 
 function FilePanel() {
-  const { serverId, workspaceId, target, openDraftForFile } = usePaneContext();
+  const { serverId, workspaceId, target, openDraftForFile, openFileInWorkspace } = usePaneContext();
+  const handleOpenFile = useStableEvent(openFileInWorkspace);
   const workspaceAuthority = useWorkspaceExecutionAuthority(serverId, workspaceId);
   const workspaceDirectory = workspaceAuthority?.ok
     ? workspaceAuthority.authority.workspaceDirectory
@@ -55,6 +57,7 @@ function FilePanel() {
         serverId={serverId}
         workspaceRoot={workspaceDirectory}
         filePath={target.path}
+        onOpenFile={handleOpenFile}
         onNewAgent={openDraftForFile}
         onNewTmux={handleNewTmux}
       />

@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { createMarkdownStyles } from "./markdown-styles";
-import { darkTheme } from "./theme";
+import { createMarkdownFileStyles, createMarkdownStyles } from "./markdown-styles";
+import { darkTheme, lightTheme } from "./theme";
+
+describe("createMarkdownFileStyles", () => {
+  it.each([lightTheme, darkTheme])("keeps the link color on text and inline code inside cells", (theme) => {
+    const styles = createMarkdownFileStyles(theme);
+    for (const cell of [styles.th, styles.td]) {
+      for (const leaf of [styles.text, styles.code_inline]) {
+        expect({ ...cell, ...styles.link, ...leaf }).toMatchObject({
+          color: theme.colors.accentBright,
+          textDecorationLine: "underline",
+        });
+        expect({ ...cell, ...leaf }.color).toBe(theme.colors.foreground);
+      }
+    }
+  });
+});
 
 describe("createMarkdownStyles", () => {
   it("applies shrink-and-wrap constraints to long markdown text and links", () => {

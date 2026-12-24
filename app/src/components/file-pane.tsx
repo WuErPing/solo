@@ -28,6 +28,7 @@ import { lineNumberGutterWidth } from "@/components/code-insets";
 import { isRenderedMarkdownFile } from "@/components/file-pane-render-mode";
 import { FilePreviewScrollView } from "@/components/file-preview-scroll-view";
 import { MarkdownFileImage, isWorkspaceImageReference } from "@/components/markdown-file-image";
+import { MarkdownFileLink } from "@/components/markdown-file-link";
 import { MermaidPreview } from "@/components/mermaid-preview";
 import { PlantUmlPreview } from "@/components/plantuml-preview";
 import { MathText } from "@/components/math-text";
@@ -39,8 +40,9 @@ import {
 import { SvgPreview } from "@/components/svg-preview";
 import { isSvgContent } from "@/components/svg-preview-utils";
 import { isWeb } from "@/constants/platform";
-import { createMarkdownStyles } from "@/styles/markdown-styles";
+import { createMarkdownFileStyles } from "@/styles/markdown-styles";
 import { MermaidSvgServiceHost } from "@/components/mermaid-svg-service";
+import { stripOkfFrontmatter } from "@/utils/strip-okf-frontmatter";
 import { splitMarkdownBlocks } from "@/utils/split-markdown-blocks";
 import { chunkMarkdownBlocks } from "@/utils/chunk-markdown-blocks";
 import { perfLog, perfNow } from "@/utils/perf-log";
@@ -49,17 +51,21 @@ import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-ur
 import { persistAttachmentFromBase64 } from "@/attachments/service";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
 
-interface FilePreviewBodyProps {
+interface FilePaneProps {
+  filePath: string;
+  serverId: string;
+  workspaceRoot: string;
+  onOpenFile?: (filePath: string) => void;
+  onNewAgent?: (filePath: string) => void;
+  onNewTmux?: (filePath: string) => void;
+}
+
+interface FilePreviewBodyProps extends FilePaneProps {
   preview: ExplorerFile | null;
   isLoading: boolean;
   showDesktopWebScrollbar: boolean;
   isMobile: boolean;
-  filePath: string;
   imagePreviewUri: string | null;
-  serverId: string;
-  workspaceRoot: string;
-  onNewAgent?: (filePath: string) => void;
-  onNewTmux?: (filePath: string) => void;
   onRefresh?: () => void;
 }
 
@@ -116,7 +122,7 @@ interface MemoizedMarkdownBlockProps {
   text: string;
   rules: RenderRules;
   parser: MarkdownIt;
-  style: ReturnType<typeof createMarkdownStyles>;
+  style: ReturnType<typeof createMarkdownFileStyles>;
 }
 
 const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
@@ -133,16 +139,11 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
 });
 
 interface MarkdownFilePreviewProps
-  extends Pick<
+  extends FilePaneProps, Pick<
     React.ComponentProps<typeof FilePreviewScrollView>,
     "scrollRef" | "scrollbar" | "pagerEnabled" | "showsVerticalScrollIndicator"
   > {
   content: string;
-  serverId: string;
-  filePath: string;
-  workspaceRoot: string;
-  onNewAgent?: (filePath: string) => void;
-  onNewTmux?: (filePath: string) => void;
   onRefresh?: () => void;
 }
 
@@ -155,10 +156,11 @@ interface MarkdownFilePreviewProps
  * A single shared service renders every mermaid diagram to SVG.
  */
 function MarkdownFilePreview({
-  content,
+  content: source,
   serverId,
   filePath,
   workspaceRoot,
+  onOpenFile,
   onNewAgent,
   onNewTmux,
   onRefresh,
@@ -167,6 +169,7 @@ function MarkdownFilePreview({
   pagerEnabled,
   showsVerticalScrollIndicator,
 }: MarkdownFilePreviewProps) {
+  const content = useMemo(() => stripOkfFrontmatter(source), [source]);
   const { theme } = useUnistyles();
   const isDark = theme.colorScheme === "dark";
   // Select mode (native only): swaps the text-carrying rules for selectable
@@ -181,7 +184,7 @@ function MarkdownFilePreview({
   // new height. Resolve the stable registered theme instead; `useUnistyles()`
   // above still subscribes this component to real theme changes.
   const stableTheme = UnistylesRuntime.getTheme();
-  const markdownStyles = useMemo(() => createMarkdownStyles(stableTheme), [stableTheme]);
+  const markdownStyles = useMemo(() => createMarkdownFileStyles(stableTheme), [stableTheme]);
   const markdownParser = useMemo(
     () => MarkdownIt({ typographer: true, linkify: true }).use(mathPlugin),
     [],
@@ -189,6 +192,19 @@ function MarkdownFilePreview({
   const markdownRules = useMemo(
     () => ({
       ...(selectMode ? createSelectableMarkdownTextRules() : null),
+      link: (node: ASTNode, children: React.ReactNode[]) => (
+        <MarkdownFileLink
+          key={node.key}
+          node={node}
+          filePath={filePath}
+          workspaceRoot={workspaceRoot}
+          onOpenFile={onOpenFile}
+          style={markdownStyles.link}
+          textColor={markdownStyles.body.color}
+        >
+          {children}
+        </MarkdownFileLink>
+      ),
       fence: (
         node: ASTNode,
         children: React.ReactNode[],
@@ -270,7 +286,7 @@ function MarkdownFilePreview({
         <MathText key={node.key} tex={node.content} display isDark={isDark} />
       ),
     }),
-    [isDark, selectMode, serverId, workspaceRoot, filePath],
+    [isDark, selectMode, serverId, workspaceRoot, filePath, onOpenFile, markdownStyles],
   );
 
   const markdownBlocks = useMemo(() => {
@@ -425,6 +441,7 @@ function FilePreviewBody({
   imagePreviewUri,
   serverId,
   workspaceRoot,
+  onOpenFile,
   onNewAgent,
   onNewTmux,
   onRefresh,
@@ -486,6 +503,7 @@ function FilePreviewBody({
           serverId={serverId}
           filePath={filePath}
           workspaceRoot={workspaceRoot}
+          onOpenFile={onOpenFile}
           onNewAgent={onNewAgent}
           onNewTmux={onNewTmux}
           onRefresh={onRefresh}
@@ -595,15 +613,10 @@ export function FilePane({
   serverId,
   workspaceRoot,
   filePath,
+  onOpenFile,
   onNewAgent,
   onNewTmux,
-}: {
-  serverId: string;
-  workspaceRoot: string;
-  filePath: string;
-  onNewAgent?: (filePath: string) => void;
-  onNewTmux?: (filePath: string) => void;
-}) {
+}: FilePaneProps) {
   const isMobile = useIsCompactFormFactor();
   const showDesktopWebScrollbar = isWeb && !isMobile;
 
@@ -652,6 +665,7 @@ export function FilePane({
         imagePreviewUri={imagePreviewUri}
         serverId={serverId}
         workspaceRoot={normalizedWorkspaceRoot}
+        onOpenFile={onOpenFile}
         onNewAgent={onNewAgent}
         onNewTmux={onNewTmux}
         onRefresh={() => {

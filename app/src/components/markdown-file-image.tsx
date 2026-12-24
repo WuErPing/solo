@@ -13,7 +13,7 @@ import FitImage from "react-native-fit-image";
 import { Maximize2 } from "lucide-react-native";
 import { Buffer } from "buffer";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
-import { isAbsolutePath } from "@/utils/path";
+import { resolveMarkdownFilePath } from "@/utils/markdown-file-path";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBase64 } from "@/attachments/service";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
@@ -22,90 +22,9 @@ import { DiagramLightbox } from "./diagram-lightbox";
 import { fitScale } from "./math-svg";
 import { parseSvgDocument, type SvgDocument } from "./svg-document";
 
+export { resolveMarkdownFilePath as resolveMarkdownImagePath };
+
 const SVG_MIME_TYPE = "image/svg+xml";
-
-function toWorkspaceRelative(path: string, workspaceRoot: string): string | null {
-  const normalized = path.trim().replace(/\\/g, "/");
-  if (!normalized) {
-    return null;
-  }
-  if (!isAbsolutePath(normalized)) {
-    return normalized.replace(/^\/+/, "");
-  }
-  const root = workspaceRoot.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!root) {
-    return null;
-  }
-  if (normalized === root) {
-    return "";
-  }
-  return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : null;
-}
-
-function joinWorkspacePath(directory: string, relative: string): string | null {
-  const segments: string[] = [];
-  for (const segment of `${directory}/${relative}`.split("/")) {
-    if (!segment || segment === ".") {
-      continue;
-    }
-    if (segment === "..") {
-      if (segments.length === 0) {
-        return null;
-      }
-      segments.pop();
-      continue;
-    }
-    segments.push(segment);
-  }
-  return segments.length > 0 ? segments.join("/") : null;
-}
-
-function cleanImageSrc(src: string): string | null {
-  const trimmed = src?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  // Any URI scheme (http, https, data, file, windows drive) is not a
-  // workspace-relative reference.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
-    return null;
-  }
-  const withoutSuffix = trimmed.split("#")[0]?.split("?")[0] ?? "";
-  let decoded = withoutSuffix;
-  try {
-    decoded = decodeURIComponent(withoutSuffix);
-  } catch {
-    // Malformed percent-encoding: fall back to the raw reference.
-  }
-  const normalized = decoded.trim().replace(/\\/g, "/");
-  return normalized || null;
-}
-
-/**
- * Resolve a markdown image reference against the document's own directory,
- * returning a workspace-relative path for `exploreFileSystem`, or `null` when
- * the reference is a URL or escapes the workspace root.
- */
-export function resolveMarkdownImagePath(
-  filePath: string,
-  src: string,
-  workspaceRoot: string,
-): string | null {
-  const reference = cleanImageSrc(src);
-  if (!reference) {
-    return null;
-  }
-  if (isAbsolutePath(reference)) {
-    return toWorkspaceRelative(reference, workspaceRoot) || null;
-  }
-  const documentPath = toWorkspaceRelative(filePath, workspaceRoot);
-  if (documentPath == null) {
-    return null;
-  }
-  const lastSlash = documentPath.lastIndexOf("/");
-  const directory = lastSlash >= 0 ? documentPath.slice(0, lastSlash) : "";
-  return joinWorkspacePath(directory, reference);
-}
 
 /**
  * True when a markdown image reference should be loaded from the workspace
@@ -124,7 +43,7 @@ export function isWorkspaceImageReference(
   if (loadable) {
     return false;
   }
-  return resolveMarkdownImagePath(filePath, src, workspaceRoot) !== null;
+  return resolveMarkdownFilePath(filePath, src, workspaceRoot) !== null;
 }
 
 function decodeSvgFile(file: ExplorerFile): string | null {
@@ -208,7 +127,7 @@ export function MarkdownFileImage({
   filePath,
 }: MarkdownFileImageProps) {
   const resolvedPath = useMemo(
-    () => resolveMarkdownImagePath(filePath, src, workspaceRoot),
+    () => resolveMarkdownFilePath(filePath, src, workspaceRoot),
     [filePath, src, workspaceRoot],
   );
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);

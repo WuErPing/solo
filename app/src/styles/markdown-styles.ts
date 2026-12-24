@@ -358,6 +358,20 @@ function buildMarkdownStyles(theme: Theme) {
   };
 }
 
+export function createMarkdownFileStyles(theme: Theme) {
+  const base = createMarkdownStyles(theme);
+  // The renderer applies leaf styles last. Inherit the nearest link or cell
+  // color even for labels containing emphasis or inline code.
+  const { color: _textColor, ...text } = base.text;
+  const { color: _codeColor, ...code_inline } = base.code_inline;
+  return {
+    ...base,
+    text,
+    code_inline,
+    link: { ...base.link, textDecorationLine: "underline" as const },
+  };
+}
+
 /**
  * Creates a smaller variant of markdown styles for compact UI elements
  * like thought bubbles, tooltips, or side panels.
