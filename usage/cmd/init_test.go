@@ -130,6 +130,9 @@ func TestTemplateIsValidConfig(t *testing.T) {
 			t.Errorf("template provider %q is not enabled", name)
 		}
 	}
+	if entry, ok := f.Providers["codex"]; !ok || entry.Enabled {
+		t.Error("template should include an opt-in Codex CLI provider")
+	}
 	if got := f.Providers["qoder"].Extra["organizationId"]; got == "" {
 		t.Error("template qoder entry missing extra.organizationId (org mode)")
 	}

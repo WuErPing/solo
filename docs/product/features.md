@@ -275,6 +275,7 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 #### 9.2 提供商
 | 提供商 | 认证 | 说明 |
 |--------|------|------|
+| `codex` | 本机 Codex CLI 的 ChatGPT 登录态 | 启用后展示套餐、各时间窗口已用和剩余百分比，以及可用的重置时间。只读查询，无需 API key |
 | `kimi` | API key | 周用量、各窗口限额、并发上限；会员等级 → Plan |
 | `deepseek` | API key | 报告剩余余额（非用量/上限） |
 | `qoder` | 本机 CLI、组织 API key 或个人 Cookie | `extra.auth=qodercli` 通过官方 SDK 读取个人套餐及加量包，需要在主机安装 Node.js 和 SDK。组织模式使用 Teams OpenAPI |

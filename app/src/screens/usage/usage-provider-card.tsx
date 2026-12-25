@@ -72,9 +72,10 @@ function QuotaRow({ quota }: { quota: UsageQuota }) {
     }
     return theme.colors.palette.green[400];
   }, [elapsedPct, quota.usedPct, theme]);
-  const usageText = `${formatQuotaValue(quota.used)}/${formatQuotaValue(quota.limit)}${
-    quota.unit ? ` ${quota.unit}` : ""
-  }`;
+  const usageText =
+    quota.used === null && quota.limit === null && pct !== null
+      ? `${formatQuotaValue(pct)}% used · ${formatQuotaValue(100 - pct)}% left`
+      : `${formatQuotaValue(quota.used)}/${formatQuotaValue(quota.limit)}${quota.unit ? ` ${quota.unit}` : ""}`;
   const resetParts: string[] = [];
   if (elapsedPct !== null) {
     resetParts.push(`${Math.round(elapsedPct)}% elapsed`);

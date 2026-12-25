@@ -102,6 +102,7 @@ Common fields per entry: `enabled` (bool), `apiKey` (string),
 
 | Provider | Auth | Fields | Notes |
 |----------|------|--------|-------|
+| `codex` | local CLI | `enabled` | Uses the host user's Codex ChatGPT login. Disabled in the starter config |
 | `kimi` | API key | `apiKey` (`sk-kimi-xxx`), `endpoint` | `endpoint` defaults to `https://api.kimi.com/coding/v1` |
 | `deepseek` | API key | `apiKey` | Platform API key from platform.deepseek.com |
 | `qoder` (org mode) | API key | `apiKey` + `extra.organizationId` | Teams OpenAPI, org admin only — see https://docs.qoder.com/zh/account/teams/openapi/usage |
@@ -125,23 +126,32 @@ qodercli status
 npm install --prefix "$HOME/.solo/qoder-sdk" --ignore-scripts --no-save @qoder-ai/qoder-agent-sdk@1.0.63
 ```
 
-Replace the two corresponding entries in `~/.solo/usage.json`, keeping any
-other providers. The defaults from `solo-usage init` remain available.
+For Codex, check `codex login status` on the daemon host. Sign in with ChatGPT
+if needed. The daemon must be able to find `codex` on PATH or in
+`~/.local/bin`. An explicit `CODEX_HOME` must be an absolute path.
+
+Add or replace the desired entries in `~/.solo/usage.json`, keeping any
+other providers.
 
 ```json
 {
   "providers": {
+    "codex": { "enabled": true },
     "qoder": { "enabled": true, "extra": { "auth": "qodercli" } },
     "xiaomimimo": { "enabled": true, "extra": { "auth": "mimocode" } }
   }
 }
 ```
 
-Verify with `solo-usage fetch --provider qoder,xiaomimimo` or refresh Usage.
+Verify with `solo-usage fetch --provider codex,qoder,xiaomimimo` or refresh Usage.
 Solo reloads the config on forced refresh and when the 60-second cache expires
 on the next request. An explicit `extra.auth` selects only that source. A login
 failure never silently switches the displayed account.
 
+- Codex uses the local [app-server](https://developers.openai.com/codex/app-server/)
+  over stdio. Solo calls `account/rateLimits/read` without starting a conversation
+  or reading the CLI credentials. Usage shows only reported windows, with used
+  and remaining percentages and a countdown when the reset time is available.
 - Qoder uses the [SDK account quota API](https://docs.qoder.com/zh/cli/sdk/cost-usage)
   with the local CLI login. It sends no prompt. If the CLI session expires,
   sign in again. A slow first query can exceed the daemon's 15-second deadline.

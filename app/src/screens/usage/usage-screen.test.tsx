@@ -187,6 +187,34 @@ describe("UsageScreen", () => {
     expect(container?.textContent).not.toContain("elapsed");
   });
 
+  it("shows percentage-only limits without inventing a request count", async () => {
+    const percentageWindow = {
+      ...makeUsageQuotaSnapshot().quotas[0]!,
+      used: null,
+      limit: null,
+      unit: "",
+    };
+    usageResult.current = makeUsageResult({
+      snapshots: [
+        makeUsageQuotaSnapshot({
+          provider: "codex",
+          plan: { name: "Pro", tier: "" },
+          quotas: [
+            { ...percentageWindow, name: "weekly", label: "Weekly", usedPct: 21 },
+            { ...percentageWindow, name: "extra", usedPct: 0 },
+          ],
+        }),
+      ],
+    });
+    await act(async () => {
+      root?.render(<UsageScreen serverId="server-1" />);
+    });
+    expect(container?.textContent).toContain("Codex");
+    expect(container?.textContent).toContain("21% used · 79% left");
+    expect(container?.textContent).toContain("0% used · 100% left");
+    expect(container?.textContent).not.toContain("—/—");
+  });
+
   it("shows the elapsed window percentage when the quota has a reset window", async () => {
     const now = Date.now();
     usageResult.current = makeUsageResult({

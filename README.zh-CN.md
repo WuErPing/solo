@@ -337,7 +337,7 @@ Solo 追踪你在各 AI 编码平台上的套餐用量、配额与额度余额�
   - `solo-usage init` — 生成初始 `~/.solo/usage.json`（权限 `0600`；`--print` 预览模板，`--force` 覆盖）
   - `solo-usage fetch` — 并发查询所有已启用的提供商（`--provider` 过滤，`--json` 输出机器可读格式）
   - `solo-usage providers` — 列出已注册的提供商
-- **支持的提供商** — Kimi、DeepSeek、Qoder 和小米 MiMo。可[复用本机 Qoder 登录态和 MiMo Code 密钥](docs/configuration.md#use-local-accounts-for-usage)，无需手动更新浏览器 Cookie。
+- **支持的提供商** — Codex、Kimi、DeepSeek、Qoder 和小米 MiMo。可[复用本机 Codex、Qoder 登录态和 MiMo Code 密钥](docs/configuration.md#use-local-accounts-for-usage)，无需手动更新浏览器 Cookie。
 - **应用内仪表板** — daemon 提供缓存快照（`usage/quota/list`，60 秒 TTL），供应用的用量页面展示各提供商配额、已用百分比和重置倒计时
 - **轮换密钥** — 配置值支持 `${VAR}` 环境变量占位符和 `${file:/path}` 文件占位符，因此过期的会话 cookie 只需覆盖文件即可刷新（`pbpaste > ~/.solo/xiaomimimo.cookie`），无需改配置或重启 daemon
 

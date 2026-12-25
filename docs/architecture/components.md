@@ -429,7 +429,9 @@ usage/
 ├── cmd/                 # Cobra commands: root, init, fetch, providers (+ provider imports)
 ├── config/              # usage.json load + ${VAR} / ${file:/path} placeholder expansion
 ├── internal/output/     # Table / JSON rendering
+├── internal/localcli/   # Host CLI discovery, restricted environment and cancellation
 └── provider/            # Provider interface, registry, and implementations
+    ├── codex/           # Local Codex app-server, ChatGPT quota windows
     ├── kimi/            # API key — weekly usage, per-window limits
     ├── deepseek/        # API key — remaining balance
     ├── qoder/           # Local CLI via optional Node SDK, org OpenAPI or personal cookie

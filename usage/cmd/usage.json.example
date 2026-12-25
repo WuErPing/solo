@@ -1,5 +1,8 @@
 {
   "providers": {
+    "codex": {
+      "enabled": false
+    },
     "kimi": {
       "enabled": true,
       "apiKey": "${KIMI_API_KEY}",

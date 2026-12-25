@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WuErPing/solo/usage/internal/localcli"
 	"github.com/WuErPing/solo/usage/provider"
 )
 
 func TestCLIUsage(t *testing.T) {
 	home := t.TempDir()
-	if findProgram(hostPath(home), "node") == "" {
+	if localcli.Find(home, "node") == "" {
 		t.Skip("no host installation of Node.js")
 	}
 	t.Setenv("HOME", home)
