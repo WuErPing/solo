@@ -8,17 +8,39 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { useUsage } from "./use-usage";
+import { useAggregatedUsage } from "./use-aggregated-usage";
 
-const { mockClient } = vi.hoisted(() => {
-  const hoistedClient = {
+const { mockClient, runtime } = vi.hoisted(() => {
+  const mockClient = {
     usageQuotaList: vi.fn(),
+    getConnectionState: () => ({ status: "connected" }),
   };
-  return { mockClient: hoistedClient };
+  const runtime = {
+    client: mockClient,
+    online: true,
+    generation: 1,
+    hosts: [{ serverId: "server-1", label: "Local" }],
+    listeners: new Set<() => void>(),
+    subscribe: (_id: string, notify: () => void) => {
+      runtime.listeners.add(notify);
+      return () => runtime.listeners.delete(notify);
+    },
+    getClient: () => runtime.client,
+    getSnapshot: () => ({
+      connectionStatus: runtime.online ? "online" : "offline",
+      client: runtime.client,
+      clientGeneration: runtime.generation,
+    }),
+  };
+  return { mockClient, runtime };
 });
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => mockClient,
-  useHostRuntimeIsConnected: () => true,
+  useHostRuntimeClient: () => runtime.client,
+  useHostRuntimeIsConnected: () => runtime.online,
+  getHostRuntimeStore: () => runtime,
+  useHosts: () => runtime.hosts,
+  isHostRuntimeConnected: () => runtime.online,
 }));
 
 function createQueryClient(): QueryClient {
@@ -64,6 +86,138 @@ function makeUsageQuotaSnapshot(overrides: Partial<UsageQuotaSnapshot> = {}): Us
 
 afterEach(() => {
   mockClient.usageQuotaList.mockReset();
+  runtime.client = mockClient;
+  runtime.online = true;
+  runtime.generation = 1;
+  runtime.listeners.clear();
+});
+
+describe("Usage connection changes", () => {
+  const previous = { snapshots: [makeUsageQuotaSnapshot()], cachedAt: "old" };
+  const current = { snapshots: [makeUsageQuotaSnapshot()], cachedAt: "new" };
+
+  function renderDashboard(queryClient = createQueryClient()) {
+    return renderHook(
+      () => {
+        const usage = useAggregatedUsage();
+        const { refreshAll } = usage;
+        React.useEffect(() => refreshAll(), [refreshAll]);
+        return usage;
+      },
+      {
+        wrapper: ({ children }) =>
+          React.createElement(QueryClientProvider, { client: queryClient }, children),
+      },
+    );
+  }
+
+  it("resolves the latest client again when React Query retries after a connection gap", async () => {
+    const replacement = vi.fn().mockResolvedValue(current);
+    mockClient.usageQuotaList.mockRejectedValue(new Error("Daemon client closed"));
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retryDelay: () => {
+            runtime.client = { ...mockClient, usageQuotaList: replacement };
+            return 10;
+          },
+        },
+      },
+    });
+    const { result } = renderDashboard(queryClient);
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("new"));
+    expect(result.current.error).toBeNull();
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(1);
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps cached usage during a disconnect, drops the obsolete error and reloads on reconnect", async () => {
+    mockClient.usageQuotaList
+      .mockResolvedValueOnce(previous)
+      .mockRejectedValue(new Error("Daemon client closed"));
+    const { result } = renderDashboard();
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("old"));
+    act(() => result.current.refreshAll({ forceRefresh: true }));
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    act(() => {
+      runtime.online = false;
+      runtime.listeners.forEach((notify) => notify());
+    });
+    expect(result.current.error).toBeNull();
+    expect(result.current.groups[0]?.cachedAt).toBe("old");
+    expect(result.current.groups[0]?.serverLabel).toBe("Local · Offline");
+    const replacement = vi.fn().mockResolvedValue(current);
+    act(() => {
+      runtime.online = true;
+      runtime.client = { ...mockClient, usageQuotaList: replacement };
+      runtime.generation++;
+      runtime.listeners.forEach((notify) => notify());
+    });
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("new"));
+    expect(replacement).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("does not replay a cancelled read after the new client has already refreshed", async () => {
+    let rejectRead!: (error: Error) => void;
+    const pending = new Promise((_, reject) => {
+      rejectRead = reject;
+    });
+    mockClient.usageQuotaList.mockResolvedValueOnce(previous).mockReturnValueOnce(pending);
+    const { result } = renderDashboard();
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("old"));
+    act(() => result.current.refreshAll({ forceRefresh: true }));
+    const replacement = vi.fn().mockResolvedValue(current);
+    act(() => {
+      runtime.client = { ...mockClient, usageQuotaList: replacement };
+      runtime.generation++;
+      runtime.listeners.forEach((notify) => notify());
+    });
+    act(() => result.current.refreshAll({ forceRefresh: true }));
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("new"));
+    await act(async () => rejectRead(new Error("Daemon client closed")));
+    expect(replacement).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("refreshes the same host through the replacement client without changing the host list", async () => {
+    mockClient.usageQuotaList
+      .mockResolvedValueOnce(previous)
+      .mockRejectedValue(new Error("Transport not connected (status: disposed)"));
+    const queryClient = createQueryClient();
+    const { result } = renderHook(() => useAggregatedUsage(), {
+      wrapper: ({ children }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("old"));
+    const replacement = vi.fn().mockResolvedValue(current);
+    const refresh = result.current.refreshAll;
+    act(() => {
+      runtime.client = { ...mockClient, usageQuotaList: replacement };
+      runtime.generation++;
+      runtime.listeners.forEach((notify) => notify());
+      refresh({ forceRefresh: true });
+    });
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("new"));
+    expect(result.current.error).toBeNull();
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(1);
+    expect(replacement).toHaveBeenCalledWith({ forceRefresh: true });
+    expect(result.current.refreshAll).not.toBe(refresh);
+  });
+
+  it("retries an interrupted read once on the new client and keeps the force flag", async () => {
+    const replacement = vi.fn().mockResolvedValue(current);
+    mockClient.usageQuotaList.mockResolvedValueOnce(previous).mockImplementationOnce(async () => {
+      runtime.client = { ...mockClient, usageQuotaList: replacement };
+      throw new Error("Daemon client closed");
+    });
+    const { result } = renderUsageHook();
+    await waitFor(() => expect(result.current.cachedAt).toBe("old"));
+    act(() => result.current.refreshAll({ forceRefresh: true }));
+    await waitFor(() => expect(result.current.cachedAt).toBe("new"));
+    expect(result.current.error).toBeNull();
+    expect(replacement).toHaveBeenCalledExactlyOnceWith({ forceRefresh: true });
+  });
 });
 
 describe("useUsage", () => {

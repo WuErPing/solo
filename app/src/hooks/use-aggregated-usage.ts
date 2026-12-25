@@ -2,7 +2,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useCallback, useRef, useSyncExternalStore } from "react";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
-import { usageQueryKey } from "./use-usage";
+import { fetchUsage, usageQueryKey } from "./use-usage";
 
 export interface AggregatedUsageGroup {
   serverId: string;
@@ -23,10 +23,16 @@ export interface AggregatedUsageResult {
   refreshAll: (options?: { forceRefresh?: boolean }) => void;
 }
 
+interface ConnectedHost {
+  serverId: string;
+  serverLabel: string;
+  clientGeneration: number;
+}
+
 function useConnectedHostsSnapshot(
   hosts: { serverId: string; label: string }[],
-): { serverId: string; serverLabel: string }[] {
-  const lastSnapshot = useRef<{ serverId: string; serverLabel: string }[]>([]);
+): ConnectedHost[] {
+  const lastSnapshot = useRef<ConnectedHost[]>([]);
 
   const subscribe = useCallback(
     (callback: () => void) => {
@@ -41,9 +47,17 @@ function useConnectedHostsSnapshot(
     subscribe,
     () => {
       const store = getHostRuntimeStore();
-      const connected = hosts
-        .filter((host) => isHostRuntimeConnected(store.getSnapshot(host.serverId)))
-        .map((host) => ({ serverId: host.serverId, serverLabel: host.label }));
+      const connected: ConnectedHost[] = [];
+      for (const host of hosts) {
+        const snapshot = store.getSnapshot(host.serverId);
+        if (snapshot?.client && isHostRuntimeConnected(snapshot)) {
+          connected.push({
+            serverId: host.serverId,
+            serverLabel: host.label,
+            clientGeneration: snapshot.clientGeneration,
+          });
+        }
+      }
 
       const previous = lastSnapshot.current;
       if (
@@ -51,7 +65,8 @@ function useConnectedHostsSnapshot(
         previous.every(
           (host, index) =>
             host.serverId === connected[index]?.serverId &&
-            host.serverLabel === connected[index]?.serverLabel,
+            host.serverLabel === connected[index]?.serverLabel &&
+            host.clientGeneration === connected[index]?.clientGeneration,
         )
       ) {
         return previous;
@@ -86,34 +101,12 @@ export function useAggregatedUsage(): AggregatedUsageResult {
   );
 
   const queries = useQueries({
-    queries: hosts.map((host) => {
-      const store = getHostRuntimeStore();
-      const client = store.getClient(host.serverId);
-      const snapshot = store.getSnapshot(host.serverId);
-      const isConnected = isHostRuntimeConnected(snapshot);
-
-      return {
-        queryKey: usageQueryKey(host.serverId),
-        enabled: Boolean(client && isConnected),
-        staleTime: 30_000,
-        queryFn: async () => {
-          if (!client) {
-            throw new Error("Daemon client not available");
-          }
-          const payload = await client.usageQuotaList(
-            forceRefreshRef.current ? { forceRefresh: true } : undefined,
-          );
-          return {
-            snapshots: payload.snapshots ?? [],
-            errors: payload.errors ?? {},
-            cachedAt: payload.cachedAt ?? null,
-            error: payload.error ?? null,
-            serverId: host.serverId,
-            serverLabel: host.label,
-          };
-        },
-      };
-    }),
+    queries: hosts.map((host) => ({
+      queryKey: usageQueryKey(host.serverId),
+      enabled: connectedHostIds.has(host.serverId),
+      staleTime: 30_000,
+      queryFn: ({ signal }) => fetchUsage(host.serverId, forceRefreshRef.current, signal),
+    })),
   });
 
   const result = useMemo(() => {
@@ -135,16 +128,16 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       if (query.isFetching) {
         isFetching = true;
       }
-      if (query.error instanceof Error && !anyError) {
-        anyError = query.error.message;
-      }
-      if (query.data?.error && !anyError) {
-        anyError = query.data.error;
+      const online = connectedHostIds.has(host.serverId);
+      // Disabled queries retain errors as well as data. Keep the last good
+      // snapshot, but don't report a retired connection as a current failure.
+      if (online && !anyError) {
+        anyError = query.error?.message ?? query.data?.error ?? null;
       }
       if (query.data) {
         groups.push({
           serverId: host.serverId,
-          serverLabel: host.label,
+          serverLabel: online ? host.label : `${host.label} · Offline`,
           snapshots: query.data.snapshots ?? [],
           errors: query.data.errors ?? {},
           cachedAt: query.data.cachedAt ?? null,
@@ -163,15 +156,20 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       isRevalidating,
       error: anyError,
     };
-  }, [queries, hosts]);
+  }, [queries, hosts, connectedHostIds]);
 
   const refreshAll = useCallback(
     (options?: { forceRefresh?: boolean }) => {
       if (options?.forceRefresh) {
         forceRefreshRef.current = true;
       }
+      // Re-enabling a host may already have started a fetch. Only a user
+      // refresh should supersede an in-flight read.
       const invalidations = connectedHosts.map((host) =>
-        queryClient.invalidateQueries({ queryKey: usageQueryKey(host.serverId) }),
+        queryClient.invalidateQueries(
+          { queryKey: usageQueryKey(host.serverId) },
+          { cancelRefetch: options?.forceRefresh === true },
+        ),
       );
       void Promise.all(invalidations).finally(() => {
         forceRefreshRef.current = false;

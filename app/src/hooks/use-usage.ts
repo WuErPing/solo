@@ -1,7 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef } from "react";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 
 export interface UsageResult {
   snapshots: UsageQuotaSnapshot[];
@@ -18,6 +23,44 @@ export function usageQueryKey(serverId: string | null): readonly string[] {
   return ["usage", serverId ?? ""];
 }
 
+// A host can switch between direct and relay clients without changing its
+// query key. Resolve the client at request time, including on React Query retries.
+export async function fetchUsage(serverId: string | null, forceRefresh: boolean, signal: AbortSignal) {
+  const store = getHostRuntimeStore();
+  const liveClient = () => {
+    const snapshot = serverId ? store.getSnapshot(serverId) : null;
+    const client = snapshot?.client;
+    return client && isHostRuntimeConnected(snapshot) && client.getConnectionState().status === "connected"
+      ? client
+      : null;
+  };
+  const client = liveClient();
+  if (!client) {
+    throw new Error("Host is offline. Reconnect to refresh usage.");
+  }
+
+  const options = forceRefresh ? { forceRefresh: true } : undefined;
+  const payload = await client.usageQuotaList(options).catch((error: unknown) => {
+    // A newer refresh may already own this query.
+    if (signal.aborted) throw error;
+    // A read interrupted by a client swap is safe to repeat on its successor.
+    const replacement = liveClient();
+    if (replacement && replacement !== client) {
+      return replacement.usageQuotaList(options);
+    }
+    if (!replacement) {
+      throw new Error("Host connection lost. Reconnect to refresh usage.");
+    }
+    throw error;
+  });
+  return {
+    snapshots: payload.snapshots ?? [],
+    errors: payload.errors ?? {},
+    cachedAt: payload.cachedAt ?? null,
+    error: payload.error ?? null,
+  };
+}
+
 export function useUsage(options: {
   serverId?: string | null;
   enabled?: boolean;
@@ -32,32 +75,11 @@ export function useUsage(options: {
   const queryKey = useMemo(() => usageQueryKey(serverId), [serverId]);
   const forceRefreshRef = useRef(false);
 
-  const query = useQuery<
-    {
-      snapshots: UsageQuotaSnapshot[];
-      errors: Record<string, string>;
-      cachedAt: string | null;
-      error: string | null;
-    },
-    Error
-  >({
+  const query = useQuery({
     queryKey,
     enabled: Boolean(enabled && serverId && client && isConnected),
     staleTime: 30_000,
-    queryFn: async () => {
-      if (!client) {
-        throw new Error("Daemon client not available");
-      }
-      const payload = await client.usageQuotaList(
-        forceRefreshRef.current ? { forceRefresh: true } : undefined,
-      );
-      return {
-        snapshots: payload.snapshots ?? [],
-        errors: payload.errors ?? {},
-        cachedAt: payload.cachedAt ?? null,
-        error: payload.error ?? null,
-      };
-    },
+    queryFn: ({ signal }) => fetchUsage(serverId, forceRefreshRef.current, signal),
   });
 
   const { data, isLoading, isFetching, refetch, error: queryError } = query;
