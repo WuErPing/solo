@@ -184,6 +184,17 @@ func GetProviderDefinition(provider string) (*ProviderDefinition, error) {
 func (r *ProviderRegistry) ToProviderSnapshotEntries() []protocol.ProviderSnapshotEntry { //nolint:gocyclo // grandfathered CC=29
 	defs := BuiltinProviderDefinitions()
 	avail := r.ListAvailable()
+	// Isolated UI tests must be able to select the registered mock explicitly.
+	// Never add it to production hosts or choose an installed CLI as a fallback.
+	if _, registered := avail["mock"]; registered {
+		defs = append(defs, ProviderDefinition{
+			ID: "mock", Label: "Mock", Description: "Synthetic replies for local tests",
+			DefaultModeID: strPtr("default"),
+			Modes: []ProviderModeDefinition{
+				{ID: "default", Label: "Default", Description: "Mock default mode", Icon: "ShieldCheck", ColorTier: "safe"},
+			},
+		})
+	}
 	entries := make([]protocol.ProviderSnapshotEntry, 0, len(defs))
 
 	r.mu.RLock()

@@ -1481,12 +1481,17 @@ function buildGitActionsForPane({
   });
 }
 
+function supportsSideBySideDiff(mobile: boolean, width: number) {
+  return isWeb && !mobile && width >= 640;
+}
+
 export function GitDiffPane({ serverId, workspaceId, cwd, hideHeaderRow }: GitDiffPaneProps) {
   const { theme } = useUnistyles();
   const toast = useToast();
   const isMobile = useIsCompactFormFactor();
   const showDesktopWebScrollbar = isWeb && !isMobile;
-  const canUseSplitLayout = isWeb && !isMobile;
+  const [paneWidth, setPaneWidth] = useState(0);
+  const canUseSplitLayout = supportsSideBySideDiff(isMobile, paneWidth);
   const router = useRouter();
   const [diffModeOverride, setDiffModeOverride] = useState<"uncommitted" | "base" | null>(null);
   const [postShipArchiveSuggested, setPostShipArchiveSuggested] = useState(false);
@@ -2210,7 +2215,7 @@ export function GitDiffPane({ serverId, workspaceId, cwd, hideHeaderRow }: GitDi
   // Helper to get display label based on status
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={(event) => setPaneWidth(event.nativeEvent.layout.width)}>
       {!hideHeaderRow ? (
         <View style={styles.header} testID="changes-header">
           <View style={styles.headerLeft}>

@@ -72,11 +72,18 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
   const { theme } = useUnistyles();
   const toast = useToast();
   const { template, instances, latestRecord, isLoading, error } = useLoopTemplateDetail({ serverId, templateId: loopId });
-  const { updateLoop, deleteLoop, isUpdating, isDeleting } = useLoopMutations({ serverId });
+  const { updateLoop, deleteLoop, deleteTemplate, isUpdating, isDeleting, isDeletingTemplate } = useLoopMutations({ serverId });
   const { createLoop, isCreating } = useCreateLoop({ serverId });
 
   // Use latestRecord for detailed config (prompt, verifyChecks, etc.)
   const loop = latestRecord;
+  const separateRoles = Boolean(loop?.workerAgentTemplate || loop?.verifierAgentTemplate || loop?.workerProvider || loop?.verifierProvider);
+  const worker = loop?.workerAgentTemplate ?? loop?.agentTemplate;
+  const verifier = loop?.verifierAgentTemplate ?? loop?.agentTemplate;
+  const access = [
+    "Worker · " + (worker?.provider ?? loop?.workerProvider ?? loop?.provider ?? "Host default") + " · " + (worker?.modeId ?? "Host chooses unattended access"),
+    "Verifier · " + (verifier?.provider ?? loop?.verifierProvider ?? loop?.provider ?? "Host default") + " · " + (verifier?.modeId ?? "Provider default"),
+  ].join("\n");
 
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const { entries: providers, isLoading: isProvidersLoading } = useProvidersSnapshot(serverId, {
@@ -95,6 +102,9 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
   const [isInstanceDeleteModalVisible, setIsInstanceDeleteModalVisible] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
+  const [confirmRetry, setConfirmRetry] = useState(false);
+  const [mode, setMode] = useState<string | null>(null);
+  const editProvider = providers?.find((provider) => provider.provider === editSelectedProvider);
   const [retryError, setRetryError] = useState<string | null>(null);
 
   const providerOptions = useMemo(() => {
@@ -120,6 +130,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
     const hasTemplate = Boolean(loop?.agentTemplate);
     setIsAgentOpen(hasTemplate);
     setEditSelectedProvider(loop?.agentTemplate?.provider ?? loop?.provider ?? null);
+    setMode(loop?.agentTemplate?.modeId ?? null);
     setEditModel(loop?.agentTemplate?.model ?? loop?.model ?? "");
     setEditSystemPrompt(loop?.agentTemplate?.systemPrompt ?? "");
     setEditError(null);
@@ -148,7 +159,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
       .split("\n")
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
-    const maxIter = editMaxIterations.trim() ? parseInt(editMaxIterations.trim(), 10) : null;
+    const maxIter = editMaxIterations.trim() ? Number(editMaxIterations.trim()) : null;
 
     if (!trimmedPrompt) {
       setEditError("Prompt is required");
@@ -158,18 +169,28 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
       setEditError("Working directory is required");
       return;
     }
-    if (editMaxIterations.trim() && (Number.isNaN(maxIter!) || maxIter! <= 0)) {
+    if (editMaxIterations.trim() && (!Number.isSafeInteger(maxIter!) || maxIter! <= 0)) {
       setEditError("Max iterations must be a positive number");
       return;
     }
-    if (isAgentOpen && !editSelectedProvider) {
+    if (!separateRoles && isAgentOpen && !editSelectedProvider) {
       setEditError("Please select an agent provider");
       return;
     }
 
+    if (!separateRoles && editSelectedProvider && !editProvider?.enabled) {
+      setEditError("Choose an enabled agent provider");
+      return;
+    }
+    if (!separateRoles && editProvider?.modes?.length && !editProvider.modes.some((item) => item.id === mode)) {
+      setEditError("Choose a permission mode");
+      return;
+    }
     const agentTemplate = editSelectedProvider
       ? {
+          ...(loop?.agentTemplate?.provider === editSelectedProvider ? loop.agentTemplate : {}),
           provider: editSelectedProvider as AgentProvider,
+          modeId: mode ?? undefined,
           cwd: trimmedCwd || "/",
           model: editModel.trim() || undefined,
           systemPrompt: editSystemPrompt.trim() || undefined,
@@ -178,13 +199,13 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
 
     try {
       await updateLoop({
-        loopId,
+        loopId: loop?.id ?? loopId,
         name: editName.trim() || null,
         prompt: trimmedPrompt,
         cwd: trimmedCwd,
-        verifyChecks: checks.length > 0 ? checks : null,
+        verifyChecks: checks,
         maxIterations: maxIter,
-        agentTemplate,
+        ...(!separateRoles ? { agentTemplate } : {}),
       });
       setIsEditModalVisible(false);
     } catch (e) {
@@ -192,6 +213,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
     }
   }, [
     updateLoop,
+    loop?.id,
     loopId,
     editName,
     editPrompt,
@@ -199,7 +221,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
     editVerifyChecks,
     editMaxIterations,
     isAgentOpen,
-    editSelectedProvider,
+    editSelectedProvider, mode, editProvider, loop?.agentTemplate, separateRoles,
     editModel,
     editSystemPrompt,
   ]);
@@ -214,13 +236,13 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
 
   const handleConfirmDelete = useCallback(async () => {
     try {
-      await deleteLoop(loopId);
+      await deleteTemplate(loopId);
       setIsDeleteModalVisible(false);
       router.replace(buildHostLoopsRoute(serverId));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to delete loop");
     }
-  }, [deleteLoop, loopId, serverId, toast]);
+  }, [deleteTemplate, loopId, serverId, toast]);
 
   const handleOpenInstanceDelete = useCallback((instanceId: string) => {
     setSelectedInstanceId(instanceId);
@@ -261,6 +283,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
         : null);
     try {
       const newLoop = await createLoop({
+        templateID: loop.templateID || loopId,
         prompt: loop.prompt,
         cwd: loop.cwd,
         name: loop.name,
@@ -270,14 +293,14 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
         maxIterations: loop.maxIterations ?? undefined,
         maxTimeMs: loop.maxTimeMs ?? undefined,
         agentTemplate,
-        workerAgentTemplate: loop.workerAgentTemplate ?? null,
-        verifierAgentTemplate: loop.verifierAgentTemplate ?? null,
+        workerAgentTemplate: loop.workerAgentTemplate ?? (!loop.agentTemplate && loop.workerProvider ? { provider: loop.workerProvider, model: loop.workerModel ?? undefined, cwd: loop.cwd } : null),
+        verifierAgentTemplate: loop.verifierAgentTemplate ?? (!loop.agentTemplate && loop.verifierProvider ? { provider: loop.verifierProvider, model: loop.verifierModel ?? undefined, cwd: loop.cwd } : null),
       });
-      router.replace(buildHostLoopDetailRoute(serverId, newLoop.id));
+      router.replace(buildHostLoopDetailRoute(serverId, newLoop.templateID || newLoop.id));
     } catch (e) {
       setRetryError(e instanceof Error ? e.message : "Failed to re-run loop");
     }
-  }, [loop, createLoop, serverId]);
+  }, [loop, loopId, createLoop, serverId]);
 
   if (isLoading) {
     return (
@@ -332,7 +355,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                 variant="ghost"
                 size="sm"
                 leftIcon={RotateCcw}
-                onPress={handleRetry}
+                onPress={() => setConfirmRetry(true)}
                 disabled={isCreating}
               >
                 {isCreating ? "Starting..." : "Re-run"}
@@ -403,6 +426,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                 </View>
               ) : null}
 
+              <Text style={styles.detailValue}>{access}</Text>
               {loop.verifyChecks && loop.verifyChecks.length > 0 ? (
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Verify Checks</Text>
@@ -578,6 +602,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
             />
           </View>
 
+          {separateRoles ? <Text style={styles.detailValue}>Role overrides are retained. Edit their permissions on the host.{"\n"}{access}</Text> : (
           <View style={styles.section}>
             <Pressable
               style={styles.sectionHeader}
@@ -615,9 +640,10 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                               isSelected && styles.providerCardActive,
                               !provider.enabled && styles.providerCardDisabled,
                             ]}
-                            onPress={() =>
-                              provider.enabled && setEditSelectedProvider(provider.id)
-                            }
+                            onPress={() => {
+                              if (provider.id !== editSelectedProvider) setMode(null);
+                              setEditSelectedProvider(provider.id);
+                            }}
                             disabled={!provider.enabled}
                           >
                             <Text
@@ -641,6 +667,14 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                 </View>
 
                 <View style={styles.field}>
+                  <Text style={styles.label}>Permissions</Text>
+                  {editProvider?.modes?.length ? editProvider.modes.map((item) => (
+                    <Pressable key={item.id} style={[styles.providerCard, mode === item.id && styles.providerCardActive]}
+                      accessibilityRole="radio" accessibilityState={{ checked: mode === item.id }}
+                      onPress={() => setMode(item.id)}>
+                      <Text style={styles.providerName}>{item.label}</Text>
+                    </Pressable>
+                  )) : <Text style={styles.providerDesc}>{mode ?? "Host chooses unattended access"}</Text>}
                   <Text style={styles.label}>Model</Text>
                   <AdaptiveTextInput
                     style={styles.input}
@@ -665,11 +699,24 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                 </View>
               </View>
             ) : null}
-          </View>
+          </View>)}
 
           <Button onPress={handleSaveEdit} disabled={isUpdating}>
             Save
           </Button>
+        </View>
+      </AdaptiveModalSheet>
+
+      <AdaptiveModalSheet title="Review re-run" visible={confirmRetry} onClose={() => setConfirmRetry(false)}>
+        <View style={styles.modalContent}>
+          <Text style={styles.confirmText}>{serverId} · {loop?.cwd}</Text>
+          <Text style={styles.confirmText}>{access}</Text>
+          <Text style={styles.confirmText}>{loop?.prompt}</Text>
+          <Text style={styles.confirmText}>{loop?.verifyChecks?.join("\n") || "No verification command"} · {loop?.maxIterations ?? "Host default"} iterations</Text>
+          <View style={styles.confirmButtons}>
+            <Button variant="ghost" onPress={() => setConfirmRetry(false)}>Cancel</Button>
+            <Button disabled={isCreating || !loop} onPress={() => {setConfirmRetry(false); void handleRetry();}}>Run again</Button>
+          </View>
         </View>
       </AdaptiveModalSheet>
 
@@ -680,13 +727,13 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
       >
         <View style={styles.modalContent}>
           <Text style={styles.confirmText}>
-            Are you sure you want to delete this loop? This cannot be undone.
+            Delete this loop and all its runs? This cannot be undone.
           </Text>
           <View style={styles.confirmButtons}>
             <Button variant="ghost" onPress={handleCloseDelete}>
               Cancel
             </Button>
-            <Button variant="destructive" onPress={handleConfirmDelete} disabled={isDeleting}>
+            <Button variant="destructive" onPress={handleConfirmDelete} disabled={isDeletingTemplate}>
               Delete
             </Button>
           </View>

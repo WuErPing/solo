@@ -261,6 +261,11 @@ describe("ScheduleEditModal", () => {
     });
   }
 
+  it("keeps custom hours intact when editing", () => {
+    renderModal(makeSchedule({ cadence: { type: "cron", expression: "0 9,17 * * *" } }));
+    expect(container?.textContent).toContain("Cron Expression");
+  });
+
   it("renders provider cards", () => {
     renderModal();
 

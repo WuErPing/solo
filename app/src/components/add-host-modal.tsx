@@ -259,7 +259,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       onClose={handleClose}
       testID="add-host-modal"
     >
-      <Text style={styles.helper}>Enter the address of a Solo server.</Text>
+      <Text style={styles.helper}>Enter a reachable Solo address on a trusted network, such as 192.168.1.10:17612.</Text>
 
       <View style={styles.field}>
         <Text style={styles.label}>Host</Text>

@@ -593,6 +593,9 @@ func TestTranslatePermissionRequest(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected PermissionRequestedStreamEvent, got %T", evt.Event)
 	}
+	if perm.Request.Detail != nil || perm.Request.Description != "run ls" {
+		t.Errorf("untyped tool must use plain description and input, got %+v", perm.Request)
+	}
 	if perm.Request.ID != "perm-1" {
 		t.Errorf("expected permission ID perm-1, got %q", perm.Request.ID)
 	}

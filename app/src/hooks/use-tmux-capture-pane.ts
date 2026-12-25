@@ -84,8 +84,10 @@ export function useTmuxCapturePane(
   paneId: string,
   enabled: boolean,
   cols?: number,
+  paneIdentity?: string,
+  initialScrollback = DEFAULT_SCROLLBACK_LINES,
 ): TmuxCapturePaneResult {
-  const [scrollbackLines, setScrollbackLines] = useState(DEFAULT_SCROLLBACK_LINES);
+  const [scrollbackLines, setScrollbackLines] = useState(initialScrollback);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const store = getHostRuntimeStore();
   const client = store.getClient(serverId);
@@ -119,7 +121,7 @@ export function useTmuxCapturePane(
   }, [scrollbackLines, cols]);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols),
+    queryKey: [...tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols), ...(paneIdentity ? [paneIdentity] : [])],
     enabled: enabled && Boolean(client) && isConnected,
     staleTime: 5_000,
     refetchInterval:
@@ -134,7 +136,7 @@ export function useTmuxCapturePane(
       );
 
       // Daemon says content unchanged — return cached result (same object ref)
-      if (payload.changed === false) {
+      if (payload.changed === false && !payload.error) {
         if (payload.contentHash) {
           lastContentHashRef.current = payload.contentHash;
         }
@@ -155,6 +157,7 @@ export function useTmuxCapturePane(
       if (
         prevResultRef.current &&
         prevResultRef.current.content === newContent &&
+        prevResultRef.current.error === (payload.error ?? null) &&
         prevResultRef.current.defaultFg === newDefaultFg &&
         prevResultRef.current.defaultBg === newDefaultBg &&
         prevResultRef.current.paneCols === newPaneCols

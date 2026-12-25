@@ -90,6 +90,14 @@ describe("useTmuxCapturePane", () => {
     expect(mockClient.tmuxCapturePane).toHaveBeenCalledWith("pane-1", -200, undefined, undefined);
   });
 
+  it("reports a failed capture even when the text did not change", async () => {
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.content).toBe("$ ls\nfile.txt"));
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "$ ls\nfile.txt", error: "pane gone" });
+    act(() => { result.current.refetch(); });
+    await waitFor(() => expect(result.current.error).toBe("pane gone"));
+  });
+
   it("uses default scrollback of 200 lines", async () => {
     const { result } = renderCapturePaneHook();
 

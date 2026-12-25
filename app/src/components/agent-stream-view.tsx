@@ -21,8 +21,15 @@ import {
   type ViewStyle,
 } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
-import { useIsCompactFormFactor , MAX_CONTENT_WIDTH } from "@/constants/layout";
-import { useMutation } from "@tanstack/react-query";
+import { useIsCompactFormFactor, MAX_CONTENT_WIDTH } from "@/constants/layout";
+import { useHosts } from "@/runtime/host-runtime";
+import { useToast } from "@/contexts/toast-context";
+import { usePermissionTarget } from "@/stores/permission-target-store";
+import {
+  checkPermission,
+  isExtendedGrant,
+  type PermissionStatus,
+} from "@/utils/permission-decision";
 import { useRouter } from "expo-router";
 import Animated, {
   FadeIn,
@@ -588,10 +595,46 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [getGapBetween, renderStreamItemContent, agent.status, streamRenderStrategy],
     );
 
-    const pendingPermissionItems = useMemo(
-      () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
-      [pendingPermissions, agentId],
+    const toast = useToast();
+    const target = usePermissionTarget((state) =>
+      state.target?.agentId === agentId && state.target.serverId === resolvedServerId
+        ? state.target
+        : null,
     );
+    const pendingPermissionItems = useMemo(() => {
+      const items = Array.from(pendingPermissions.values()).filter(
+        (perm) => perm.agentId === agentId,
+      );
+      if (target) {
+        items.sort(
+          (a, b) =>
+            Number(a.request.id === target.requestId) - Number(b.request.id === target.requestId),
+        );
+      }
+      return items;
+    }, [pendingPermissions, agentId, target]);
+
+    useEffect(() => {
+      if (!target || !client) return;
+      if (pendingPermissionItems.some((item) => item.request.id === target.requestId)) {
+        scrollToBottom();
+        return;
+      }
+      let cancelled = false;
+      void checkPermission(() => client.fetchAgent(agentId), target.requestId).then((status) => {
+        if (cancelled || usePermissionTarget.getState().target !== target || status === "pending")
+          return;
+        usePermissionTarget.setState({ target: null });
+        toast.show(
+          status === "closed"
+            ? "This request was already handled or has expired."
+            : "Could not verify this request. Check your host connection.",
+        );
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [agentId, client, pendingPermissionItems, scrollToBottom, target, toast]);
 
     const showWorkingIndicator = agent.status === "running";
     const pendingPermissionsNode = useMemo(
@@ -599,11 +642,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         pendingPermissionItems.length > 0 ? (
           <View style={stylesheet.permissionsContainer}>
             {pendingPermissionItems.map((permission) => (
-              <PermissionRequestCard key={permission.key} permission={permission} client={client} />
+              <PermissionRequestCard
+                key={permission.key}
+                permission={permission}
+                client={client}
+                serverId={resolvedServerId}
+                workspaceId={workspaceId}
+                cwd={workspaceRoot}
+                targeted={permission.request.id === target?.requestId}
+              />
             ))}
           </View>
         ) : null,
-      [client, pendingPermissionItems],
+      [client, pendingPermissionItems, resolvedServerId, workspaceId, workspaceRoot, target],
     );
     const workingIndicatorNode = useMemo(
       () =>
@@ -832,8 +883,14 @@ function WorkingIndicator() {
     }),
     [theme],
   );
-  const dotOneCombinedStyle = useMemo(() => [dotBaseStyle, dotOneStyle], [dotBaseStyle, dotOneStyle]);
-  const dotTwoCombinedStyle = useMemo(() => [dotBaseStyle, dotTwoStyle], [dotBaseStyle, dotTwoStyle]);
+  const dotOneCombinedStyle = useMemo(
+    () => [dotBaseStyle, dotOneStyle],
+    [dotBaseStyle, dotOneStyle],
+  );
+  const dotTwoCombinedStyle = useMemo(
+    () => [dotBaseStyle, dotTwoStyle],
+    [dotBaseStyle, dotTwoStyle],
+  );
   const dotThreeCombinedStyle = useMemo(
     () => [dotBaseStyle, dotThreeStyle],
     [dotBaseStyle, dotThreeStyle],
@@ -874,10 +931,8 @@ function TurnCopyButtonSlot({ strategy, items, startIndex }: TurnCopyButtonSlotP
   return <TurnCopyButton getContent={getContent} />;
 }
 
-interface ToolCallSlotProps extends Omit<
-  ComponentProps<typeof ToolCall>,
-  "onInlineDetailsExpandedChange"
-> {
+interface ToolCallSlotProps
+  extends Omit<ComponentProps<typeof ToolCall>, "onInlineDetailsExpandedChange"> {
   itemId: string;
   onInlineDetailsExpandedChangeByItemId: (itemId: string, expanded: boolean) => void;
 }
@@ -937,7 +992,15 @@ function PermissionActionButton({
   const optionTextStyle = isPrimary ? optionTextPrimaryStyle : permissionStyles.optionText;
   const colorMapping = isPrimary ? primaryColorMapping : mutedColorMapping;
   return (
-    <Pressable testID={testID} style={pressableStyle} onPress={handlePress} disabled={isResponding}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={action.label}
+      accessibilityState={{ disabled: isResponding, busy: isRespondingAction }}
+      testID={testID}
+      style={pressableStyle}
+      onPress={handlePress}
+      disabled={isResponding}
+    >
       {isRespondingAction ? (
         <ThemedActivityIndicator size="small" uniProps={colorMapping} />
       ) : (
@@ -950,15 +1013,81 @@ function PermissionActionButton({
   );
 }
 
+type DecisionStatus = PermissionStatus | "sending" | "checking" | null;
+
+function PermissionHeader({
+  serverId,
+  workspaceId,
+  cwd,
+  targeted,
+  status,
+  checkStatus,
+}: {
+  serverId: string;
+  workspaceId: string | null;
+  cwd: string;
+  targeted: boolean;
+  status: DecisionStatus;
+  checkStatus: () => void;
+}) {
+  const host = useHosts().find((item) => item.serverId === serverId)?.label || serverId;
+  const workspace = useSessionStore((state) =>
+    workspaceId ? state.sessions[serverId]?.workspaces.get(workspaceId) : null,
+  );
+  const branch = workspace?.gitRuntime?.currentBranch;
+  const context = [host, workspace?.projectDisplayName || cwd, branch || workspace?.name]
+    .filter(Boolean)
+    .join(" · ");
+
+  const notice =
+    status === "sending"
+      ? "Waiting for host confirmation…"
+      : status === "checking"
+        ? "Checking request status…"
+        : status === "pending"
+          ? "The host still needs your decision. You can try again."
+          : status === "unknown"
+            ? "Delivery unconfirmed. Reconnect and check before trying again."
+            : status === "closed"
+              ? "This request was already handled or has expired."
+              : null;
+  return (
+    <>
+      <Text selectable style={permissionStyles.description}>
+        {targeted ? "From notification · " : ""}
+        {context}
+      </Text>
+      {notice ? (
+        <Text accessibilityLiveRegion="polite" style={permissionStyles.question}>
+          {notice}
+        </Text>
+      ) : null}
+      {status === "unknown" ? (
+        <Pressable accessibilityRole="button" style={pressableStyle} onPress={checkStatus}>
+          <Text style={permissionStyles.optionText}>Check status</Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
+}
+
 function PermissionRequestCard({
   permission,
   client,
+  serverId,
+  workspaceId,
+  cwd,
+  targeted,
 }: {
   permission: PendingPermission;
   client: DaemonClient | null;
+  serverId: string;
+  workspaceId: string | null;
+  cwd: string;
+  targeted: boolean;
 }) {
   const isMobile = useIsCompactFormFactor();
-
+  const toast = useToast();
   const { request } = permission;
   const isPlanRequest = request.kind === "plan";
   const title = isPlanRequest ? "Plan" : (request.title ?? request.name ?? "Permission Required");
@@ -989,7 +1118,7 @@ function PermissionRequestCard({
       },
       {
         id: "accept",
-        label: isPlanRequest ? "Implement" : "Accept",
+        label: isPlanRequest ? "Implement" : "Allow once",
         behavior: "allow",
         variant: "primary",
       },
@@ -1012,68 +1141,87 @@ function PermissionRequestCard({
     return undefined;
   }, [request]);
 
-  const permissionMutation = useMutation({
-    mutationFn: async (input: {
-      agentId: string;
-      requestId: string;
-      response: AgentPermissionResponse;
-    }) => {
-      if (!client) {
-        throw new Error("Daemon client unavailable");
-      }
-      return client.respondToPermissionAndWait(
-        input.agentId,
-        input.requestId,
-        input.response,
-        15000,
-      );
-    },
-  });
-  const {
-    reset: resetPermissionMutation,
-    mutateAsync: respondToPermission,
-    isPending: isResponding,
-  } = permissionMutation;
-
+  const [expanded, setExpanded] = useState(false);
+  const toggleExpanded = useCallback(() => setExpanded((value) => !value), []);
+  const hasExtendedActions = resolvedActions.some(isExtendedGrant);
+  const actions = expanded
+    ? resolvedActions
+    : resolvedActions.filter((action) => !isExtendedGrant(action));
+  const [status, setStatus] = useState<DecisionStatus>(null);
   const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
+  const busy = useRef(false);
+  const isResponding = status !== null && status !== "pending";
+  const requestId = request.id;
+  const { agentId } = permission;
 
-  const [prevPermissionRequestId, setPrevPermissionRequestId] = useState(permission.request.id);
-  if (prevPermissionRequestId !== permission.request.id) {
-    setPrevPermissionRequestId(permission.request.id);
-    resetPermissionMutation();
-    setRespondingActionId(null);
-  }
+  const checkStatus = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setStatus("checking");
+    const result = client?.isConnected
+      ? await checkPermission(() => client.fetchAgent(agentId), requestId)
+      : "unknown";
+    busy.current = false;
+    setStatus(result);
+  }, [agentId, client, requestId]);
+
   const handleResponse = useCallback(
-    (response: AgentPermissionResponse) => {
-      respondToPermission({
-        agentId: permission.agentId,
-        requestId: permission.request.id,
-        response,
-      }).catch((error) => {
-        console.error("[PermissionRequestCard] Failed to respond to permission:", error);
-      });
-    },
-    [permission.agentId, permission.request.id, respondToPermission],
-  );
-  const handleActionPress = useCallback(
-    (action: AgentPermissionAction) => {
-      setRespondingActionId(action.id);
-      if (action.behavior === "allow") {
-        handleResponse({
-          behavior: "allow",
-          selectedActionId: action.id,
-        });
+    async (response: AgentPermissionResponse) => {
+      if (busy.current || isResponding) return;
+      if (!client?.isConnected) {
+        setStatus("unknown");
         return;
       }
-      handleResponse({
-        behavior: "deny",
-        selectedActionId: action.id,
-        message: "Denied by user",
-      });
+      busy.current = true;
+      setStatus("sending");
+      setRespondingActionId(response.selectedActionId ?? null);
+      if (targeted) usePermissionTarget.setState({ target: null });
+      try {
+        const { resolution } = await client.respondToPermissionAndWait(
+          agentId,
+          requestId,
+          response,
+          15000,
+        );
+        setStatus("closed");
+        toast.show(
+          resolution.behavior === "deny"
+            ? "Host confirmed denial."
+            : request.kind === "question"
+              ? "Host received the answer."
+              : "Host confirmed approval.",
+        );
+      } catch {
+        // Never automatically replay an approval when its acknowledgement was lost.
+        busy.current = false;
+        setRespondingActionId(null);
+        await checkStatus();
+      }
+    },
+    [agentId, checkStatus, client, isResponding, request.kind, requestId, targeted, toast],
+  );
+
+  const handleActionPress = useCallback(
+    (action: AgentPermissionAction) => {
+      void handleResponse(
+        action.behavior === "allow"
+          ? { behavior: "allow", selectedActionId: action.id }
+          : { behavior: "deny", selectedActionId: action.id, message: "Denied by user" },
+      );
     },
     [handleResponse],
   );
 
+  const header = (
+    <PermissionHeader
+      serverId={serverId}
+      workspaceId={workspaceId}
+      cwd={cwd}
+      targeted={targeted}
+      status={status}
+      checkStatus={checkStatus}
+    />
+  );
   const optionsContainerStyle = useMemo(
     () => [
       permissionStyles.optionsContainer,
@@ -1082,24 +1230,40 @@ function PermissionRequestCard({
     [isMobile],
   );
 
+  if (status === "closed") return <View style={permissionStyles.container}>{header}</View>;
   if (request.kind === "question") {
     return (
-      <QuestionFormCard
-        permission={permission}
-        onRespond={handleResponse}
-        isResponding={isResponding}
-      />
+      <>
+        {header}
+        <QuestionFormCard
+          permission={permission}
+          onRespond={handleResponse}
+          isResponding={isResponding}
+        />
+      </>
     );
   }
 
   const footer = (
     <>
       <Text testID="permission-request-question" style={permissionStyles.question}>
-        How would you like to proceed?
+        {isPlanRequest ? "How would you like to proceed?" : request.name || "Review this operation"}
       </Text>
+      {hasExtendedActions ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={toggleExpanded}
+          style={pressableStyle}
+        >
+          <Text style={permissionStyles.optionText}>
+            {expanded ? "Hide broader permissions" : "More options · broader permissions"}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <View style={optionsContainerStyle}>
-        {resolvedActions.map((action) => {
+        {actions.map((action) => {
           const isPrimary = action.variant === "primary";
           const isRespondingAction = respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
@@ -1128,18 +1292,22 @@ function PermissionRequestCard({
 
   if (isPlanRequest && planMarkdown) {
     return (
-      <PlanCard
-        title={title}
-        description={description}
-        text={planMarkdown}
-        footer={footer}
-        disableOuterSpacing
-      />
+      <>
+        {header}
+        <PlanCard
+          title={title}
+          description={description}
+          text={planMarkdown}
+          footer={footer}
+          disableOuterSpacing
+        />
+      </>
     );
   }
 
   return (
     <View style={permissionStyles.container}>
+      {header}
       <Text style={permissionStyles.title}>{title}</Text>
 
       {description ? <Text style={permissionStyles.description}>{description}</Text> : null}
@@ -1318,11 +1486,14 @@ const permissionStyles = StyleSheet.create((theme) => ({
   },
   optionsContainerDesktop: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "flex-start",
     alignItems: "center",
     width: "100%",
   },
   optionButton: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingVertical: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
     borderRadius: theme.borderRadius.md,

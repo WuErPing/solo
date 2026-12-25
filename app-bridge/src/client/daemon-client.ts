@@ -469,6 +469,7 @@ export interface WaitForChatMessagesOptions {
   requestId?: string;
 }
 export interface RunLoopOptions {
+  templateID?: string;
   prompt: string;
   cwd: string;
   verifyPrompt?: string | null;
@@ -785,8 +786,8 @@ export class DaemonClient {
     this.agentRpc.sendHeartbeat(params);
   }
 
-  registerPushToken(token: string): void {
-    this.agentRpc.registerPushToken(token);
+  registerPushToken(token: string, showPreview?: boolean): void {
+    this.agentRpc.registerPushToken(token, showPreview);
   }
 
   async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{

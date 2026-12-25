@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { View, Text } from "react-native";
+import { View, Text, Pressable, ScrollView } from "react-native";
+import { router } from "expo-router";
+import { WorkbenchNav } from "@/components/workbench-nav";
+import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
+import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getLastNavigationWorkspaceRouteSelection,
+  hydrateLastNavigationWorkspaceRouteSelection,
+  useIsLastNavigationWorkspaceRouteSelectionLoaded,
+} from "@/stores/navigation-active-workspace-store";
+import { groupWorkbench, recentWorkspaces } from "@/utils/workbench";
+import { formatTimeAgo } from "@/utils/time";
+import { shortenPath } from "@/utils/shorten-path";
+import {
+  buildHostAgentDetailRoute,
+  buildHostDashboardRoute,
+  buildHostWorkspaceRoute,
+} from "@/utils/host-routes";
 import { StyleSheet } from "react-native-unistyles";
 import { FolderOpen, Smartphone } from "lucide-react-native";
 import { SoloLogo } from "@/components/icons/solo-logo";
@@ -18,6 +35,92 @@ import {
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
+
+function ProjectWorkbench({ serverId }: { serverId: string }) {
+  const hosts = useHosts();
+  const online = useHostRuntimeIsConnected(serverId);
+  const host = hosts.find((h) => h.serverId === serverId);
+  const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
+  const { agents } = useAggregatedAgents();
+  const loaded = useIsLastNavigationWorkspaceRouteSelectionLoaded();
+  useEffect(() => {
+    void hydrateLastNavigationWorkspaceRouteSelection();
+  }, []);
+  const last = loaded ? getLastNavigationWorkspaceRouteSelection() : null;
+  const local = agents.filter((agent) => agent.serverId === serverId);
+  const groups = groupWorkbench(local, serverId);
+  const [first, ...recent] = recentWorkspaces(
+    Array.from(workspaces?.values() ?? []),
+    local,
+    last?.serverId === serverId ? last.workspaceId : undefined,
+  );
+  const openInbox = useCallback(
+    () => router.navigate(buildHostDashboardRoute(serverId)),
+    [serverId],
+  );
+  if (!first) return null;
+  return (
+    <View style={styles.workbench}>
+      <Text style={styles.subtitle}>
+        {host?.label ?? serverId} · {online ? "Online" : "Offline snapshot"}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        testID="open-project-continue"
+        style={styles.continue}
+        onPress={() => router.navigate(buildHostWorkspaceRoute(serverId, first.id))}
+      >
+        <Text style={styles.continueTitle} numberOfLines={2}>
+          Continue {first.projectDisplayName || first.name}
+        </Text>
+        <Text style={styles.continueDetail} numberOfLines={1} ellipsizeMode="middle">
+          {first.name} · {shortenPath(first.workspaceDirectory)}
+        </Text>
+      </Pressable>
+      <View style={styles.groupHeader}>
+        <Text style={styles.section}>Inbox</Text>
+        <Button size="sm" variant="ghost" onPress={openInbox} testID="open-project-inbox">
+          View all
+        </Button>
+      </View>
+      <Text style={styles.meta}>
+        {groups.needs_input.length} need input · {groups.failed.length} failed ·{" "}
+        {groups.running.length} running · {groups.attention.length} unread
+      </Text>
+      {groups.needs_input.slice(0, 2).map((agent) => (
+        <Pressable
+          key={agent.id}
+          accessibilityRole="button"
+          style={styles.item}
+          onPress={() => router.navigate(buildHostAgentDetailRoute(serverId, agent.id))}
+        >
+          <Text style={styles.itemTitle} numberOfLines={1}>
+            Review · {agent.title || "New session"}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            {shortenPath(agent.cwd)} · {formatTimeAgo(agent.lastActivityAt)}
+          </Text>
+        </Pressable>
+      ))}
+      {recent.length > 0 ? <Text style={styles.section}>Recent projects</Text> : null}
+      {recent.slice(0, 3).map((workspace) => (
+        <Pressable
+          key={workspace.id}
+          accessibilityRole="button"
+          style={styles.item}
+          onPress={() => router.navigate(buildHostWorkspaceRoute(serverId, workspace.id))}
+        >
+          <Text style={styles.itemTitle} numberOfLines={1}>
+            {workspace.projectDisplayName} · {workspace.name}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1} ellipsizeMode="middle">
+            {shortenPath(workspace.workspaceDirectory)}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
 export function OpenProjectScreen({ serverId }: { serverId: string }) {
   const openDesktopAgentList = usePanelStore((s) => s.openDesktopAgentList);
@@ -45,22 +148,28 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
   return (
     <View style={styles.container}>
       <MenuHeader borderless />
-      <View style={styles.content}>
+      <ScrollView contentContainerStyle={styles.content}>
         <TitlebarDragRegion />
-        <View style={styles.logo}>
-          <SoloLogo size={56} />
-        </View>
-        <View style={styles.headingGroup}>
-          <Text style={styles.heading}>What shall we build today?</Text>
-          {hasHydrated && !hasProjects ? (
-            <Text style={styles.subtitle}>
-              Add a project folder to start running agents on your codebase
-            </Text>
-          ) : null}
-        </View>
+        {hasProjects ? (
+          <ProjectWorkbench serverId={serverId} />
+        ) : (
+          <>
+            <View style={styles.logo}>
+              <SoloLogo size={56} />
+            </View>
+            <View style={styles.headingGroup}>
+              <Text style={styles.heading}>What shall we build today?</Text>
+              {hasHydrated && !hasProjects ? (
+                <Text style={styles.subtitle}>
+                  Add a project folder to start running agents on your codebase
+                </Text>
+              ) : null}
+            </View>
+          </>
+        )}
         <View style={styles.cta}>
           <Button
-            variant="default"
+            variant={hasProjects ? "outline" : "default"}
             leftIcon={FolderOpen}
             onPress={handleOpenPicker}
             testID="open-project-submit"
@@ -78,7 +187,8 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
             </Button>
           ) : null}
         </View>
-      </View>
+      </ScrollView>
+      <WorkbenchNav serverId={serverId} current="Projects" />
       <PairDeviceModal
         visible={isPairDeviceOpen}
         onClose={handleClosePairDevice}
@@ -96,7 +206,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   content: {
     position: "relative",
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
     gap: 0,
@@ -106,6 +216,39 @@ const styles = StyleSheet.create((theme) => ({
       md: HEADER_INNER_HEIGHT + theme.spacing[6],
     },
   },
+  workbench: { width: "100%", maxWidth: 540, gap: theme.spacing[3] },
+  continue: {
+    padding: theme.spacing[4],
+    gap: theme.spacing[1],
+    backgroundColor: theme.colors.accent,
+    borderRadius: theme.borderRadius.xl,
+  },
+  continueTitle: {
+    color: theme.colors.accentForeground,
+    fontSize: theme.fontSize.xl,
+    fontWeight: theme.fontWeight.semibold,
+  },
+  continueDetail: { color: theme.colors.accentForeground, fontSize: theme.fontSize.sm },
+  groupHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  section: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.lg,
+    fontWeight: theme.fontWeight.semibold,
+  },
+  item: {
+    padding: theme.spacing[3],
+    gap: theme.spacing[1],
+    backgroundColor: theme.colors.surface1,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
+  },
+  itemTitle: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
+  meta: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   logo: {
     marginBottom: theme.spacing[8],
   },
@@ -114,7 +257,9 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[3],
   },
   cta: {
-    marginTop: theme.spacing[12],
+    marginTop: theme.spacing[6],
+    flexWrap: "wrap",
+    justifyContent: "center",
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],

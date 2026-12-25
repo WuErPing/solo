@@ -256,6 +256,14 @@ Other knobs (`backend`, `root`, `retention_days`, `queue_size`, `overflow`, `red
 
 ---
 
+## Working across Web and Android
+
+- **Connect or resume.** Run `solo-cli daemon pair` on the host. Scan the code on Android or paste the pairing link. A phone already connected through Solo Relay can also approve a browser sign-in. If a saved host is offline, retry or switch hosts.
+- **Find work.** Open **Inbox** for pending input, failures, running agents and new replies. Compact screens link **Projects**, **Inbox**, **Recent** and **Tmux**. On Web, press **Cmd/Ctrl + K** to find an approval, agent, open tab, project or tmux session. The explorer overlays narrow workspaces and split diffs depend on the space in the diff pane.
+- **Review an approval.** Check the host and request before responding. If confirmation is missing, reconnect and select **Check status** before trying again. After a turn, **Review changes** opens the workspace diff, which may include your edits. Verify tests separately.
+- **Use a Markdown file.** **Draft** opens an editable message. On Android, use **Select text**, copy a passage, then quote it in the last chat or a new draft. **Start in tmux…** previews the host, directory and command. The default **Reference** mode starts the CLI on confirmation and leaves the text unsent. Claude and Codex also offer **Analyze** and **Follow instructions**, which send the prompt on confirmation.
+- **Control Android alerts.** In **Settings → General → Notifications**, completion previews are off by default. Update and reconnect each daemon for the preference to apply. **Send test** checks the local approval channel only. See [push delivery and approvals](docs/architecture/push-notifications.md).
+
 ## Tmux Dashboard
 
 The app includes a Tmux Dashboard that automatically detects AI agents running in tmux sessions and provides interactive control.
@@ -270,12 +278,13 @@ Three-layer detection identifies agents even when `pane_current_command` reports
 
 ### Features
 
-- **New session creation** — create new tmux sessions directly from the dashboard with optional working directory and command
+- **New session creation** — enter a session name in the dashboard. Launching from Markdown also supplies the workspace directory and reviewed command.
 - **Agent cards** — grouped by agent name with session badge (session name, window, pane), tap to filter
 - **Non-agent pane display** — browse and interact with non-agent tmux panes (shells, editors, etc.) grouped by command
 - **Command history** — track and display recent commands sent to coding agents, with delete support for stale entries
 - **Session management** — close (kill) tmux sessions with confirmation dialog from agent/pane cards
-- **Pane content capture** — live terminal view (last 500 lines), auto-refreshes every 5 seconds
+- **Pane content capture** — read recent output, scroll up for older lines and return to the bottom to follow new output
+- **Draft recovery** — unsent text stays with its host, session and pane. After **Delivery unknown**, inspect the pane before choosing **I checked**. Solo never automatically resends the command. See [recovery and storage](docs/architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow).
 - **Terminal themes** — configurable color themes (system, dark, light, Bash, auto) for pane rendering
 - **Interactive control** — send text commands with Enter, or use quick-action buttons:
   - Arrow keys (↑↓←→) for TUI menu navigation
@@ -303,8 +312,8 @@ Solo includes a timezone-aware cron scheduling system for running automated task
 
 - **Timezone-aware cron** — users input schedules in their local timezone; expressions are stored as UTC and evaluated directly in UTC to avoid double-conversion bugs
 - **Friendly UI** — create, edit, list, and view scheduled tasks with frequency presets, time inputs, and timezone display
-- **Readable descriptions** — cadences are shown in friendly text (e.g., "Daily at 00:25") alongside the raw UTC expression
-- **Agent targeting** — assign schedules to existing agents or create new ones for each run
+- **Run preview** — choose a recent workspace and provider, check up to three estimated local runs and expand **Show UTC expression** for cron. Recheck times across daylight saving changes because the daemon evaluates a fixed UTC expression.
+- **Agent targeting** — the creation form targets a provider. The protocol also supports an existing agent or a new agent template.
 - **Execution history** — full run record tracking for every scheduled task
 - **Self-healing** — stale `nextRunAt` values are automatically repaired on daemon load
 - **Schedule Assistant** — create and edit schedules in natural language from a chat panel ("Ask AI"), powered by the host's configured LLM providers; every change is a proposal applied only after explicit user confirm
@@ -316,7 +325,7 @@ Solo includes a timezone-aware cron scheduling system for running automated task
 Solo includes an LLM-driven loop system that evolves scheduled tasks into autonomous iteration loops.
 
 - **Full CRUD** — create, inspect, update, run, stop, and delete loops from the app or CLI
-- **Loop Templates** — reusable template CRUD for defining loop configurations; instances are grouped by template
+- **Loop templates** — review the directory, provider, permission mode, verification command and iteration limit. Each run creates a separate instance under the template. Resizing preserves the form draft in memory. Recheck permissions before creating the loop.
 - **App UI** — dedicated screens for loop list, detail, instance detail, and creation in the sidebar
 - **CLI commands** — `solo-cli loop ls|run|status|stop|update|delete`
 - **Provider integration** — loops use existing AI providers to execute iteration steps
@@ -398,6 +407,7 @@ A separate `semantic-check.yml` workflow runs an advisory LLM ADR-consistency ch
 - [Session Memory Persistence](docs/architecture/session-memory-persistence.md)
 - [Agent Stall Detection](docs/architecture/agent-stall-detection.md)
 - [Push Notifications](docs/architecture/push-notifications.md)
+- [Android Build and Device Verification](docs/release/mobile-app.md)
 - [Schedule Assistant](docs/architecture/schedule-assistant.md)
 - [Daemon Supervision](docs/architecture/daemon-supervision.md)
 - [Deployment Guide](docs/architecture/deployment.md)

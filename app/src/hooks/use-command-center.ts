@@ -4,14 +4,27 @@ import { router, usePathname, type Href } from "expo-router";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useSessionStore } from "@/stores/session-store";
 import { keyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher";
-import { useAllAgentsList } from "@/hooks/use-all-agents-list";
+import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
+import { useAggregatedTmuxAgents, type TmuxAgentOrPane } from "@/hooks/use-tmux-agents";
+import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
+import { useHosts } from "@/runtime/host-runtime";
+import {
+  buildWorkspaceTabPersistenceKey,
+  useWorkspaceLayoutStore,
+} from "@/stores/workspace-layout-store";
+import { findPaneById } from "@/stores/workspace-layout-actions";
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useNewAgentAction } from "@/hooks/use-new-agent-action";
 import {
   clearCommandCenterFocusRestoreElement,
   takeCommandCenterFocusRestoreElement,
 } from "@/utils/command-center-focus-restore";
-import { buildHostAgentDetailRoute, buildSettingsRoute } from "@/utils/host-routes";
+import {
+  buildHostAgentDetailRoute,
+  buildHostWorkspaceRoute,
+  parseHostWorkspaceRouteFromPathname,
+  buildSettingsRoute,
+} from "@/utils/host-routes";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { chordStringToShortcutKeys } from "@/keyboard/shortcut-string";
 import { getBindingIdForAction, getDefaultKeysForAction } from "@/keyboard/keyboard-shortcuts";
@@ -32,7 +45,12 @@ function isMatch(agent: AggregatedAgent, query: string): boolean {
   const q = query.toLowerCase();
   const title = (agent.title ?? "New agent").toLowerCase();
   const cwd = agent.cwd.toLowerCase();
-  return title.includes(q) || cwd.includes(q);
+  return (
+    title.includes(q) ||
+    cwd.includes(q) ||
+    agent.serverLabel.toLowerCase().includes(q) ||
+    ((agent.pendingPermissionCount ?? 0) > 0 && "pending permission approval".includes(q))
+  );
 }
 
 function sortAgents(left: AggregatedAgent, right: AggregatedAgent): number {
@@ -92,6 +110,7 @@ export interface CommandCenterActionItem {
   id: string;
   title: string;
   icon?: "plus" | "settings";
+  run?: () => void;
   route?: Href;
   shortcutKeys?: ShortcutKey[][];
 }
@@ -122,8 +141,107 @@ function resolveActionShortcutKeys(
   return defaultKeys ? [defaultKeys] : undefined;
 }
 
+// Index only known sessions and already open tabs. Search never reads the file system.
+function workspaceCommands(
+  labels: Map<string, string>,
+  agents: AggregatedAgent[],
+  panes: TmuxAgentOrPane[],
+): CommandCenterActionItem[] {
+  const layout = useWorkspaceLayoutStore.getState();
+  const commands: (CommandCenterActionItem & { time: number })[] = [];
+  const activity = new Map<string, number>();
+  for (const agent of agents) {
+    const key = [agent.serverId, agent.cwd].join("\0");
+    activity.set(key, Math.max(activity.get(key) ?? 0, agent.lastActivityAt.getTime()));
+  }
+  for (const [serverId, session] of Object.entries(useSessionStore.getState().sessions)) {
+    for (const workspace of session.workspaces?.values() ?? []) {
+      const workspaceId = workspace.id;
+      const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+      if (!key) continue;
+      const route = buildHostWorkspaceRoute(serverId, workspaceId);
+      const source = [
+        labels.get(serverId) ?? serverId,
+        workspace.projectDisplayName,
+        workspace.name,
+      ].join(" · ");
+      const tabs = layout.getWorkspaceTabs(key);
+      let last = activity.get([serverId, workspace.workspaceDirectory].join("\0")) ?? 0;
+      for (const { target, tabId, createdAt } of tabs) {
+        last = Math.max(last, createdAt);
+        if (target.kind !== "terminal" && target.kind !== "file" && target.kind !== "draft")
+          continue;
+        const title =
+          target.kind === "file"
+            ? target.path
+            : target.kind === "terminal"
+              ? "Terminal " + target.terminalId
+              : "Draft";
+        commands.push({
+          kind: "action",
+          id: "tab:" + key + ":" + tabId,
+          title: title + " · " + source,
+          time: createdAt,
+          run: () => {
+            layout.focusTab(key, tabId);
+            router.navigate(route);
+          },
+        });
+      }
+      commands.push({
+        kind: "action",
+        id: "workspace:" + key,
+        title: "Workspace · " + source + " · " + workspace.workspaceDirectory,
+        time: last,
+        run: () => router.navigate(route),
+      });
+    }
+  }
+  for (const pane of panes) {
+    commands.push({
+      kind: "action",
+      id: "tmux:" + pane.serverId + ":" + pane.paneId,
+      title: [
+        "tmux",
+        pane.sessionName,
+        pane.windowName,
+        pane.paneId,
+        pane.serverLabel,
+        pane.workingDir,
+      ].join(" · "),
+      time: (pane.lastContentChange ?? 0) * 1000,
+      run: () => {
+        useTmuxAgentStore.getState().setSelectedAgent(pane);
+        router.push("/tmux-pane");
+      },
+    });
+  }
+  return commands.sort((a, b) => b.time - a.time);
+}
+
+function captureLocation(pathname: string): CommandCenterActionItem {
+  const location = parseHostWorkspaceRouteFromPathname(pathname);
+  const key = location && buildWorkspaceTabPersistenceKey(location);
+  const layout = key && useWorkspaceLayoutStore.getState().layoutByWorkspace[key];
+  const tab = layout && findPaneById(layout.root, layout.focusedPaneId)?.focusedTabId;
+  const pane =
+    (pathname === "/tmux-pane" || pathname === "/tmux-pane-xterm") &&
+    useTmuxAgentStore.getState().selectedAgent;
+  return {
+    kind: "action",
+    id: "return",
+    title: "Back to previous location",
+    run: () => {
+      if (key && tab) useWorkspaceLayoutStore.getState().focusTab(key, tab);
+      if (pane) useTmuxAgentStore.getState().setSelectedAgent(pane);
+      router.navigate(pathname as Href);
+    },
+  };
+}
+
 export function useCommandCenter() {
-  const _pathname = usePathname();
+  const pathname = usePathname();
+  const [previous, setPrevious] = useState<CommandCenterActionItem | null>(null);
   const routeActiveServerId = useActiveServerId();
   const { overrides } = useKeyboardShortcutOverrides();
   const open = useKeyboardShortcutsStore((s) => s.commandCenterOpen);
@@ -140,9 +258,19 @@ export function useCommandCenter() {
 
   const activeServerId = open ? routeActiveServerId : null;
 
-  const { agents } = useAllAgentsList({
-    serverId: activeServerId,
-  });
+  const { agents } = useAggregatedAgents();
+  const tmux = useAggregatedTmuxAgents({ enabled: open });
+  const hosts = useHosts();
+  const destinations = useMemo(
+    () =>
+      open
+        ? workspaceCommands(new Map(hosts.map((host) => [host.serverId, host.label])), agents, [
+            ...tmux.agents,
+            ...tmux.otherPanes,
+          ])
+        : [],
+    [open, hosts, agents, tmux.agents, tmux.otherPanes],
+  );
 
   const agentResults = useMemo(() => {
     if (!open || agents.length === 0) {
@@ -161,7 +289,7 @@ export function useCommandCenter() {
     if (!open) {
       return EMPTY_ACTION_ITEMS;
     }
-    return COMMAND_CENTER_ACTIONS.filter((action) =>
+    const actions = COMMAND_CENTER_ACTIONS.filter((action) =>
       matchesActionQuery(query, action),
     ).map<CommandCenterActionItem>((action) => ({
       kind: "action",
@@ -171,7 +299,14 @@ export function useCommandCenter() {
       route: action.routeKind === "settings" ? settingsRoute : undefined,
       shortcutKeys: resolveActionShortcutKeys(action.actionId, overrides),
     }));
-  }, [open, query, settingsRoute, overrides]);
+    const q = query.trim().toLowerCase();
+    if (!q && previous) actions.unshift(previous);
+    return actions.concat(
+      q
+        ? destinations.filter((item) => item.title.toLowerCase().includes(q))
+        : destinations.slice(0, 4),
+    );
+  }, [open, query, settingsRoute, overrides, destinations, previous]);
 
   const items = useMemo(() => {
     if (!open) {
@@ -228,6 +363,11 @@ export function useCommandCenter() {
     (action: CommandCenterActionItem) => {
       clearCommandCenterFocusRestoreElement();
       setOpen(false);
+      if (action.run) {
+        didNavigateRef.current = true;
+        action.run();
+        return;
+      }
       if (action.id === "new-agent") {
         void newAgentAction();
         return;
@@ -243,13 +383,14 @@ export function useCommandCenter() {
 
   const handleSelectItem = useCallback(
     (item: CommandCenterItem) => {
+      setPrevious(captureLocation(pathname));
       if (item.kind === "action") {
         handleSelectAction(item.action);
         return;
       }
       handleSelectAgent(item.agent);
     },
-    [handleSelectAction, handleSelectAgent],
+    [handleSelectAction, handleSelectAgent, pathname],
   );
 
   useEffect(() => {
@@ -318,6 +459,7 @@ export function useCommandCenter() {
     if (!open) return;
 
     const handler = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       const currentItems = itemsRef.current;
       const key = event.key;
       if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Enter" && key !== "Escape") {
@@ -360,7 +502,10 @@ export function useCommandCenter() {
     open,
     inputRef,
     query,
-    setQuery,
+    setQuery: (value: string) => {
+      setQuery(value);
+      setActiveIndex(0);
+    },
     activeIndex,
     setActiveIndex,
     items,

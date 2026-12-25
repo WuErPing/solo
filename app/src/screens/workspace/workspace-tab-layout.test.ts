@@ -84,6 +84,12 @@ describe("computeWorkspaceTabLayout", () => {
     expect(result.items.every((item) => item.showLabel === false)).toBe(true);
   });
 
+  it("scrolls when short filenames would be hidden in the desktop row", () => {
+    const result = computeWorkspaceTabLayout({ viewportWidth: 600, tabLabelLengths: [8, 8, 8, 8, 8, 8], metrics: {...metrics, minTabWidth: 144} });
+    expect(result.requiresHorizontalScrollFallback).toBe(true);
+    expect(result.items.every((item) => item.width === 144 && item.labelCharCap >= 10)).toBe(true);
+  });
+
   it("returns empty layout details when there are no tabs", () => {
     const result = computeWorkspaceTabLayout({
       viewportWidth: 1200,

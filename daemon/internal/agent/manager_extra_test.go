@@ -710,3 +710,27 @@ func TestAgentManagerConcurrentReadWrite(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestPendingPermissionSurvivesSnapshotAndOnlyOneClientCanClaim(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	ag, err := m.CreateAgent(context.Background(), &protocol.AgentSessionConfig{Provider: "mock", Cwd: "/tmp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := protocol.PermissionRequest{ID: "p1", Title: "Write file"}
+	m.handleStreamEvent(ag, AgentStreamEvent{AgentID: ag.ID, Event: protocol.PermissionRequestedStreamEvent{Request: req}})
+	if pending := ag.ToSnapshot().PendingPermissions; len(pending) != 1 {
+		t.Fatalf("expected one pending request, got %v", pending)
+	}
+	if !ag.ClaimPermission(req.ID) || ag.ClaimPermission(req.ID) {
+		t.Fatal("must only accept one claim")
+	}
+	ag.ReleasePermission(req.ID)
+	if !ag.ClaimPermission(req.ID) {
+		t.Fatal("failed submission must be retryable")
+	}
+	m.EmitPermissionResolved(ag.ID, req.ID, protocol.AgentPermissionResponse{Behavior: "allow"})
+	if len(ag.ToSnapshot().PendingPermissions) != 0 || ag.ClaimPermission(req.ID) {
+		t.Fatal("stale approval remained actionable")
+	}
+}

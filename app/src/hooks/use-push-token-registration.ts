@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "@/utils/notifications";
 import Constants from "expo-constants";
 import type { DaemonClient } from "@server/client/daemon-client";
+import { useAppSettings } from "@/hooks/use-settings";
 import { isWeb } from "@/constants/platform";
 
 const STORAGE_PREFIX = "@solo:expo-push-token:";
@@ -22,7 +23,16 @@ function getExpoProjectId(): string | null {
   return null;
 }
 
-async function ensurePushPermission(): Promise<boolean> {
+export async function ensurePushPermission(): Promise<boolean> {
+  if (Platform.OS === "android") {
+    const { AndroidImportance: importance, setNotificationChannelAsync: channel } = Notifications;
+    await Promise.all([
+      channel("default", { name: "General", importance: importance.DEFAULT }),
+      channel("solo-approval", { name: "Approvals", importance: importance.HIGH }),
+      channel("solo-error", { name: "Errors", importance: importance.DEFAULT }),
+      channel("solo-finished", { name: "Completions", importance: importance.LOW }),
+    ]);
+  }
   const existing = await Notifications.getPermissionsAsync();
   if (existing.status === "granted") return true;
   if (!existing.canAskAgain) return false;
@@ -32,6 +42,8 @@ async function ensurePushPermission(): Promise<boolean> {
 
 export function usePushTokenRegistration(params: { client: DaemonClient; serverId: string }): void {
   const { client, serverId } = params;
+  const { settings, isLoading } = useAppSettings();
+  const showPreview = settings.showNotificationPreviews ?? false;
   const tokenRef = useRef<string | null>(null);
   const lastSentTokenRef = useRef<string | null>(null);
 
@@ -40,33 +52,31 @@ export function usePushTokenRegistration(params: { client: DaemonClient; serverI
     if (!client.isConnected) return;
     const token = tokenRef.current;
     if (!token) return;
-    if (lastSentTokenRef.current === token) return;
-    lastSentTokenRef.current = token;
-    client.registerPushToken(token);
-  }, [client]);
+    const key = `${token}:${showPreview}`;
+    if (isLoading || lastSentTokenRef.current === key) return;
+    client.registerPushToken(token, showPreview);
+    lastSentTokenRef.current = key;
+  }, [client, isLoading, showPreview]);
 
   useEffect(() => {
-    if (isWeb) return;
+    if (isWeb || isLoading) return;
 
+    tokenRef.current = null;
     const storageKey = `${STORAGE_PREFIX}${serverId}`;
     let cancelled = false;
 
     const run = async () => {
+      const granted = await ensurePushPermission();
+      if (!granted || cancelled) return;
+
       const cached = await AsyncStorage.getItem(storageKey);
       if (cancelled) return;
       if (cached && typeof cached === "string") {
         tokenRef.current = cached;
       }
 
-      const granted = await ensurePushPermission();
-      if (!granted || cancelled) return;
-
-      if (Platform.OS === "android") {
-        await Notifications.setNotificationChannelAsync("default", {
-          name: "default",
-          importance: Notifications.AndroidImportance.DEFAULT,
-        });
-      }
+      await registerIfPossible();
+      if (cancelled) return;
 
       const projectId = getExpoProjectId();
       if (!projectId) {
@@ -82,7 +92,7 @@ export function usePushTokenRegistration(params: { client: DaemonClient; serverI
 
       tokenRef.current = token;
       await AsyncStorage.setItem(storageKey, token);
-      await registerIfPossible();
+      if (!cancelled) await registerIfPossible();
     };
 
     void run().catch((error) => {
@@ -92,7 +102,7 @@ export function usePushTokenRegistration(params: { client: DaemonClient; serverI
     return () => {
       cancelled = true;
     };
-  }, [registerIfPossible, serverId]);
+  }, [registerIfPossible, serverId, isLoading]);
 
   useEffect(() => {
     const unsubscribe = client.subscribeConnectionStatus((state) => {

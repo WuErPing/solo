@@ -61,6 +61,13 @@ beforeEach(() => {
   resetPanelStore();
 });
 
+it("keeps the terminal pinned by default and allows moving it below automation", () => {
+  expect(usePanelStore.getState().tmuxPinned).toBe(true);
+  usePanelStore.getState().toggleTmuxPinned();
+  expect(usePanelStore.getState().tmuxPinned).toBe(false);
+  usePanelStore.getState().toggleTmuxPinned();
+});
+
 describe("panel-store explorer tab resolution", () => {
   const serverId = "server-1";
   const cwd = "/tmp/repo";

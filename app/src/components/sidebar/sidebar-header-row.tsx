@@ -10,6 +10,7 @@ interface SidebarHeaderRowProps {
   label: string;
   onPress: () => void;
   isActive?: boolean;
+  compact?: boolean;
   badgeLabel?: string;
   testID?: string;
   nativeID?: string;
@@ -28,6 +29,7 @@ export function SidebarHeaderRow({
   label,
   onPress,
   isActive = false,
+  compact = false,
   badgeLabel,
   testID,
   nativeID,
@@ -38,25 +40,28 @@ export function SidebarHeaderRow({
   const buttonStyle = useCallback(
     ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.button,
+      compact && styles.compactButton,
       (Boolean(hovered) || isActive) && styles.buttonHovered,
     ],
-    [isActive],
+    [isActive, compact],
   );
 
   const renderChildren = useCallback(
     (state: PressableStateCallbackType & { hovered?: boolean }) => {
       const isHighlighted = Boolean(state.hovered) || isActive;
-      const resolvedIconColor = iconColor ?? (isHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted);
+      const resolvedIconColor =
+        iconColor ?? (isHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted);
       return (
         <>
           <Icon size={theme.iconSize.md} color={resolvedIconColor} />
-          <SidebarHeaderRowLabel label={label} isHighlighted={isHighlighted} />
+          <SidebarHeaderRowLabel label={label} isHighlighted={isHighlighted} compact={compact} />
           {badgeLabel ? <SidebarHeaderRowBadge label={badgeLabel} /> : null}
         </>
       );
     },
     [
       Icon,
+      compact,
       iconColor,
       isActive,
       badgeLabel,
@@ -68,7 +73,7 @@ export function SidebarHeaderRow({
   );
 
   return (
-    <View style={styles.container}>
+    <View style={compact ? styles.compactContainer : styles.container}>
       <Pressable
         onPress={onPress}
         testID={testID}
@@ -87,13 +92,15 @@ export function SidebarHeaderRow({
 function SidebarHeaderRowLabel({
   label,
   isHighlighted,
+  compact,
 }: {
   label: string;
   isHighlighted: boolean;
+  compact: boolean;
 }) {
   const labelStyle = useMemo(
-    () => [styles.label, isHighlighted && styles.labelHighlighted],
-    [isHighlighted],
+    () => [styles.label, compact && styles.compactLabel, isHighlighted && styles.labelHighlighted],
+    [compact, isHighlighted],
   );
   return <Text style={labelStyle}>{label}</Text>;
 }
@@ -117,6 +124,20 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
     userSelect: "none",
+  },
+  compactContainer: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  compactButton: {
+    minHeight: { xs: 48, md: 40 },
+    gap: theme.spacing[1],
+    paddingHorizontal: theme.spacing[1],
+    justifyContent: "center",
+  },
+  compactLabel: {
+    fontSize: theme.fontSize.sm,
+    flexShrink: 1,
   },
   button: {
     flexDirection: "row",

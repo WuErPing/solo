@@ -1,3 +1,5 @@
+import { isValidCron, detectPreset, buildCronFromPreset, type FrequencyPreset, type CadenceType } from "@/utils/schedule-preview";
+import { SchedulePreview, WorkspaceChoices } from "@/components/automation-context";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { View, Text, Pressable, ScrollView } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -17,45 +19,6 @@ interface ScheduleEditModalProps {
   serverId: string;
   schedule: ScheduleSummary | null;
   onOpenAssistant?: () => void;
-}
-
-type FrequencyPreset = "daily" | "hourly" | "weekly" | "custom";
-type CadenceType = "cron" | "every";
-
-function buildCronFromPreset(preset: FrequencyPreset, hour: number, minute: number): string {
-  switch (preset) {
-    case "daily":
-      return `${minute} ${hour} * * *`;
-    case "hourly":
-      return `${minute} * * * *`;
-    case "weekly":
-      return `${minute} ${hour} * * 1`;
-    case "custom":
-      return "";
-  }
-}
-
-/** Try to detect which preset matches a local cron expression. */
-function detectPreset(expression: string): { preset: FrequencyPreset; hour: string; minute: string } {
-  const parts = expression.trim().split(/\s+/);
-  if (parts.length !== 5) return { preset: "custom", hour: "9", minute: "0" };
-  const [m, h, dom, mon, dow] = parts;
-
-  // daily: M H * * *
-  if (dom === "*" && mon === "*" && dow === "*") {
-    // hourly: M * * * *
-    if (h === "*") {
-      return { preset: "hourly", hour: "0", minute: m };
-    }
-    return { preset: "daily", hour: h, minute: m };
-  }
-
-  // weekly: M H * * 1 (Monday)
-  if (dom === "*" && mon === "*" && dow === "1") {
-    return { preset: "weekly", hour: h, minute: m };
-  }
-
-  return { preset: "custom", hour: "9", minute: "0" };
 }
 
 export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpenAssistant }: ScheduleEditModalProps) {
@@ -121,6 +84,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
   const localCron = useMemo(() => {
     if (cadenceType === "every") return null;
     if (frequencyPreset === "custom") return cronExpression.trim();
+    if (!/^\d{1,2}$/.test(hour) || !/^\d{1,2}$/.test(minute)) return null;
     const h = parseInt(hour, 10);
     const m = parseInt(minute, 10);
     if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
@@ -129,14 +93,15 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
 
   // Compute UTC preview
   const utcCron = useMemo(() => {
-    if (!localCron) return null;
-    return cronToUTC(localCron, timezone);
+    if (!localCron || !isValidCron(localCron)) return null;
+    const expression = cronToUTC(localCron, timezone);
+    return isValidCron(expression) ? expression : null;
   }, [localCron, timezone]);
 
   const handlePresetChange = useCallback((preset: FrequencyPreset) => {
     setFrequencyPreset(preset);
     if (preset !== "custom") {
-      const h = parseInt(hour, 10) || 9;
+      const h = Number(hour || "9");
       const m = parseInt(minute, 10) || 0;
       setCronExpression(buildCronFromPreset(preset, h, m));
     }
@@ -158,22 +123,21 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
       setError("Prompt is required");
       return;
     }
-    if (!selectedProviderId) {
+    if (!selectedProviderId || !providerOptions.some((option) => option.id === selectedProviderId && option.enabled)) {
       setError("Please select a provider");
       return;
     }
 
     let cadence: ScheduleCadence;
     if (cadenceType === "cron") {
-      if (!localCron) {
+      if (!utcCron) {
         setError("Invalid schedule expression");
         return;
       }
-      const utcExpression = cronToUTC(localCron, timezone);
-      cadence = { type: "cron", expression: utcExpression, timezone };
+      cadence = { type: "cron", expression: utcCron, timezone };
     } else {
-      const ms = parseInt(everyMs.trim(), 10);
-      if (Number.isNaN(ms) || ms <= 0) {
+      const ms = Number(everyMs.trim());
+      if (!Number.isSafeInteger(ms) || ms <= 0) {
         setError("Interval must be a positive number");
         return;
       }
@@ -195,7 +159,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update schedule");
     }
-  }, [schedule, prompt, selectedProviderId, cadenceType, localCron, everyMs, name, cwd, timezone, updateSchedule, handleClose]);
+  }, [schedule, prompt, providerOptions, selectedProviderId, cadenceType, utcCron, everyMs, name, cwd, timezone, updateSchedule, handleClose]);
 
   const updating = schedule ? isUpdating(schedule.id) : false;
 
@@ -228,6 +192,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
             onChangeText={setCwd}
             placeholderTextColor={theme.colors.foregroundMuted}
           />
+          <WorkspaceChoices serverId={serverId} onChoose={setCwd} />
           <Text style={styles.helperText}>Used to group this schedule with a project</Text>
         </View>
 
@@ -260,24 +225,25 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
         {cadenceType === "cron" ? (
           <>
             <View style={styles.field}>
-              <Text style={styles.label}>频率</Text>
+              <Text style={styles.label}>Frequency</Text>
               <SegmentedControl
                 size="sm"
                 options={[
-                  { value: "daily" as FrequencyPreset, label: "每天" },
-                  { value: "hourly" as FrequencyPreset, label: "每小时" },
-                  { value: "weekly" as FrequencyPreset, label: "每周" },
-                  { value: "custom" as FrequencyPreset, label: "自定义" },
+                  { value: "daily" as FrequencyPreset, label: "Daily" },
+                  { value: "hourly" as FrequencyPreset, label: "Hourly" },
+                  { value: "weekly" as FrequencyPreset, label: "Mondays" },
+                  { value: "custom" as FrequencyPreset, label: "Custom" },
                 ]}
                 value={frequencyPreset}
                 onValueChange={handlePresetChange}
               />
             </View>
 
-            {frequencyPreset !== "hourly" ? (
+            {frequencyPreset !== "custom" ? (
               <View style={styles.field}>
-                <Text style={styles.label}>时间</Text>
+                <Text style={styles.label}>Time</Text>
                 <View style={styles.timeRow}>
+                  {frequencyPreset !== "hourly" && (<>
                   <View style={styles.timeField}>
                     <AdaptiveTextInput
                       style={styles.timeInput}
@@ -288,9 +254,9 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
                       maxLength={2}
                       placeholderTextColor={theme.colors.foregroundMuted}
                     />
-                    <Text style={styles.timeFieldLabel}>时</Text>
+                    <Text style={styles.timeFieldLabel}>h</Text>
                   </View>
-                  <Text style={styles.timeSeparator}>:</Text>
+                  <Text style={styles.timeSeparator}>:</Text></>)}
                   <View style={styles.timeField}>
                     <AdaptiveTextInput
                       style={styles.timeInput}
@@ -301,9 +267,9 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
                       maxLength={2}
                       placeholderTextColor={theme.colors.foregroundMuted}
                     />
-                    <Text style={styles.timeFieldLabel}>分</Text>
+                    <Text style={styles.timeFieldLabel}>min</Text>
                   </View>
-                  <Text style={styles.timeHint}>(本地时间)</Text>
+                  <Text style={styles.timeHint}>(local time)</Text>
                 </View>
               </View>
             ) : null}
@@ -326,7 +292,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
 
             <View style={styles.field}>
               <View style={styles.labelRow}>
-                <Text style={styles.label}>时区</Text>
+                <Text style={styles.label}>Time zone</Text>
                 <Tooltip enabledOnDesktop enabledOnMobile delayDuration={0}>
                   <TooltipTrigger>
                     <HelpCircle size={14} color={theme.colors.foregroundMuted} />
@@ -343,18 +309,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
               <Text style={styles.timezoneValue}>{timezone}</Text>
             </View>
 
-            {utcCron && localCron ? (
-              <View style={styles.utcPreview}>
-                <View style={styles.utcPreviewRow}>
-                  <Text style={styles.utcLabel}>本地时间</Text>
-                  <Text style={styles.utcValue}>{localCron}</Text>
-                </View>
-                <View style={styles.utcPreviewRow}>
-                  <Text style={styles.utcLabel}>UTC 存储值</Text>
-                  <Text style={styles.utcValue}>{utcCron}</Text>
-                </View>
-              </View>
-            ) : null}
+
           </>
         ) : (
           <View style={styles.field}>
@@ -389,7 +344,8 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
                     testID="schedule-edit-provider-card"
                     data-selected={isSelected}
                     style={[styles.agentCard, isSelected && styles.agentCardActive]}
-                    onPress={() => setSelectedProviderId(provider.id)}
+                    disabled={!provider.enabled}
+                    onPress={() => provider.enabled && setSelectedProviderId(provider.id)}
                   >
                     <Text
                       style={[styles.agentName, isSelected && styles.agentNameActive]}
@@ -408,6 +364,9 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
           )}
         </View>
 
+        <SchedulePreview serverId={serverId} cwd={cwd} provider={selectedProviderId}
+          timezone={timezone} expression={utcCron} everyMs={cadenceType === "every" ? everyMs : undefined}
+          maxRuns={schedule?.maxRuns ?? undefined} expiresAt={schedule?.expiresAt ?? undefined} />
         <View style={styles.actions}>
           {onOpenAssistant ? (
             <Button
@@ -515,28 +474,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.xs,
     lineHeight: 18,
-  },
-  utcPreview: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.lg,
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: theme.spacing[2],
-  },
-  utcPreviewRow: {
-    gap: theme.spacing[1],
-  },
-  utcLabel: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.medium,
-  },
-  utcValue: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    fontFamily: "monospace",
   },
   helperText: {
     color: theme.colors.foregroundMuted,

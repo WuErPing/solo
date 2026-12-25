@@ -72,9 +72,15 @@ vi.mock("@/components/ui/loading-spinner", () => ({
     }),
 }));
 
+vi.mock("@/components/workbench-nav", () => ({ WorkbenchNav: () => null }));
+
 vi.mock("@/components/agent-list", () => ({
-  AgentList: ({ agents }: { agents: unknown[] }) =>
-    React.createElement("div", { "data-agent-count": agents.length, "data-testid": "agent-list" }),
+  AgentList: ({ agents }: { agents: { id: string }[] }) =>
+    React.createElement("div", {
+      "data-first-agent": agents[0]?.id,
+      "data-agent-count": agents.length,
+      "data-testid": "agent-list",
+    }),
 }));
 
 vi.mock("@/hooks/use-agent-history", () => ({
@@ -129,6 +135,21 @@ describe("SessionsScreen", () => {
     container = null;
     historyResult.current = null;
     vi.unstubAllGlobals();
+  });
+
+  it("shows recently active sessions ahead of newer inactive sessions", () => {
+    historyResult.current = makeHistoryResult({
+      agents: [
+        { id: "new", createdAt: new Date(2), lastActivityAt: new Date(2) },
+        { id: "active", createdAt: new Date(1), lastActivityAt: new Date(3) },
+      ] as AgentHistoryResult["agents"],
+    });
+    act(() => {
+      root?.render(<SessionsScreen serverId="server-1" />);
+    });
+    expect(container?.querySelector("[data-first-agent]")?.getAttribute("data-first-agent")).toBe(
+      "active",
+    );
   });
 
   it("shows the shared loader during the initial React Query history load", () => {

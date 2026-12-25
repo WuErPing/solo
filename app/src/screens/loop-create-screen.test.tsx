@@ -218,6 +218,22 @@ describe("LoopCreateScreen", () => {
     expect(createLoopResult.current?.createLoop).not.toHaveBeenCalled();
   });
 
+  it("never silently selects broad permissions and summarizes the chosen scope", async () => {
+    providersResult.current!.entries[0].modes.push({ id: "auto", label: "Auto", description: null });
+    renderScreen();
+    setInput("e.g. Fix all test failures until CI passes", "Fix tests");
+    setInput("e.g. /Users/me/project", "/demo");
+    clickButton("Agent Template");
+    clickButton("Claude", true);
+    clickButton("Agent Template");
+    expect(container?.textContent).toContain("Auto");
+    expect(container?.textContent).toContain("/demo");
+    await submit();
+    expect(createLoopResult.current?.createLoop).toHaveBeenCalledWith(
+      expect.objectContaining({ agentTemplate: expect.objectContaining({ modeId: "auto" }) }),
+    );
+  });
+
   it("preserves custom agent settings when the section is collapsed", async () => {
     renderScreen();
 
@@ -225,6 +241,7 @@ describe("LoopCreateScreen", () => {
     setInput("e.g. /Users/me/project", "  /workspace/project  ");
     clickButton("Agent Template");
     clickButton("Claude", true);
+    clickButton("Bypass permissions", true);
     setInput("e.g. claude-3-opus (optional)", "  model-a  ");
     setInput("Optional instructions for the agent", "  Be careful  ");
     clickButton("Agent Template");

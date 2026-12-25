@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
@@ -8,39 +8,48 @@ import { Button } from "@/components/ui/button";
 import { AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
 import { useCreateLoop } from "@/hooks/use-create-loop";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { buildHostLoopDetailRoute } from "@/utils/host-routes";
+import { buildHostLoopDetailRoute, buildHostLoopsRoute } from "@/utils/host-routes";
 import type { AgentProvider } from "@server/server/agent/agent-sdk-types";
 
-// Permission modes from most to least autonomous, mirroring the daemon's loop
-// worker default (daemon/internal/agent/template.go). A loop runs unattended
-// with no one to answer permission prompts, so the worker should default to the
-// most autonomous mode the selected provider offers.
-const LOOP_AUTONOMY_MODE_PREFERENCE = [
-  "bypassPermissions",
-  "full-access",
-  "build",
-  "auto",
-  "default",
-];
+import { WorkspaceChoices } from "@/components/automation-context";
+
+// Expo remounts the navigation stack on form-factor changes. Keep unsaved text
+// in memory only and never cache permission grants.
+const drafts = new Map<string, {
+  name: string; prompt: string; cwd: string; verifyCheck: string; maxIterations: string;
+  model: string; systemPrompt: string; selectedProvider: string | null;
+}>();
 
 export function LoopCreateScreen({ serverId }: { serverId: string }) {
+  return <LoopEditor key={serverId} serverId={serverId} />;
+}
+
+function LoopEditor({serverId}: {serverId: string}) {
+  const [saved] = useState(() => drafts.get(serverId) ?? {
+    name: "", prompt: "", cwd: "", verifyCheck: "", maxIterations: "10",
+    selectedProvider: null, model: "", systemPrompt: "",
+  });
   const { theme } = useUnistyles();
   const { createLoop, isCreating } = useCreateLoop({ serverId });
   const { entries: providers, isLoading: isProvidersLoading } = useProvidersSnapshot(serverId, {
     enabled: true,
   });
 
-  const [name, setName] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [verifyCheck, setVerifyCheck] = useState("");
-  const [maxIterations, setMaxIterations] = useState("10");
+  const [name, setName] = useState(saved.name);
+  const [prompt, setPrompt] = useState(saved.prompt);
+  const [cwd, setCwd] = useState(saved.cwd);
+  const [verifyCheck, setVerifyCheck] = useState(saved.verifyCheck);
+  const [maxIterations, setMaxIterations] = useState(saved.maxIterations);
   const [isAgentOpen, setIsAgentOpen] = useState(false);
-  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
-  const [selectedMode, setSelectedMode] = useState<string | null>(null);
-  const [model, setModel] = useState("");
-  const [systemPrompt, setSystemPrompt] = useState("");
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(saved.selectedProvider);
+  const [chosenMode, setSelectedMode] = useState<string | null>(null);
+  const [model, setModel] = useState(saved.model);
+  const [systemPrompt, setSystemPrompt] = useState(saved.systemPrompt);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    drafts.set(serverId, { name, prompt, cwd, verifyCheck, maxIterations, model, systemPrompt, selectedProvider });
+  }, [serverId, name, prompt, cwd, verifyCheck, maxIterations, model, systemPrompt, selectedProvider]);
 
   const providerOptions = useMemo(() => {
     return (providers ?? []).map((provider) => ({
@@ -61,24 +70,12 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
     [selectedProviderEntry],
   );
 
-  // Loops run unattended with no one to answer permission prompts, so default
-  // the worker to the most autonomous mode the provider offers (mirrors the
-  // daemon's loop default). A valid current selection is preserved.
-  useEffect(() => {
-    if (!selectedProvider || modeOptions.length === 0) {
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- auto-select mode when provider/options change
-    setSelectedMode((current) => {
-      if (current && modeOptions.some((m) => m.id === current)) {
-        return current;
-      }
-      const autonomous = LOOP_AUTONOMY_MODE_PREFERENCE.find((pref) =>
-        modeOptions.some((m) => m.id === pref),
-      );
-      return autonomous ?? selectedProviderEntry?.defaultModeId ?? modeOptions[0]?.id ?? null;
-    });
-  }, [selectedProvider, modeOptions, selectedProviderEntry]);
+  // The daemon picks the broadest mode when omitted. Send an explicit,
+  // limited mode where available and require a choice for wider access.
+  const selectedMode = useMemo(() => modeOptions.find((mode) => mode.id === chosenMode)?.id ??
+    ["default", "auto"].find((id) => modeOptions.some((mode) => mode.id === id)) ?? null, [modeOptions, chosenMode]);
+  const modeLabel = modeOptions.find((mode) => mode.id === selectedMode)?.label;
+  const [allowDefault, setAllowDefault] = useState(false);
 
   const agentTemplate = useMemo(() => {
     if (!selectedProvider) {
@@ -105,11 +102,23 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
     }
 
     const iterations = parseInt(maxIterations.trim(), 10);
-    if (Number.isNaN(iterations) || iterations <= 0) {
+    if (!/^\d+$/.test(maxIterations.trim()) || !Number.isSafeInteger(iterations) || iterations <= 0) {
       setError("Max iterations must be a positive number");
       return;
     }
 
+    if (selectedProvider && !selectedProviderEntry?.enabled) {
+      setError("Choose an enabled provider");
+      return;
+    }
+    if (modeOptions.length && !selectedMode) {
+      setError("Choose a permission mode in Agent Template");
+      return;
+    }
+    if (!selectedMode && !allowDefault) {
+      setError("Choose a permission mode or confirm unattended access");
+      return;
+    }
     if (isAgentOpen && !selectedProvider) {
       setError("Please select an agent provider");
       return;
@@ -124,7 +133,8 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
         maxIterations: iterations,
         agentTemplate,
       });
-      router.replace(buildHostLoopDetailRoute(serverId, loop.id));
+      drafts.delete(serverId);
+      router.replace(buildHostLoopDetailRoute(serverId, loop.templateID || loop.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create loop");
     }
@@ -135,6 +145,7 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
     verifyCheck,
     maxIterations,
     isAgentOpen,
+    allowDefault, selectedProviderEntry, selectedMode, modeOptions.length,
     selectedProvider,
     agentTemplate,
     createLoop,
@@ -143,13 +154,8 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <BackHeader title="New Loop" onBack={() => router.back()} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
-        {error ? (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
+      <BackHeader title="New Loop" onBack={() => router.canGoBack() ? router.back() : router.replace(buildHostLoopsRoute(serverId))} />
+      <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.content}>
 
         <View style={styles.field}>
           <Text style={styles.label}>Name</Text>
@@ -184,6 +190,7 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
             onChangeText={setCwd}
             placeholderTextColor={theme.colors.foregroundMuted}
           />
+          <WorkspaceChoices serverId={serverId} onChoose={setCwd} />
         </View>
 
         <View style={styles.field}>
@@ -242,14 +249,17 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
                       return (
                         <Pressable
                           key={provider.id}
+                          testID={`loop-provider-${provider.id}`}
                           style={[
                             styles.providerCard,
                             isSelected && styles.providerCardActive,
                             !provider.enabled && styles.providerCardDisabled,
                           ]}
-                          onPress={() =>
-                            provider.enabled && setSelectedProvider(provider.id)
-                          }
+                          onPress={() => {
+                            setSelectedProvider(provider.id);
+                            setSelectedMode(null);
+                            setAllowDefault(false);
+                          }}
                           disabled={!provider.enabled}
                         >
                           <Text
@@ -276,9 +286,8 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
                 <View style={styles.field}>
                   <Text style={styles.label}>Permission Mode</Text>
                   <Text style={styles.helperText}>
-                    Loops run unattended. This defaults to the most autonomous
-                    mode the provider offers so the agent can apply edits and run
-                    actions without prompts.
+                    Requests that require approval may pause an unattended run.
+                    Full access may allow changes and commands without prompting.
                   </Text>
                   <View style={styles.providerList}>
                     {modeOptions.map((mode) => {
@@ -340,6 +349,26 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
           ) : null}
         </View>
 
+        <View style={styles.section}>
+          <Text style={styles.label}>Run summary</Text>
+          <Text style={styles.helperText}>{serverId} · {cwd.trim() || "Choose a directory"}</Text>
+          <Text style={styles.helperText}>
+            {selectedProviderEntry?.label ?? selectedProvider ?? "Host default agent"} · {modeLabel ?? (modeOptions.length ? "Choose permissions" : "Unattended access")}
+          </Text>
+          <Text style={styles.helperText}>Up to {maxIterations || "—"} iterations · {verifyCheck.trim() || "No verification command"}</Text>
+          {!modeOptions.length && (
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: allowDefault }}
+              onPress={() => setAllowDefault(!allowDefault)} style={styles.providerCard}
+              testID="loop-allow-default">
+              <Text style={styles.providerName}>{allowDefault ? "☑" : "☐"} Allow the host to choose its most autonomous mode for this loop</Text>
+            </Pressable>
+          )}
+          {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+        </View>
+        <Button variant="ghost" disabled={isCreating} onPress={() => {
+          drafts.delete(serverId);
+          router.replace(buildHostLoopsRoute(serverId));
+        }}>Discard and return to loops</Button>
         <Button onPress={handleSubmit} disabled={isCreating}>
           Create Loop
         </Button>

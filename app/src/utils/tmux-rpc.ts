@@ -7,6 +7,7 @@ const RETRY_DELAY_MS = 150;
 export async function withLiveTmuxClient<T>(
   serverId: string,
   op: (client: DaemonClient) => Promise<T>,
+  options: { retry?: boolean } = {},
 ): Promise<T> {
   const store = getHostRuntimeStore();
   const client = store.getClient(serverId);
@@ -38,7 +39,7 @@ export async function withLiveTmuxClient<T>(
       return await op(current);
     } catch (error) {
       lastError = error;
-      if (!isRetryableError(error, current)) {
+      if (options.retry === false || !isRetryableError(error, current)) {
         throw error;
       }
       if (attempt < MAX_DISPOSED_RETRIES) {

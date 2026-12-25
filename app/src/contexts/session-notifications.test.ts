@@ -89,14 +89,14 @@ describe("createNotifyAgentAttention", () => {
     return { handler, sendNotification, attentionNotifiedRef };
   }
 
-  it("skips notification when reason is error", () => {
+  it("notifies when a background task fails", () => {
     const { handler, sendNotification } = createHandler();
     handler({
       agentId: "agent-1",
       reason: "error",
       timestamp: "2026-01-01T00:00:00Z",
     });
-    expect(sendNotification).not.toHaveBeenCalled();
+    expect(sendNotification).toHaveBeenCalledOnce();
   });
 
   it("skips when app is actively visible and focused on the agent", () => {

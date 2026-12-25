@@ -128,6 +128,23 @@ test.describe("Solo local web core interactions", () => {
     await openFileFromExplorer(page, "app.ts");
     await expectFileTabOpen(page, "src/app.ts");
 
+    await page.getByTestId(`workspace-tab-agent_${agentId}`).first().click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+    const search = page.getByTestId("command-center-input");
+    await search.fill("src/app.ts");
+    await expect(page.getByTestId("command-center-panel")).toContainText("src/app.ts");
+    await search.press("Enter");
+    await expect(page.getByTestId("workspace-file-pane").first()).toBeVisible();
+
+    for (const width of [768, 900, 1024, 1200, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const explorer = page.getByTestId("desktop-explorer");
+      await expect(explorer).toBeVisible();
+      if (width <= 1024) await expect(page.getByTestId("explorer-overlay")).toBeVisible();
+      else await expect(page.getByTestId("explorer-overlay")).toHaveCount(0);
+      await expect.poll(async () => (await page.getByTestId("workspace-file-pane").first().boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(518);
+    }
+
     await openSettings(page);
     await page.getByTestId(`settings-host-entry-${serverId}`).click();
     await expect(page.getByTestId(`settings-host-page-${serverId}`)).toBeVisible();

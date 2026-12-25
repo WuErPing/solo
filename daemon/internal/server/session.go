@@ -50,12 +50,12 @@ type Session struct {
 	coalescer        *agent.StreamCoalescer
 	pushTokenStore   push.TokenStore
 	activityTracker  ActivityTracker
-	pusher           push.Pusher
-	memoryBridge     MemoryBridge
-	scheduleStore    *schedule.Store
-	loopStore        *loop.Store
-	loopEngine       *loop.Engine
-	plantUML         PlantUMLRenderer
+
+	memoryBridge  MemoryBridge
+	scheduleStore *schedule.Store
+	loopStore     *loop.Store
+	loopEngine    *loop.Engine
+	plantUML      PlantUMLRenderer
 
 	// scheduleAssist is created lazily on the first schedule/assist request;
 	// per-session instance gives per-connection rate limiting.
@@ -815,11 +815,6 @@ func (s *Session) cleanupActivityTracker() {
 	}
 }
 
-// SetPusher sets the push service for this session.
-func (s *Session) SetPusher(p push.Pusher) {
-	s.pusher = p
-}
-
 // handleRegisterPushToken handles register_push_token messages.
 func (s *Session) handleRegisterPushToken(msg *protocol.RegisterPushTokenMessage) {
 	if s.pushTokenStore == nil {
@@ -831,7 +826,11 @@ func (s *Session) handleRegisterPushToken(msg *protocol.RegisterPushTokenMessage
 		return
 	}
 
-	s.pushTokenStore.Register(msg.Token)
+	if msg.ShowPreview != nil {
+		s.pushTokenStore.RegisterPreferences(msg.Token, *msg.ShowPreview)
+	} else {
+		s.pushTokenStore.Register(msg.Token)
+	}
 	s.logger.Info("push token registered", "tokenPrefix", msg.Token[:minInt(len(msg.Token), 8)])
 }
 

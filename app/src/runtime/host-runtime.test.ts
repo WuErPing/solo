@@ -580,7 +580,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
 
-    expect(controller.getSnapshot().connectionStatus).toBe("connecting");
+    expect(controller.getSnapshot().connectionStatus).toBe("offline");
     expect(controller.getSnapshot().activeConnectionId).toBeNull();
     expect(controller.getSnapshot().probeByConnectionId.get("direct:localhost:6767")).toEqual({
       status: "unavailable",
@@ -1829,7 +1829,7 @@ describe("HostRuntimeStore", () => {
       snapshot = store.getSnapshot(host.serverId);
     }
 
-    expect(snapshot?.connectionStatus).toBe("connecting");
+    expect(snapshot?.connectionStatus).toBe("offline");
     expect(snapshot?.lastError).toBeNull();
     expect(snapshot?.probeByConnectionId.get("direct:lan:6767")).toEqual({
       status: "unavailable",
@@ -1917,4 +1917,21 @@ describe("HostRuntimeStore", () => {
 
     store.syncHosts([]);
   });
+});
+
+it("retries unavailable connections immediately after a user request", async () => {
+  const latencies: Record<string, number | Error> = { "direct:lan:6767": new Error("Unreachable") };
+  const controller = new HostRuntimeController({
+    host: makeHost({ connections: makeHost().connections.slice(0, 1) }),
+    deps: makeDeps(latencies, []),
+  });
+  try {
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().connectionStatus).toBe("offline");
+    latencies["direct:lan:6767"] = 12;
+    await controller.retryConnection();
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+  } finally {
+    await controller.stop();
+  }
 });

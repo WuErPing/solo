@@ -1,3 +1,4 @@
+import { takeQuote, useDraftQuotes } from "@/stores/draft-quote";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { DraftAgentStatusBarProps } from "@/components/agent-status-bar";
@@ -261,6 +262,15 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       cancelled = true;
     };
   }, [draftKey, input.initialCwd]);
+
+  const pendingQuote = useDraftQuotes((state) => state[draftKey]);
+  useEffect(() => {
+    if (!pendingQuote || !isHydrated || !hydratedGenerationRef.current) return;
+    if (!useDraftStore.getState().isDraftGenerationCurrent({draftKey, generation: hydratedGenerationRef.current})) return;
+    const quote = takeQuote(draftKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a single user-requested insertion into the hydrated composer
+    if (quote) setText((existing) => [existing, quote].filter(Boolean).join("\n\n"));
+  }, [draftKey, isHydrated, pendingQuote]);
 
   useEffect(() => {
     const currentGeneration = draftGenerationRef.current;

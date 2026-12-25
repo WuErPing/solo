@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,7 +79,10 @@ vi.mock("lucide-react-native", () => {
   };
 });
 
+vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: vi.fn(async () => false) }));
+
 vi.mock("expo-router", () => ({
+  useFocusEffect: vi.fn(),
   router: {
     back: vi.fn(),
     push: vi.fn(),
@@ -184,6 +188,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({
     getClient: () => ({
       tmuxSendKeys: mockSendKeys,
+      tmuxListAgents: async () => ({ agents: [mockAgent] }),
       getConnectionState: () => ({ status: "connected" }),
     }),
   }),
@@ -270,6 +275,7 @@ describe("TmuxPaneScreen", () => {
 
   afterEach(() => {
     cleanup();
+    useTmuxRecoveryStore.setState({ drafts: {} });
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.clearAllMocks();
@@ -278,6 +284,33 @@ describe("TmuxPaneScreen", () => {
     terminalThemeRef.current = "light";
     historyRef.current = { commandHistory: [], inputHistory: [] };
     seedRef.current = null;
+    agentRef.current = mockAgent;
+  });
+
+  it("labels controls, protects Clear and leaves IME confirmation local", async () => {
+    render(<TmuxPaneScreen />);
+    expect(screen.getByRole("button", { name: "Send command" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Interrupt (Ctrl+C)" })).toBeDefined();
+    const input = screen.getByPlaceholderText(/type a command/i);
+    fireEvent.change(input, { target: { value: "中文" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
+    fireEvent.click(screen.getByTestId("tmux-cmd-clear"));
+    const { confirmDialog } = await import("@/utils/confirm-dialog");
+    expect(confirmDialog).toHaveBeenCalledOnce();
+    expect(mockSendKeys).not.toHaveBeenCalled();
+  });
+
+  it("shows new output while reading history until the user jumps back", () => {
+    const { rerender } = render(<TmuxPaneScreen />);
+    const scroll = screen.getByTestId("tmux-pane-scroll");
+    Object.defineProperty(scroll, "scrollHeight", { value: 1900 });
+    Object.defineProperty(scroll, "clientHeight", { value: 500 });
+    fireEvent.scroll(scroll, { target: { scrollTop: 80 } });
+    contentRef.current = "new line";
+    rerender(<TmuxPaneScreen />);
+    expect(screen.getByText("New output")).toBeDefined();
+    fireEvent.click(screen.getByTestId("tmux-scroll-to-bottom"));
+    expect(screen.queryByText("New output")).toBeNull();
   });
 
   it("renders pane content text", () => {
@@ -304,11 +337,11 @@ describe("TmuxPaneScreen", () => {
     expect(screen.getByText("Home")).toBeDefined();
   });
 
-  it("Home key sends Home tmux key", () => {
+  it("Home key sends Home tmux key", async () => {
     render(<TmuxPaneScreen />);
     fireEvent.click(screen.getByTestId("tmux-expand-toggle"));
     fireEvent.click(screen.getByText("Home"));
-    expect(mockSendKeys).toHaveBeenCalledWith("%0", "Home", false);
+    await vi.waitFor(() => expect(mockSendKeys).toHaveBeenCalledWith("%0", "Home", false));
   });
 
   it("scroll-to-bottom button scrolls view instead of sending a tmux key", () => {
@@ -325,6 +358,63 @@ describe("TmuxPaneScreen", () => {
     });
   });
 
+  it("keeps rejected commands and shows daemon errors", async () => {
+    mockSendKeys.mockResolvedValueOnce({ error: "cannot find pane" });
+    render(<TmuxPaneScreen />);
+    const input = screen.getByPlaceholderText(/type a command/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.click(screen.getByTestId("send-button"));
+    await vi.waitFor(() => expect(screen.getByText(/cannot find pane/i)).toBeDefined());
+    expect(input.value).toBe("deploy");
+    expect(mockRefetch).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a command after losing the receipt", async () => {
+    mockSendKeys.mockRejectedValueOnce(new Error("disposed"));
+    render(<TmuxPaneScreen />);
+    const input = screen.getByPlaceholderText(/type a command/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.click(screen.getByTestId("send-button"));
+    await vi.waitFor(() => expect(screen.getByText(/delivery unknown/i)).toBeDefined());
+    fireEvent.click(screen.getByTestId("send-button"));
+    expect(mockSendKeys).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("deploy");
+  });
+
+  it("sends only once and keeps edits made while awaiting a receipt", async () => {
+    let resolve!: (value: object) => void;
+    mockSendKeys.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    render(<TmuxPaneScreen />);
+    const input = screen.getByPlaceholderText(/type a command/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "one" } });
+    const button = screen.getByTestId("send-button");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.change(input, { target: { value: "two" } });
+    resolve({});
+    await vi.waitFor(() => expect(mockRefetch).toHaveBeenCalled());
+    expect(mockSendKeys).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("two");
+  });
+
+  it("isolates drafts and rejects a recycled pane id before sending", async () => {
+    const { unmount } = render(<TmuxPaneScreen />);
+    fireEvent.change(screen.getByPlaceholderText(/type a command/i), { target: { value: "secret" } });
+    unmount();
+    agentRef.current = { ...mockAgent, panePid: 1235 };
+    const second = render(<TmuxPaneScreen />);
+    const input = screen.getByPlaceholderText(/type a command/i) as HTMLInputElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.click(screen.getByTestId("send-button"));
+    await vi.waitFor(() => expect(screen.getByText(/pane changed/i)).toBeDefined());
+    expect(mockSendKeys).not.toHaveBeenCalled();
+    second.unmount();
+    agentRef.current = mockAgent;
+    render(<TmuxPaneScreen />);
+    expect((screen.getByPlaceholderText(/type a command/i) as HTMLInputElement).value).toBe("secret");
+  });
+
   it("refetches pane content after sending text input", async () => {
     render(<TmuxPaneScreen />);
     const input = screen.getByPlaceholderText(/type a command/i);
@@ -338,7 +428,7 @@ describe("TmuxPaneScreen", () => {
   it("sends 'continue' prompt when continue button is pressed", async () => {
     render(<TmuxPaneScreen />);
     fireEvent.click(screen.getByTestId("tmux-continue-button"));
-    expect(mockSendKeys).toHaveBeenCalledWith("%0", "continue");
+    await vi.waitFor(() => expect(mockSendKeys).toHaveBeenCalledWith("%0", "continue", true));
     await vi.waitFor(() => {
       expect(mockRefetch).toHaveBeenCalled();
     });

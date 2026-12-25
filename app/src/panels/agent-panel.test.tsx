@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DaemonClient } from "@server/client/daemon-client";
 import { PaneFocusProvider, PaneProvider, type PaneFocusContextValue } from "@/panels/pane-context";
 import { agentPanelRegistration } from "@/panels/agent-panel";
+import { usePanelStore } from "@/stores/panel-store";
 import { useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
@@ -95,6 +96,8 @@ const {
     },
   };
 });
+
+vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => true }));
 
 vi.mock("react-native-reanimated", () => ({
   default: {
@@ -430,6 +433,51 @@ describe("AgentPanel render isolation", () => {
     runtimeIsConnected.current = false;
     runtimeClient.fetchAgent.mockReset();
     runtimeClient.fetchAgentTimeline.mockReset();
+  });
+
+  it("shows a review summary only for a completed reply and never assumes tests passed", async () => {
+    seedReadyAgent(makeAgent({ status: "idle", attentionReason: "finished" }));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await renderAgentPanel(root, {
+      isWorkspaceFocused: true,
+      isPaneFocused: true,
+      isInteractive: true,
+    });
+    act(() => {
+      useSessionStore
+        .getState()
+        .setAgentStreamTail(
+          "server",
+          new Map([
+            [
+              "agent",
+              [
+                {
+                  kind: "assistant_message",
+                  id: "reply",
+                  text: "Updated the parser.",
+                  timestamp: new Date(),
+                },
+              ],
+            ],
+          ]),
+        );
+    });
+    expect(container?.textContent).toContain("Updated the parser.");
+    expect(container?.textContent).toContain("Tests unverified");
+    expect(container?.textContent).toContain("your edits");
+    expect(container?.textContent).toContain("Review changes");
+    expect(container?.textContent).toContain("Continue");
+    act(() => {
+      container?.querySelector<HTMLElement>('[data-testid="agent-review-changes"]')?.click();
+    });
+    expect(usePanelStore.getState().mobileView).toBe("file-explorer");
+    expect(usePanelStore.getState().explorerTab).toBe("changes");
+    usePanelStore.getState().showMobileAgent();
+    updateCurrentAgentStream("next turn");
+    expect(container?.textContent).not.toContain("Tests unverified");
   });
 
   it("refreshes the stream view without invoking Composer for stream-only updates", async () => {

@@ -53,6 +53,7 @@
     "@xterm/xterm": "^6.0.0",
     "base64-js": "^1.5.1",
     "buffer": "^6.0.3",
+    "croner": "9.1.0",
     "expo": "^57",
     "expo-asset": "~57.0.5",
     "expo-build-properties": "~57.0.5",

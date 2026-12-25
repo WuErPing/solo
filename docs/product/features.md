@@ -1,8 +1,7 @@
 # Solo - Product Feature Detailed Analysis
 
-> Analysis Date: 2026-10-06（复审）
-> Repository: /Users/wuerping/code/wuerping/solo
-> Version: v0.15.0
+> 2026-12-25 更新 Web、Android 及配套守护进程的行为。基础版本为 v0.19.0，新增功能见 [Unreleased](../../CHANGELOG.md#unreleased)。
+> [Web 与 Android 验证记录](../verification/reports/web-android-2026-12-25.md)列出了自动化覆盖范围和真机检查结果。
 
 ## Product Overview
 
@@ -97,14 +96,23 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **Script Proxy**：HTTP 反向代理
 - **Script 运行时存储**：运行时信息持久化
 
+#### 3.4 从 Markdown 开始任务
+
+| 操作 | 确认后发生什么 |
+|------|----------------|
+| **Draft** | 打开带文件路径的代理草稿，编辑后自行发送。 |
+| **Select text**（Android） | 长按复制原文，再点 **Quote copied text in last chat or new draft**。应用核对剪贴板文本是否出现在当前文件中，再把引用加入最近的对话或新草稿。点 **Done** 可恢复链接点击。 |
+| **Start in tmux… → Reference** | 核对主机、工作区目录和命令。点 **Start with unsent draft** 会启动 CLI，文件路径或编辑后的文本留在输入框。 |
+| **Analyze** 或 **Follow instructions** | 对支持初始提示词的 Claude 和 Codex，点 **Start and send prompt** 会启动 CLI 并立即发送。前者请求只分析，后者请求执行文件里的指令。提示词本身不限制工具权限。 |
+
+带额外参数的历史命令按预览原样启动。**Prefer this CLI on this host** 只记住该主机上可保存的 CLI 名称，每次启动仍需确认。
+
 ### 4. Push 通知系统
 
-- **Push Token 存储**：PersistedTokenStore JSON 原子文件存储
-- **Expo Push API**：完整实现
-- **通知策略**：180s threshold
-- **客户端活动追踪**：活跃窗口检测、时间窗口
-- **通知 Payload 构建**：Markdown stripping + 截断
-- **Token 清理**：自动清理无效 token
+- **通知去向**。守护进程检查过去 180 秒内活跃的可见客户端。用户已在查看目标代理时抑制提醒，否则优先通知最近活跃的可见客户端。没有符合条件的客户端时，审批、错误和完成事件可触发 Expo 推送。
+- **通知隐私**。Android 的 **Settings → General → Notifications** 可打开系统通知设置，分别管理 Approvals、Errors、Completions。**Completion previews** 默认关闭，开启后助手文本可能出现在锁屏上。每台主机更新并重连后才能应用偏好。**Send test** 只验证本地审批提醒。
+- **跨端审批**。通知携带的主机、代理和请求标识用于定位审批卡片。主机离线时可选 **Retry** 或 **Go to Inbox**。缺少主机标识或主机已移除时回到全局 Inbox。较宽的授权选项收在 **More options · broader permissions** 下。
+- **审批结果**。客户端等待主机确认。若未确认，先重连并点 **Check status**。请求已处理或过期时不再提供审批按钮。详见[推送与审批流程](../architecture/push-notifications.md)。
 
 ### 5. 调度系统 (Schedule)
 
@@ -112,13 +120,13 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **Cron 调度**：标准 cron 表达式支持
 - **固定间隔调度**：毫秒级间隔配置
 - **时区感知**：用户本地时区输入，UTC 存储，本地时间显示
-- **Agent 目标**：支持现有 Agent 或新建 Agent 执行
+- **Agent 目标**。创建表单选择可用的提供商。协议还支持指定现有代理或提供新代理模板。
 - **执行历史**：完整运行记录追踪
 
 #### 5.2 前端实现
-- **创建模态框**：频率预设、时间输入、时区显示
-- **编辑模态框**：完整配置编辑能力
-- **详情屏幕**：友好调度文本（如"每天 00:25"）和 UTC 表达式显示
+- **创建与编辑**。从当前主机最近使用的工作区中选择目录，或手动填写。核对主机、提供商、工作目录、权限提示、次数上限及到期时间。
+- **执行预览**。表单按所示时区列出最多三次预计运行时间。固定间隔从预览时刻推算，实际执行以主机为准。点 **Show UTC expression** 可展开 Cron 表达式。
+- **时间换算**。预设支持非整小时偏移和周计划跨日。例如上海时间周一 00:30 对应 UTC 周日 16:30。主机按保存的 UTC 规则执行，夏令时变化或复杂自定义表达式需核对预览。详见[调度创建流程](../analysis/create-schedule-flow.md)。
 - **列表屏幕**：调度任务管理和状态监控
 - **时间显示**：本地时区 24 小时格式（zh-CN locale）
 
@@ -144,9 +152,15 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **安全不变式**：daemon 解析路径不触碰日程存储；执行路径（Target Agent）完全不变
 - **E2E 覆盖**：Playwright + stub LLM endpoint 5 个用例（无提供商引导卡、创建+确认含 UTC 转换、更新 diff、歧义澄清、编辑模态框内 Ask AI 更新）
 
+#### 5.6 循环任务 (Loops)
+
+- **创建**。填写提示词，选择工作目录，设置迭代上限和可选的验证命令。**Run summary** 汇总主机、目录、代理与权限。支持的模式中优先使用 `default` 或 `auto`，其余情况需明确选择。无可选模式时需勾选确认，允许主机选择自主程度最高的模式。
+- **草稿**。按主机在内存中保留未完成的 Loop 表单，切换窄屏和桌面布局时保留提示词、工作目录、验证命令等字段。授权选择不写入草稿。创建成功或明确取消后清除。
+- **运行**。模板保存配置，每次运行生成独立实例。重跑后可分别打开各次实例查看状态。查看、更新或删除时区分模板 ID 和实例 ID。
+
 ### 6. Relay 中继系统
 
-#### 5.1 Go Relay (relay-go)
+#### 6.1 Go Relay (relay-go)
 - **WebSocket 中继**：控制通道 + 数据通道
 - **E2EE 加密**：端到端加密通道实现
 - **会话管理**：Session Manager 管理连接
@@ -162,11 +176,14 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 ### 7. App 客户端功能
 
 #### 7.1 核心界面
-- **Dashboard**：Agent 列表和状态概览
+- **Inbox**。可切换当前主机、其他主机或 **All hosts**。按 Needs input、Failed、Running、New reply、Idle 分组，组内最近活动在前。紧凑布局下，主机页面底栏可切换 Projects、Inbox、Recent、Tmux。侧边栏支持固定 Tmux。
 - **Tmux Dashboard**：自动检测 tmux 会话中的 AI 代理，提供交互式控制
   - 三层代理检测（命令名 / 窗格标题 Unicode 归一化 / 子进程检查）
   - 代理卡片按名称分组，显示会话徽章（会话名、窗口、窗格），支持筛选
-  - 新建会话 — 直接从仪表板创建新的 tmux 会话，支持可选的工作目录和命令
+  - 点 **New** 输入会话名。创建结果未确认时，先检查会话列表再决定是否重试。
+  - 文本和 xterm 窗格共用输入草稿，按主机、会话名、窗格 ID 和进程 PID 隔离。文本窗格另保存历史阅读位置。恢复和发送前均检查目标。详见[窗格恢复与发送](../architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow)。
+  - **Delivery unknown** 表示没有收到发送结果。先检查窗格，点 **I checked** 后再决定是否重发。可用 **Copy draft** 复制草稿，或 **Choose pane** 重选窗格。
+  - **Interrupt (Ctrl+C)** 中断当前操作。**Clear** 需要确认才会发送 `/clear`。
   - 非代理窗格显示 — 浏览和交互非代理 tmux 窗格（shell、编辑器等），按命令分组
   - 命令历史 — 跟踪和显示发送给编程代理的最近命令，支持删除过期条目
   - 会话管理 — 关闭（kill）tmux 会话，代理/窗格卡片带确认对话框
@@ -183,19 +200,20 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
   - 支持代理：claude、pi、kimi、kimi-cli、opencode、qodercli、cursor、codex
 - **Schedule Dashboard**：Cron 调度任务管理（创建、编辑、列表、详情）
   - 频率预设、时区感知输入、UTC 存储 / 本地显示
-  - 支持选择现有 Agent 或新建 Agent 执行
+  - 选择提供商和工作目录，预览执行时间
 - **Usage Dashboard**：跨平台用量/配额仪表板
   - 按提供商展示配额、已用百分比、用量/上限和重置倒计时
   - 数据来自 daemon 的 `usage/quota/list` 快照（60 秒 TTL 缓存，支持下拉强制刷新）
   - 空状态引导用户在主机上运行 `solo-usage init`
 - **Workspace Screen**：多标签工作区管理
-  - 桌面标签行
+  - Web 桌面标签过多时可水平滚动。布局为主内容预留 520 px，空间不足时文件浏览器改用浮层，保留用户设置的宽度。非移动 Web 的 Diff 面板实测宽度达到 640 px 才可左右对照。
   - Agent 可见性控制
   - 批量关闭
   - Draft Agent 配置
   - Git 操作集成
 - **Agent Screen**：Agent 交互界面
   - 流式消息渲染
+  - 完成卡片提供回复摘要、**Review changes**（非 Git 目录为 **Review files**）和 **Continue**。工作区可能包含用户自己的修改，**Tests unverified** 表示应用没有独立核验测试结果。
   - 附件管理
   - 代码插入
 - **Projects Screen**：项目管理
@@ -214,11 +232,11 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **Host 页面**（`app/src/screens/settings/host-page.tsx`，路由 `/settings/hosts/<id>`）：
   - Operations 设置区（`operations-section.tsx`）：Restart daemon、Daemon 版本切换（version picker）、Inject Solo tools
 - **连接方式**：直接连接、Relay 连接、QR 码配对
-- **连接状态**：实时状态指示器
+- **连接恢复**。欢迎页显示已保存主机的状态与上次在线时间，可重试、切换或进入主机设置。恢复时只复用属于所选主机的上次路径。
 
 #### 7.3 输入系统
 - **Composer**：多模态输入（文本、附件）
-- **Command Center**：命令中心
+- **Command Center**。Web 按 **Cmd/Ctrl + K** 查找跨主机待审批代理、已打开的标签、项目工作区和 tmux 会话，支持回到上一个位置。输入法组词期间避免用回车误选结果。
 - **附件管理**：附件预览、轻量查看
 
 ### 8. CLI 工具
@@ -274,6 +292,8 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 
 ### 10. 测试覆盖
 
+本轮覆盖范围见 [2026-12-25 验证记录](../verification/reports/web-android-2026-12-25.md)。以下保留此前的全仓统计，便于按日期比较。
+
 #### 10.1 测试规模（2026-09-23 统计）
 - **App 单元测试**：**284** 个测试文件，**2,124** 个测试用例（Vitest），已接入 CI（含 tmux dashboard、pane screen、status line、ANSI renderer、SVG preview、loop CRUD 等新增测试）
 - **App browser 测试**：1 个文件（Chromium via Playwright），未接入 CI
@@ -323,7 +343,7 @@ App 使用 **Expo Router** 文件系统路由：
 app/
 ├── _layout.tsx              # Root layout (Provider, sidebar, command center)
 ├── index.tsx                # Entry point (startup bootstrapping)
-├── dashboard.tsx            # Dashboard
+├── dashboard.tsx            # 全局 Inbox
 ├── tmux-dashboard.tsx       # Tmux Dashboard
 ├── tmux-pane.tsx            # Tmux Pane (全屏, native 渲染)
 ├── tmux-pane-xterm.tsx      # Tmux Pane (全屏, xterm 渲染)
@@ -338,13 +358,14 @@ app/
 │   └── projects/            # 项目管理 (index.tsx / [projectKey].tsx)
 └── h/[serverId]/
     ├── index.tsx                 # 主机首页
-    ├── dashboard.tsx             # 主机 Dashboard
+    ├── dashboard.tsx             # 默认按当前主机筛选的 Inbox
     ├── new.tsx                   # 新建 Workspace
     ├── open-project.tsx          # 打开项目
     ├── workspace/[workspaceId]/  # Workspace 主页 (_layout.tsx / index.tsx)
     ├── agent/[agentId].tsx       # Agent 详情
     ├── sessions.tsx              # 会话列表
     ├── schedules.tsx             # 主机调度任务列表
+    ├── schedules/create.tsx      # 主机调度创建入口
     ├── schedules/[scheduleId].tsx # 调度详情
     ├── loops.tsx                 # Loop 列表
     ├── loops/create.tsx          # 创建 Loop
@@ -376,7 +397,10 @@ app/
 | 组件 | 文件 | 功能 |
 |------|------|------|
 | Left Sidebar | `left-sidebar.tsx` | 主导航侧边栏 |
-| Command Center | `command-center.tsx` | 命令面板 (Cmd+K) |
+| Command Center | `command-center.tsx` | 跨主机命令面板 (Cmd/Ctrl + K) |
+| WorkbenchNav | `workbench-nav.tsx` | 紧凑布局下的主机导航 |
+| MarkdownFileActions | `markdown-file-actions.tsx` | 草稿、文本引用和 tmux 启动入口 |
+| WorkspaceChoices / SchedulePreview | `automation-context.tsx` | 工作区快捷选择和执行预览 |
 
 #### 预览与终端
 | 组件 | 文件 | 功能 |
@@ -406,7 +430,8 @@ Button, Dropdown Menu, Combobox, Tooltip, Shortcut, Segmented Control, Context M
 |------|------|
 | useAggregatedAgents | 聚合所有 Agent 状态 |
 | useAggregatedTmuxAgents | 聚合 tmux agent 发现 |
-| useTmuxCapturePane | tmux pane 内容轮询 |
+| useTmuxCapturePane | 窗格内容轮询及变更事件触发的刷新 |
+| useTmuxPaneInput | 发送前核对窗格，处理发送回执和结果未知状态 |
 | useTmuxNewSession | 创建新 tmux 会话 |
 | useTmuxStatusLines | 聚合多主机状态栏 |
 | useSchedule* | 调度任务查询/创建/编辑 hooks |
@@ -418,7 +443,9 @@ Button, Dropdown Menu, Combobox, Tooltip, Shortcut, Segmented Control, Context M
 | SessionStore | 会话状态 |
 | PanelStore | 面板状态 |
 | WorkspaceTabsStore | Workspace 标签状态 |
-| TmuxAgentStore | 选中的 tmux agent |
+| TmuxAgentStore | 当前窗格与启动时预填的文本 |
+| TmuxRecoveryStore | 窗格标识、未发送草稿、文本窗格阅读位置及未确认的发送状态 |
+| usePermissionTarget | 通知对应的主机、代理和审批请求标识 |
 | TmuxKeybarStore | 按键栏展开状态（AsyncStorage 持久化） |
 | ScheduleAssistantStore | 日程助手面板状态 |
 

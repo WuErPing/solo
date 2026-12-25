@@ -5,7 +5,7 @@
 - Status: **Implemented**
 - Author: Andy
 - Created: 2026-06-05
-- Updated: 2026-10-06
+- Updated: 2026-12-25
 
 ## 1. Overview
 
@@ -40,7 +40,7 @@ All tmux operations are proxied through the existing WebSocket session infrastru
 │           │                    │                                      │
 │  ┌────────▼────────────────────▼────────┐                            │
 │  │      Zustand: tmux-agent-store       │                            │
-│  │   (selected serverId + paneId)       │                            │
+│  │   (live pane + recovery target)      │                            │
 │  └────────┬─────────────────────────────┘                            │
 └───────────┼──────────────────────────────────────────────────────────┘
             │
@@ -455,7 +455,7 @@ Users can create new tmux sessions directly from the dashboard without switching
 User taps "New" button in dashboard header
         │
         ▼
-TextInput appears (session name, optional working dir / command)
+TextInput appears (session name)
         │
         ▼
 User enters name + taps "Create"
@@ -473,6 +473,8 @@ tmux new-session -d -s {name} [-c {workingDir}] [{command}]
 Success → close input, refresh agent list
 Error → display error message inline
 ```
+
+The dashboard sends the name. A Markdown launch also supplies the workspace directory and reviewed command. **Start with unsent draft** launches the chosen CLI and seeds the pane input. Only supported bare Claude and Codex commands offer **Start and send prompt**. Commands with existing flags or subcommands run as displayed without appending another prompt.
 
 ### 9.2 Daemon Implementation
 
@@ -562,37 +564,27 @@ Tapping a suggested command inserts its `command` string into the input field, r
 
 ## 13. Keystroke Interaction Flow
 
-Users can type into an input field and send keystrokes to the remote tmux pane.
+### 13.1 Restore a pane
 
-```
-User types text + taps Send (or Enter)
-        │
-        ▼
-TmuxPaneScreen.onSendKeys(keys, sendEnter)
-        │
-        ▼
-DaemonClient.tmuxSendKeys(paneId, keys, sendEnter)
-        │
-        ▼
-sendKeysToTmuxPane(paneID, keys, sendEnter)
-        │
-        ▼
-tmux send-keys -t {paneId} {keys} [Enter]
-        │
-        ▼
-Return success / error
-        │
-        ▼
-On error: setSendError(msg) → auto-clear after 2s
-```
+The text and xterm screens share `TmuxPaneBoundary`. The recovery key includes `serverId`, `sessionName`, `paneId` and `panePid`. A new tmux server can reuse a pane ID, so the client checks the live agent and non-agent pane list on restore, reconnect and return to the foreground. If a target is unavailable, the user can retry the lookup, copy a draft, choose another pane or return to the project.
 
-### 10.1 Send-Keys Command
+`tmux-pane-recovery-v1` holds the last target and up to 20 recent entries in browser tab `sessionStorage` or native `AsyncStorage`. Storage errors leave editing available in memory. The store contains unsent text, an unresolved delivery marker and, for the text view, the scroll offset and scrollback depth while reading history. Returning to the bottom clears the saved position. xterm shares draft recovery only.
 
-```
-tmux send-keys -t {paneId} {keys} [Enter]
-```
+Draft text has no additional application-level encryption. Avoid leaving secrets in an unsent draft. This store excludes terminal output, raw keystrokes, error details and confirmed commands. The daemon's separate input history is described in §11.
 
-The `sendEnter` boolean appends a literal `Enter` key to the sequence, useful for submitting commands.
+### 13.2 Send once and reconcile the result
+
+1. `useTmuxPaneInput` checks the live target on the selected host. A burst of keys may share one in-flight lookup. The client checks the active pane again after the lookup.
+2. The client dispatches `tmux/send_keys` with automatic retry disabled. `sendEnter` appends Enter. The lookup and send are separate RPCs, so the check cannot rule out a pane change between them.
+3. The UI interprets the receipt as follows.
+
+| Result | UI and recovery |
+|---|---|
+| Host accepts the keys | **Delivered to tmux** confirms delivery only. The command may still be running. Clear a submitted draft only when its revision is unchanged. |
+| Lookup fails or the host returns an error | **Send failed** keeps the draft available for correction or copying. |
+| Dispatch started but no receipt arrived | **Delivery unknown** blocks further sends. Inspect the remote pane, then select **I checked** to unlock input. This button sends nothing. Restored in-flight drafts also start in this state. |
+
+The **Interrupt (Ctrl+C)** shortcut is separate from **Clear**, which asks for confirmation before sending `/clear`. Creating a new session also disables automatic retries. If creation is unconfirmed, inspect the session list before trying again.
 
 ## 14. Protocol Message Definitions
 
@@ -811,8 +803,8 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 | Scenario | Behavior |
 |---|---|
 | **Pane content too large / slow** | 8-second timeout triggers `loadTimedOut` → UI shows "Pane content too large or unavailable" |
-| **Send-keys failure** | `sendError` state set → toast / inline error shown → auto-cleared after 2 seconds |
-| **Transport disposed during request** | `withLiveTmuxClient` catches `disposed` error → automatic retry once after reconnecting |
+| **Send-keys failure** | Preserve the draft and distinguish an explicit error from a missing receipt (§13.2). |
+| **Transport disposed during request** | Read operations using the default `withLiveTmuxClient` policy can retry. Pane input and new-session creation explicitly opt out. |
 | **Component crash** | `ErrorBoundary` wraps both `TmuxDashboardScreen` and `TmuxPaneScreen` |
 | **Host disconnects** | Agent list query for that host fails gracefully; other hosts continue to display |
 | **Pane closed while viewing** | Next capture request returns error; UI shows unavailable state |
@@ -827,7 +819,11 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 |---|---|
 | `app/src/app/tmux-dashboard.tsx` | Dashboard screen — entry point for agent discovery |
 | `app/src/app/tmux-pane.tsx` | Pane screen — content rendering and input |
-| `app/src/stores/tmux-agent-store.ts` | Zustand store for selected agent |
+| `app/src/stores/tmux-agent-store.ts` | Current live pane selection |
+| `app/src/stores/tmux-recovery-store.ts` | Draft revisions, pane identity and persisted recovery state |
+| `app/src/components/tmux-pane-boundary.tsx` | Live target lookup before mounting either pane view |
+| `app/src/hooks/use-tmux-pane-input.ts` | Shared send logic and receipt handling |
+| `app/src/components/tmux-send-feedback.tsx` | Delivery status and recovery actions |
 | `app/src/hooks/use-tmux-agents.ts` | `useAggregatedTmuxAgents` hook |
 | `app/src/hooks/use-tmux-capture-pane.ts` | `useTmuxCapturePane` hook — polling plus push-driven refetch on `tmux/pane_changed` |
 | `app/src/terminal/runtime/snapshot-diff.ts` | `diffSnapshots` — line-level diff producing a minimal ANSI patch or full-rewrite decision |

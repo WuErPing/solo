@@ -1,3 +1,4 @@
+import { loopTemplateDetailQueryKey, loopTemplatesQueryKey } from "./use-loop-templates";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { LoopRecord } from "@server/server/loop/rpc-schemas";
@@ -7,6 +8,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { loopsQueryKey } from "./use-loops";
 
 export interface CreateLoopInput {
+  templateID?: string;
   prompt: string;
   cwd: string;
   name?: string | null;
@@ -35,6 +37,7 @@ export function useCreateLoop({ serverId }: { serverId: string }): CreateLoopRes
         throw new Error("Daemon client not available");
       }
       const payload = await client.loopRun({
+        ...(input.templateID ? { templateID: input.templateID } : {}),
         prompt: input.prompt,
         cwd: input.cwd,
         name: input.name ?? null,
@@ -55,7 +58,11 @@ export function useCreateLoop({ serverId }: { serverId: string }): CreateLoopRes
       }
       return payload.loop;
     },
-    onSuccess: () => {
+    onSuccess: (record) => {
+      void queryClient.invalidateQueries({ queryKey: loopTemplatesQueryKey(serverId) });
+      void queryClient.invalidateQueries({
+        queryKey: loopTemplateDetailQueryKey(serverId, record.templateID || record.id),
+      });
       void queryClient.invalidateQueries({ queryKey: loopsQueryKey(serverId) });
     },
   });

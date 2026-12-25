@@ -4,7 +4,7 @@
 > Status: Implemented (2026-07-28)
 > 实现位置：`app/src/components/tmux-key-bar.tsx`（native / xterm 两屏共享）· `app/src/stores/tmux-keybar-store.ts`（展开状态，AsyncStorage 持久化）· `app/src/utils/tmux-option-parser.ts`（上下文选项解析）
 >
-> **与本文初稿的实现差异**：Primary 行最终为 `↑ ↓ | Enter Esc ^C Tab | ⋯`（`Tab` 从扩展层上移）；扩展层最终为 `⇤ ← → 1 2 3 4 Home` + `/` 斜杠菜单按钮（触发输入框斜杠命令）+ Agent 命令键区（`Compact` `Clear` `Model` `Cost`）；输入行（TextInput + Send）不在 `TmuxKeyBar` 内部，由各屏幕自行渲染。
+> **2026-12-25 实现更新**。常用行按 `↑ ↓ | Enter Esc ⇥ ^C` 排列，`⇥` 是 Tab，`^C` 的无障碍标签是 **Interrupt (Ctrl+C)**。扩展层包含 `⇤ ← → 1 2 3 4 Home`、斜杠菜单及 `Compact`、`Clear`、`Model`、`Cost`。为避免误清对话，点 **Clear** 需确认后才发送 `/clear`。两种窗格各自渲染输入行，共用[草稿和发送回执逻辑](../architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow)。下文保留最初的设计方案。
 
 ## 现状问题
 

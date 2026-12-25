@@ -92,7 +92,7 @@ test.describe("schedule management", () => {
     await page.getByTestId("schedule-create-interval-input").first().fill("60000");
 
     // Select the mock provider.
-    const providerCard = page.getByTestId("schedule-create-provider-card").first();
+    const providerCard = page.getByTestId("schedule-create-provider-card").filter({ hasText: /mock/i }).first();
     await expect(providerCard).toBeVisible({ timeout: 30_000 });
     await providerCard.click();
 
@@ -129,7 +129,7 @@ test.describe("schedule management", () => {
       await swallowMetroHmr(page);
       await openSchedulesList(page, serverId);
 
-      await page.locator(`[data-action="edit-${schedule.id}"]`).first().click();
+      await page.getByTestId(`schedule-edit-${schedule.id}`).first().click();
       await expect(page.getByText("Edit Schedule").first()).toBeVisible({ timeout: 15_000 });
 
       const newName = `${schedule.name}-edited`;
@@ -137,7 +137,7 @@ test.describe("schedule management", () => {
       await page.getByPlaceholder("What should the agent do?").first().fill("echo after");
 
       // Ensure a provider is selected before saving.
-      const providerCard = page.getByTestId("schedule-edit-provider-card").first();
+      const providerCard = page.getByTestId("schedule-edit-provider-card").filter({ hasText: /mock/i }).first();
       await expect(providerCard).toBeVisible({ timeout: 30_000 });
       await providerCard.click();
 

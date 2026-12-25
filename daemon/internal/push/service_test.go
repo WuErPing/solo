@@ -46,6 +46,7 @@ func TestExpoPushService_Send(t *testing.T) {
 	}
 
 	tokens := []string{"token1", "token2"}
+	tokenStore.RegisterPreferences("token1", true)
 	err := service.Send(tokens, payload)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

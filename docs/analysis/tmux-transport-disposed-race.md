@@ -4,6 +4,8 @@
 > 日期：2026-06-05
 > 范围：`app-bridge/src/client/daemon-client.ts`、`app/src/runtime/host-runtime.ts`、`app/src/hooks/use-tmux-*.ts`、`app/src/screens/tmux-pane-screen.tsx`
 
+> **2026-12-25 更新**。下文记录当时的重试方案。为防止丢失回执后重复执行命令，当前窗格输入和新建会话显式使用 `{ retry: false }`。读取操作仍可重试。发送结果未知时先检查远端窗格，详见[窗格恢复与发送](../architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow)。
+
 ## 一、错误抛出点（仅 4 处，全部在 `daemon-client.ts`）
 
 | 位置 | 含义 |

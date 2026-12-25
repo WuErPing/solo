@@ -1106,6 +1106,13 @@ func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamE
 	// Feed progress tracker so stall detection knows the agent is alive.
 	m.stallMonitor.RecordEvent(agent.ID, event)
 
+	switch e := event.Event.(type) {
+	case protocol.PermissionRequestedStreamEvent:
+		agent.AddPermission(e.Request)
+	case protocol.PermissionResolvedStreamEvent:
+		agent.resolvePermission(e.RequestID)
+	}
+
 	// Copy the event so async emit goroutines get their own copy.
 	// Without this, goroutines that write to stream.AgentID race with the
 	// caller's local variable which is still read below (applyTerminalStreamState).
@@ -1126,10 +1133,12 @@ func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamE
 	})
 
 	// Handle permission requests
-	switch event.Event.(type) {
+	switch e := event.Event.(type) {
 	case protocol.PermissionRequestedStreamEvent:
-		agent.SetAttention(true, "permission")
-		m.emitAttentionRequired(agent, "permission")
+		m.emitState(agent)
+		m.emitAttentionRequired(agent, "permission", e.Request.ID)
+	case protocol.PermissionResolvedStreamEvent:
+		m.emitState(agent)
 	}
 
 	// Persist state changes
@@ -1166,7 +1175,7 @@ func (m *AgentManager) applyTerminalStreamState(agent *ManagedAgent, event Agent
 		}
 		agent.SetLifecycle(protocol.AgentIdle)
 		agent.SetAttention(true, "finished")
-		m.emitAttentionRequired(agent, "finished")
+		m.emitAttentionRequired(agent, "finished", "")
 	case protocol.TurnFailedStreamEvent:
 		m.stallMonitor.UnregisterAgent(agent.ID)
 		errMsg := e.Error
@@ -1174,7 +1183,7 @@ func (m *AgentManager) applyTerminalStreamState(agent *ManagedAgent, event Agent
 			errMsg = "agent turn failed"
 		}
 		agent.SetError(errMsg)
-		m.emitAttentionRequired(agent, "error")
+		m.emitAttentionRequired(agent, "error", "")
 	case protocol.TurnCanceledStreamEvent:
 		m.stallMonitor.UnregisterAgent(agent.ID)
 		agent.SetLifecycle(protocol.AgentIdle)
@@ -1189,7 +1198,7 @@ func (m *AgentManager) applyTerminalStreamState(agent *ManagedAgent, event Agent
 }
 
 // emitAttentionRequired broadcasts an attention_required stream event.
-func (m *AgentManager) emitAttentionRequired(agent *ManagedAgent, reason string) {
+func (m *AgentManager) emitAttentionRequired(agent *ManagedAgent, reason, requestID string) {
 	notification := push.BuildAttentionNotification(agent.ID, reason, "")
 	event := AgentEvent{
 		Type:    EventAgentStream,
@@ -1203,8 +1212,9 @@ func (m *AgentManager) emitAttentionRequired(agent *ManagedAgent, reason string)
 					"title": notification.Title,
 					"body":  notification.Body,
 					"data": map[string]interface{}{
-						"agentId": notification.Data.AgentID,
-						"reason":  notification.Data.Reason,
+						"agentId":   notification.Data.AgentID,
+						"reason":    notification.Data.Reason,
+						"requestId": requestID,
 					},
 				},
 			},
@@ -1222,6 +1232,7 @@ func (m *AgentManager) EmitPermissionResolved(agentID, requestID string, resolut
 	if agent == nil {
 		return
 	}
+	agent.resolvePermission(requestID)
 	event := AgentEvent{
 		Type:    EventAgentStream,
 		AgentID: agent.ID,
@@ -1237,6 +1248,7 @@ func (m *AgentManager) EmitPermissionResolved(agentID, requestID string, resolut
 	}
 	agent.Emit(event)
 	m.emit(event)
+	m.emitState(agent)
 }
 
 // emitState broadcasts an agent state change.
@@ -1318,7 +1330,7 @@ func recordToManagedAgent(r *StoredAgentRecord) *ManagedAgent {
 		Labels:        r.Labels,
 		ArchivedAt:    r.ArchivedAt,
 		// Session is nil until the agent is resumed
-		PendingPermissions: make(map[string]interface{}),
+		pendingPermissions: make(map[string]pendingApproval),
 		subscribers:        make(map[uint64]AgentEventFunc),
 	}
 }

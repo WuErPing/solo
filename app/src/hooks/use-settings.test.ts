@@ -219,3 +219,11 @@ describe("use-settings", () => {
     expect(result.filePreviewPageButtons).toBe(false);
   });
 });
+
+it("keeps notification previews opt-in and remembers the choice", async () => {
+  const mod = await import("./use-settings");
+  asyncStorageMock.getItem.mockResolvedValue(JSON.stringify({showNotificationPreviews: true}));
+  expect((await mod.loadAppSettingsFromStorage()).showNotificationPreviews).toBe(true);
+  asyncStorageMock.getItem.mockResolvedValue(JSON.stringify({showNotificationPreviews: "true"}));
+  expect((await mod.loadAppSettingsFromStorage()).showNotificationPreviews).toBeFalsy();
+});

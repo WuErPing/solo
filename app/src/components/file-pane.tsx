@@ -7,11 +7,10 @@ import Markdown, {
   type RenderRules,
 } from "react-native-markdown-display";
 import FitImage from "react-native-fit-image";
-import { RefreshCw, SquarePen, SquareTerminal, TextSelect } from "lucide-react-native";
+import { MarkdownFileActions } from "@/components/markdown-file-actions";
 import {
   ActivityIndicator,
   Image as RNImage,
-  Pressable,
   ScrollView as RNScrollView,
   Text,
   View,
@@ -56,7 +55,7 @@ interface FilePaneProps {
   serverId: string;
   workspaceRoot: string;
   onOpenFile?: (filePath: string) => void;
-  onNewAgent?: (filePath: string) => void;
+  onNewAgent?: (filePath: string, quote?: string) => void;
   onNewTmux?: (filePath: string) => void;
 }
 
@@ -372,62 +371,8 @@ function MarkdownFilePreview({
           />
         ))}
       </FilePreviewScrollView>
-      <View style={styles.markdownPreviewActions}>
-        {onRefresh ? (
-          <Pressable
-            testID="markdown-refresh"
-            accessibilityRole="button"
-            accessibilityLabel="Refresh preview"
-            onPress={onRefresh}
-            style={({ pressed }) => [styles.selectToggleButton, pressed ? { opacity: 0.7 } : null]}
-          >
-            <RefreshCw size={16} color={theme.colors.foregroundMuted} />
-          </Pressable>
-        ) : null}
-        {onNewAgent ? (
-          <Pressable
-            testID="markdown-new-agent"
-            accessibilityRole="button"
-            accessibilityLabel="New agent with this file"
-            onPress={() => onNewAgent(filePath)}
-            style={({ pressed }) => [styles.newAgentButton, pressed ? { opacity: 0.7 } : null]}
-          >
-            <SquarePen size={16} color={theme.colors.foregroundMuted} />
-            <Text style={styles.newAgentButtonText}>New Agent</Text>
-          </Pressable>
-        ) : null}
-        {onNewTmux ? (
-          <Pressable
-            testID="markdown-new-tmux"
-            accessibilityRole="button"
-            accessibilityLabel="New tmux agent with this file"
-            onPress={() => onNewTmux(filePath)}
-            style={({ pressed }) => [styles.newAgentButton, pressed ? { opacity: 0.7 } : null]}
-          >
-            <SquareTerminal size={16} color={theme.colors.foregroundMuted} />
-            <Text style={styles.newAgentButtonText}>New tmux</Text>
-          </Pressable>
-        ) : null}
-        {isWeb ? null : (
-          <Pressable
-            testID="markdown-select-toggle"
-            accessibilityRole="button"
-            accessibilityLabel="Toggle text selection"
-            accessibilityState={{ selected: selectMode }}
-            onPress={() => setSelectMode((value) => !value)}
-            style={({ pressed }) => [
-              styles.selectToggleButton,
-              selectMode ? styles.selectToggleButtonActive : null,
-              pressed ? { opacity: 0.7 } : null,
-            ]}
-          >
-            <TextSelect
-              size={16}
-              color={selectMode ? theme.colors.background : theme.colors.foregroundMuted}
-            />
-          </Pressable>
-        )}
-      </View>
+      <MarkdownFileActions content={content} filePath={filePath} selectMode={selectMode}
+        setSelectMode={setSelectMode} onNewAgent={onNewAgent} onNewTmux={onNewTmux} onRefresh={onRefresh} />
     </View>
   );
 }
@@ -725,45 +670,6 @@ const styles = StyleSheet.create((theme) => ({
   markdownPreviewContainer: {
     flex: 1,
     minHeight: 0,
-  },
-  markdownPreviewActions: {
-    position: "absolute",
-    top: theme.spacing[2],
-    right: theme.spacing[2],
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
-  newAgentButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: theme.spacing[2],
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  newAgentButtonText: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-  },
-  selectToggleButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-  },
-  selectToggleButtonActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   previewImageScrollContent: {
     flexGrow: 1,

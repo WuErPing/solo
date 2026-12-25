@@ -8,7 +8,7 @@ const destinations = [
   {
     testId: "sidebar-sessions",
     urlPattern: /\/h\/[^/]+\/sessions/,
-    expectedText: "Sessions",
+    expectedText: "Recent sessions",
   },
   {
     testId: "sidebar-loops",
@@ -23,7 +23,7 @@ const destinations = [
   {
     testId: "sidebar-dashboard",
     urlPattern: /\/h\/[^/]+\/dashboard/,
-    expectedText: "Agents",
+    expectedText: "Inbox",
   },
   {
     testId: "sidebar-tmux-dashboard",

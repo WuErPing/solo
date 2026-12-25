@@ -61,8 +61,7 @@ type ManagedAgent struct {
 	// user-initiated (non-recovery) turn starts.
 	crashRetryUsed bool
 
-	// PendingPermissions maps requestID -> permission request payload
-	PendingPermissions map[string]interface{}
+	pendingPermissions map[string]pendingApproval
 
 	// Subscribers for this agent's events
 	subscribers map[uint64]AgentEventFunc
@@ -84,8 +83,62 @@ func NewManagedAgent(id string, provider string, cwd string, config *protocol.Ag
 		UpdatedAt:          now,
 		Lifecycle:          protocol.AgentInitializing,
 		Labels:             labels,
-		PendingPermissions: make(map[string]interface{}),
+		pendingPermissions: make(map[string]pendingApproval),
 		subscribers:        make(map[uint64]AgentEventFunc),
+	}
+}
+
+type pendingApproval struct {
+	request protocol.PermissionRequest
+	claimed bool
+}
+
+// AddPermission records an actionable request before publishing its stream event.
+func (a *ManagedAgent) AddPermission(req protocol.PermissionRequest) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pendingPermissions == nil {
+		a.pendingPermissions = make(map[string]pendingApproval)
+	}
+	if _, ok := a.pendingPermissions[req.ID]; !ok {
+		a.pendingPermissions[req.ID] = pendingApproval{request: req}
+	}
+	a.Attention = AttentionState{Requires: true, Reason: "permission", Timestamp: time.Now()}
+}
+
+// ClaimPermission serializes responses from competing clients without holding
+// the agent lock while the provider is contacted.
+func (a *ManagedAgent) ClaimPermission(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.pendingPermissions[id]
+	if !ok || p.claimed {
+		return false
+	}
+	p.claimed = true
+	a.pendingPermissions[id] = p
+	return true
+}
+
+func (a *ManagedAgent) ReleasePermission(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p, ok := a.pendingPermissions[id]; ok {
+		p.claimed = false
+		a.pendingPermissions[id] = p
+	}
+}
+
+func (a *ManagedAgent) resolvePermission(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.pendingPermissions, id)
+	a.clearPermissionAttentionLocked()
+}
+
+func (a *ManagedAgent) clearPermissionAttentionLocked() {
+	if len(a.pendingPermissions) == 0 && a.Attention.Reason == "permission" {
+		a.Attention = AttentionState{}
 	}
 }
 
@@ -94,6 +147,10 @@ func (a *ManagedAgent) SetLifecycle(lifecycle protocol.AgentStatus) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Lifecycle = lifecycle
+	if lifecycle == protocol.AgentIdle || lifecycle == protocol.AgentError {
+		clear(a.pendingPermissions)
+		a.clearPermissionAttentionLocked()
+	}
 	a.UpdatedAt = time.Now()
 }
 
@@ -145,6 +202,8 @@ func (a *ManagedAgent) SetError(err string) {
 	defer a.mu.Unlock()
 	a.LastError = &err
 	a.Lifecycle = protocol.AgentError
+	clear(a.pendingPermissions)
+	a.clearPermissionAttentionLocked()
 	a.UpdatedAt = time.Now()
 }
 
@@ -190,7 +249,10 @@ func (a *ManagedAgent) ToSnapshot() protocol.AgentSnapshotPayload {
 	}
 
 	// Pending permissions as generic slice
-	pendingPerms := make([]interface{}, 0)
+	pendingPerms := make([]interface{}, 0, len(a.pendingPermissions))
+	for _, p := range a.pendingPermissions {
+		pendingPerms = append(pendingPerms, p.request)
+	}
 	availableModes := a.AvailableModes
 	if availableModes == nil {
 		availableModes = []protocol.AgentMode{}

@@ -11,7 +11,7 @@ export interface PaneContextValue {
   closeCurrentTab(): void;
   retargetCurrentTab(target: WorkspaceTabTarget): void;
   openFileInWorkspace(filePath: string): void;
-  openDraftForFile(filePath: string): void;
+  openDraftForFile(filePath: string, quote?: string): void;
 }
 
 export interface PaneFocusContextValue {

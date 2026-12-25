@@ -17,7 +17,7 @@ The schedule system implements timezone-aware cron scheduling:
 - `detectTimezone()`: Detects user's IANA timezone (e.g., "Asia/Shanghai")
 - `cronToUTC(expression, timezone)`: Converts local cron to UTC
 - `cronFromUTC(expression, timezone)`: Converts UTC cron to local time
-- `describeCron(expression, timezone)`: Generates friendly description (e.g., "每天 00:25")
+- `describeCron(expression)`: Generates friendly description (e.g., "每天 00:25")
 
 **Backend Self-Healing**:
 - `fixupNextRunAt()` in `daemon/internal/schedule/store.go` recomputes `nextRunAt` for active schedules on load
@@ -28,7 +28,7 @@ The schedule system implements timezone-aware cron scheduling:
 ## Flow Diagram
 
 ```
-[UI: ScheduleCreateModal]
+[/h/<serverId>/schedules/create → SchedulesScreen → ScheduleCreateModal]
         ↓
 [Hook: useCreateSchedule] ──→ [React Query: invalidate schedules list]
         ↓
@@ -38,7 +38,7 @@ The schedule system implements timezone-aware cron scheduling:
         ↓
 [Daemon: Session.handleScheduleCreate()]
         ↓
-[Store: schedule.Store.Create()] ──→ [In-memory storage]
+[Store: schedule.Store.Create()] ──→ [Host schedules.json]
         ↓
 [Return ScheduleSummary]
 ```
@@ -58,27 +58,22 @@ The modal collects the following fields from the user:
 | `cadenceType` | **Yes** | `"cron"` | `"cron"` or `"every"` |
 | `cronExpression` | Conditional | `"0 9 * * *"` | Standard cron expression (when `cadenceType=cron`) |
 | `everyMs` | Conditional | `"3600000"` | Interval in milliseconds (when `cadenceType=every`) |
-| `selectedAgentId` | **Yes** | `null` | Existing agent to execute the prompt |
+| `selectedProviderId` | Yes | `null` | Enabled provider on this host |
+| `cwd` | No | Empty | Manual directory or one of up to six recent workspaces on this host |
+| `maxRuns`, `expiresAt` | No | Unset | Optional limits carried through from an assistant proposal |
 
 ### Form Validation
 
-- Prompt cannot be empty
-- Must select an agent
-- For `every` mode: interval must be a positive integer
-- For `cron` mode: expression must be non-empty (no further validation in UI)
+The form requires a nonblank prompt and an enabled provider. A fixed interval must be a positive safe integer in milliseconds. For cron, the app checks the five-field expression before and after UTC conversion. Partial or invalid input can produce an empty preview. Closing the form resets the values.
 
-### State Reset on Close
+### Preview and time conversion
 
-When the modal closes, all form fields reset to defaults:
-```typescript
-setName("");
-setPrompt("");
-setCadenceType("cron");
-setCronExpression("0 9 * * *");
-setEveryMs("3600000");
-setSelectedAgentId(null);
-setError(null);
-```
+The create and edit forms share [WorkspaceChoices and SchedulePreview](../../app/src/components/automation-context.tsx). The summary displays the host, directory, provider, permission expectations and any execution limits. Selecting **Show UTC expression** reveals the value sent to the daemon.
+
+- [nextRuns](../../app/src/utils/schedule-preview.ts) estimates up to three occurrences from the current time, applying the supplied count and expiry. Interval estimates start one interval from now. Croner evaluates the converted expression in UTC. The preview creates no jobs.
+- The [detail screen](../../app/src/screens/schedule-detail-screen.tsx) starts with the active schedule's host-provided `nextRunAt` and estimates up to two more runs. It accounts for recorded runs and excludes dates at or after expiry.
+- The [timezone converter](../../app/src/utils/cron-timezone.ts) uses the current offset. For example, Monday 00:30 in Asia/Shanghai becomes Sunday 16:30 UTC (`30 16 * * 0`). Numeric minutes support fractional-hour offsets. A single numeric hour and numeric weekdays with unrestricted month and day of month allow the weekday to shift across midnight.
+- A saved UTC expression stays fixed across daylight saving transitions. Review complex custom ranges, lists and steps in UTC. The client preview and daemon use different parsers, so the host's next run is authoritative.
 
 ---
 
@@ -94,6 +89,7 @@ interface CreateScheduleInput {
   prompt: string;
   cadence: ScheduleCadence;
   target: ScheduleTarget;
+  cwd?: string | null;
   maxRuns?: number;
   expiresAt?: string;
 }
@@ -108,23 +104,18 @@ interface CreateScheduleResult {
 
 - Wraps `useMutation` from `@tanstack/react-query`
 - Calls `client.scheduleCreate(...)` via `useHostRuntimeClient`
-- On success: invalidates the schedules query cache to refresh the list
+- On success, inserts the summary once by ID into the host list cache and invalidates that query
 - Returns `isCreating` (maps to `mutation.isPending`) for loading states
 
 ### Target Construction
 
-The UI only supports targeting an existing agent:
-```typescript
-const target: ScheduleTarget = { type: "agent", agentId: selectedAgentId };
-```
-
-Note: The protocol also supports `type: "new-agent"` with a full agent configuration, but the UI does not expose this option.
+The manual form builds `{ type: "provider", providerId: selectedProviderId }`. Existing-agent and new-agent targets are supported by the [wire contract](app-bridge-schedule-module.md#scheduletarget). When editing such a target in the provider form, choose a provider explicitly and review the resulting change before saving.
 
 ---
 
 ## 3. App-Bridge Client Layer
 
-**File:** `app-bridge/src/client/daemon-client.ts:3497`
+See [ScheduleRpc](../../app-bridge/src/client/schedule-rpc.ts). Creation and editing forward the working directory and optional limits. Updates include `scheduleId`.
 
 ### Method Signature
 
@@ -134,16 +125,17 @@ async scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayl
 
 ### RPC Message Construction
 
-```typescript
+The connection manager supplies a request ID when the caller omits it. The following example shows the resulting message for a Monday morning job in Shanghai.
+
+```json
 {
-  type: "schedule/create",
-  requestId: options.requestId,
-  prompt: options.prompt,
-  cadence: options.cadence,
-  target: options.target,
-  ...(options.name ? { name: options.name } : {}),
-  ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
-  ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
+  "type": "schedule/create",
+  "requestId": "example-1",
+  "name": "Weekly review",
+  "prompt": "Summarize the changes from the last week.",
+  "cadence": { "type": "cron", "expression": "30 16 * * 0", "timezone": "Asia/Shanghai" },
+  "target": { "type": "provider", "providerId": "claude" },
+  "cwd": "/work/project"
 }
 ```
 
@@ -159,30 +151,7 @@ async scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayl
 
 **File:** `protocol/message_schedule.go`
 
-### Key Types
-
-```go
-type ScheduleCreateRequest struct {
-    RequestID string          `json:"requestId"`
-    Prompt    string          `json:"prompt"`
-    Name      string          `json:"name,omitempty"`
-    Cadence   ScheduleCadence `json:"cadence"`
-    Target    ScheduleTarget  `json:"target"`
-    MaxRuns   *int            `json:"maxRuns,omitempty"`
-    ExpiresAt string          `json:"expiresAt,omitempty"`
-}
-
-type ScheduleCreateResponse struct {
-    Type    string                    `json:"type"`
-    Payload ScheduleCreateResponsePayload `json:"payload"`
-}
-
-type ScheduleCreateResponsePayload struct {
-    RequestID string           `json:"requestId"`
-    Schedule  *ScheduleSummary `json:"schedule"`
-    Error     *string          `json:"error,omitempty"`
-}
-```
+[ScheduleCreateRequest and ScheduleCreateResponse](../../protocol/message_schedule.go) carry the correlated request ID. The response payload contains a schedule summary on success or an error string on failure.
 
 ---
 
@@ -219,76 +188,43 @@ func (s *Session) handleScheduleCreate(m *protocol.ScheduleCreateRequest) {
 
 | Check | Error Message |
 |-------|--------------|
-| `Prompt == ""` | `"prompt is required"` |
+| Blank or whitespace-only prompt | `"prompt is required"` |
 | `Cadence.Type` not in `{"cron", "every"}` | `"invalid cadence type: X"` |
 | `Cadence.Type == "every" && EveryMs <= 0` | `"everyMs must be positive"` |
 | `Cadence.Type == "cron" && Expression == ""` | `"cron expression is required"` |
 
-### Schedule Construction
-
-```go
-schedule := &protocol.StoredSchedule{
-    ID:        generateID(),      // 16-char random hex
-    Prompt:    input.Prompt,
-    Cadence:   input.Cadence,
-    Target:    input.Target,
-    Status:    "active",
-    CreatedAt: nowISO(),
-    UpdatedAt: nowISO(),
-    NextRunAt: computeNextRun(input.Cadence),
-    Runs:      []protocol.ScheduleRun{},
-}
-```
+The store also validates the target. A provider needs a provider ID, an agent needs an agent ID, and a new-agent template needs a provider and working directory.
 
 ### Next Run Computation
 
-```go
-func computeNextRun(cadence protocol.ScheduleCadence) *string {
-    now := time.Now().UTC()
-    var next time.Time
-    switch cadence.Type {
-    case "every":
-        next = now.Add(time.Duration(cadence.EveryMs) * time.Millisecond)
-    case "cron":
-        // Simplified: just add 1 hour. Full cron parsing can be added later.
-        next = now.Add(time.Hour)
-    default:
-        return nil
-    }
-    s := next.Format(time.RFC3339)
-    return &s
-}
-```
-
-**⚠️ Known Limitation:** Cron expressions are not fully parsed. The next run is always computed as `now + 1 hour`, regardless of the actual cron expression.
+The [Go scheduler](../../daemon/internal/schedule/cron.go) adds `everyMs` for fixed intervals. For cron it validates the IANA zone, parses five fields with `robfig/cron` and computes the next occurrence in UTC. Invalid zones or expressions and schedules with no next occurrence yield no next time. The store's nonempty-expression check alone does not ensure that a job can run.
 
 ### Storage
 
-- In-memory `map[string]*protocol.StoredSchedule`
-- Protected by `sync.RWMutex`
-- **Not persisted to disk** — all schedules lost on daemon restart
+[Store.Create](../../daemon/internal/schedule/store.go) assigns an ID, marks the record active, initializes an empty run history and computes `nextRunAt`. The daemon configures `<SoloHome>/schedules.json`. The store protects its map with a mutex, writes JSON through a temporary file and reloads it on startup. A store constructed without a data path operates in memory.
 
 ---
 
 ## 7. Response Flow
 
-### Success Response
+### Success Response (selected fields)
 
 ```json
 {
   "type": "schedule/create/response",
   "payload": {
-    "requestId": "...",
+    "requestId": "example-1",
     "schedule": {
-      "id": "...",
-      "name": "...",
-      "prompt": "...",
-      "cadence": { "type": "cron", "expression": "0 9 * * *" },
-      "target": { "type": "agent", "agentId": "..." },
+      "id": "ac9fe5f767d34d05",
+      "name": "Weekly review",
+      "prompt": "Summarize the changes from the last week.",
+      "cadence": { "type": "cron", "expression": "30 16 * * 0", "timezone": "Asia/Shanghai" },
+      "target": { "type": "provider", "providerId": "claude" },
+      "cwd": "/work/project",
       "status": "active",
-      "createdAt": "2026-06-02T...",
-      "updatedAt": "2026-06-02T...",
-      "nextRunAt": "2026-06-02T..."
+      "createdAt": "2026-12-25T12:00:00Z",
+      "updatedAt": "2026-12-25T12:00:00Z",
+      "nextRunAt": "2026-12-27T16:30:00Z"
     },
     "error": null
   }
@@ -310,19 +246,6 @@ func computeNextRun(cadence protocol.ScheduleCadence) *string {
 
 ---
 
-## Key Design Decisions & Limitations
-
-| Aspect | Current Implementation | Limitation |
-|--------|----------------------|------------|
-| **Storage** | In-memory map | Lost on daemon restart |
-| **Cron Parsing** | Simplified (always +1 hour) | Does not respect actual cron expression |
-| **Target Types** | UI only supports existing agent | `new-agent` target available in protocol but not UI |
-| **Concurrency** | Mutex-protected | Single-node only |
-| **Validation** | Basic field checks | No cron syntax validation |
-| **ID Generation** | 8-byte random hex | Not UUID format (though protocol uses `string.uuid()` in Zod) |
-
----
-
 ## Related Files
 
 | Layer | File | Purpose |
@@ -331,9 +254,9 @@ func computeNextRun(cadence protocol.ScheduleCadence) *string {
 | UI | `app/src/screens/schedules-screen.tsx` | List view |
 | Hook | `app/src/hooks/use-create-schedule.ts` | Creation mutation |
 | Hook | `app/src/hooks/use-schedules.ts` | List query |
-| Client | `app-bridge/src/client/daemon-client.ts:3497` | RPC client method |
+| Client | `app-bridge/src/client/schedule-rpc.ts` | RPC client method |
 | Schema | `app-bridge/src/server/schedule/rpc-schemas.ts` | Zod request/response schemas |
 | Protocol | `protocol/message_schedule.go` | Go message types |
 | Handler | `daemon/internal/server/session_schedule.go` | Session RPC handlers |
-| Store | `daemon/internal/schedule/store.go` | In-memory storage |
+| Store | `daemon/internal/schedule/store.go` | State and JSON persistence |
 | Types | `app-bridge/src/server/schedule/types.ts` | Domain model types |

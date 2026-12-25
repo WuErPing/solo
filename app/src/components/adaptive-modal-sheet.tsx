@@ -10,6 +10,7 @@ import {
   BottomSheetBackdrop,
   BottomSheetScrollView,
   BottomSheetTextInput,
+  useBottomSheetInternal,
   type BottomSheetBackgroundProps,
 } from "@gorhom/bottom-sheet";
 import { X } from "lucide-react-native";
@@ -326,14 +327,13 @@ export function AdaptiveModalSheet({
 }
 
 /**
- * TextInput that automatically uses BottomSheetTextInput on mobile
- * for proper keyboard dodging in AdaptiveModalSheet.
+ * Only use the sheet-aware input inside a mounted sheet. Standalone routes
+ * (including the Loop editor) also use this input on compact devices.
  */
 export const AdaptiveTextInput = forwardRef<TextInput, TextInputProps>(
   function AdaptiveTextInput(props, ref) {
-    const isMobile = useIsCompactFormFactor();
-
-    if (isMobile) {
+    const sheet = useBottomSheetInternal(true);
+    if (sheet) {
       return <BottomSheetTextInput ref={ref as unknown as Ref<never>} {...(props as any)} />;
     }
 

@@ -82,6 +82,10 @@ vi.mock("lucide-react-native", () => {
   return { Terminal: icon("Terminal"), Monitor: icon("Monitor"), RefreshCw: icon("RefreshCw"), SquareTerminal: icon("SquareTerminal"), Clock: icon("Clock"), ClipboardCopy: icon("ClipboardCopy"), Plus: icon("Plus"), Play: icon("Play"), X: icon("X") };
 });
 
+vi.mock("@/components/workbench-nav", () => ({
+  WorkbenchNav: ({serverId}: {serverId: string}) => React.createElement("span", null, `Workbench ${serverId}`),
+}));
+
 vi.mock("@/components/headers/back-header", () => ({
   BackHeader: ({ title, rightContent }: { title: string; rightContent?: React.ReactNode }) =>
     React.createElement("div", { "data-testid": "back-header" }, title, rightContent),
@@ -214,7 +218,7 @@ vi.mock("@/hooks/use-tmux-delete-command-history", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHosts: () => [{ serverId: "s1", label: "local" }],
+  useHosts: () => [{ serverId: "s1", label: "local" }, {serverId: "s2", label: "remote"}],
 }));
 
 vi.mock("@/utils/confirm-dialog", () => ({
@@ -226,10 +230,10 @@ import { TmuxDashboardScreen } from "./tmux-dashboard-screen";
 
 const testQueryClient = new QueryClient();
 
-function renderScreen() {
+function renderScreen(serverId?: string) {
   return render(
     <QueryClientProvider client={testQueryClient}>
-      <TmuxDashboardScreen />
+      <TmuxDashboardScreen serverId={serverId} />
     </QueryClientProvider>,
   );
 }
@@ -244,6 +248,22 @@ describe("TmuxDashboardScreen", () => {
     isInitialLoadOverride = false;
     isLoadingOverride = false;
     errorOverride = null;
+  });
+
+  it("keeps workbench navigation and session creation scoped to the route host", async () => {
+    renderScreen("s2");
+    expect(screen.getByText("Workbench s2")).toBeDefined();
+    fireEvent.click(screen.getByText("New"));
+    fireEvent.change(screen.getByPlaceholderText("session name"), {target: {value: "review"}});
+    fireEvent.click(screen.getByText("Create"));
+    await waitFor(() => expect(mockCreateSession).toHaveBeenCalledWith("s2", {name: "review"}));
+  });
+
+  it("offers an explicit host choice before creating a session in the global view", () => {
+    renderScreen();
+    fireEvent.click(screen.getByText("New"));
+    fireEvent.click(screen.getByText("remote"));
+    expect(mockCreateSession).not.toHaveBeenCalled();
   });
 
   it("refreshes tmux agents on launch to update command history storage", () => {

@@ -9,10 +9,12 @@ import (
 	"sync"
 )
 
-// TokenStore manages Expo push tokens for iOS devices.
+// TokenStore manages Expo push tokens for mobile devices.
 type TokenStore interface {
 	// Register adds a token to the store. Duplicate registrations are ignored.
 	Register(token string)
+	RegisterPreferences(token string, showPreview bool)
+	Preferences(token string) (showPreview, registered bool)
 	// Remove deletes a token from the store. No-op if token doesn't exist.
 	Remove(token string)
 	// GetAll returns all registered tokens.
@@ -21,14 +23,16 @@ type TokenStore interface {
 
 // InMemoryTokenStore is a thread-safe in-memory implementation of TokenStore.
 type InMemoryTokenStore struct {
-	mu     sync.RWMutex
-	tokens map[string]struct{}
+	previews map[string]bool
+	mu       sync.RWMutex
+	tokens   map[string]struct{}
 }
 
 // NewInMemoryTokenStore creates a new in-memory token store.
 func NewInMemoryTokenStore() *InMemoryTokenStore {
 	return &InMemoryTokenStore{
-		tokens: make(map[string]struct{}),
+		previews: make(map[string]bool),
+		tokens:   make(map[string]struct{}),
 	}
 }
 
@@ -44,6 +48,7 @@ func (s *InMemoryTokenStore) Remove(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.tokens, token)
+	delete(s.previews, token)
 }
 
 // GetAll returns all registered tokens.
@@ -60,6 +65,7 @@ func (s *InMemoryTokenStore) GetAll() []string {
 
 // PersistedTokenStore is a thread-safe file-persisted implementation of TokenStore.
 type PersistedTokenStore struct {
+	previews map[string]bool
 	mu       sync.RWMutex
 	tokens   map[string]struct{}
 	filePath string
@@ -69,6 +75,7 @@ type PersistedTokenStore struct {
 // NewPersistedTokenStore creates a new persisted token store that reads from and writes to filePath.
 func NewPersistedTokenStore(filePath string, logger *slog.Logger) *PersistedTokenStore {
 	s := &PersistedTokenStore{
+		previews: make(map[string]bool),
 		tokens:   make(map[string]struct{}),
 		filePath: filePath,
 		logger:   logger,
@@ -104,6 +111,7 @@ func (s *PersistedTokenStore) Remove(token string) {
 		return
 	}
 	delete(s.tokens, normalized)
+	delete(s.previews, normalized)
 	s.persist()
 }
 
@@ -127,11 +135,15 @@ func (s *PersistedTokenStore) loadFromDisk() {
 		return
 	}
 	var raw struct {
-		Tokens []string `json:"tokens"`
+		Tokens   []string        `json:"tokens"`
+		Previews map[string]bool `json:"previews,omitempty"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		s.logger.Warn("failed to parse push tokens", "error", err)
 		return
+	}
+	if raw.Previews != nil {
+		s.previews = raw.Previews
 	}
 	for _, t := range raw.Tokens {
 		normalized := strings.TrimSpace(t)
@@ -150,8 +162,9 @@ func (s *PersistedTokenStore) persist() {
 		tokens = append(tokens, t)
 	}
 	payload, err := json.Marshal(struct {
-		Tokens []string `json:"tokens"`
-	}{Tokens: tokens})
+		Tokens   []string        `json:"tokens"`
+		Previews map[string]bool `json:"previews,omitempty"`
+	}{Tokens: tokens, Previews: s.previews})
 	if err != nil {
 		s.logger.Warn("failed to marshal push tokens", "error", err)
 		return
@@ -162,11 +175,55 @@ func (s *PersistedTokenStore) persist() {
 		return
 	}
 	tmpPath := s.filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, payload, 0644); err != nil {
+	if err := os.WriteFile(tmpPath, payload, 0600); err != nil {
 		s.logger.Warn("failed to write push tokens temp file", "error", err)
 		return
 	}
 	if err := os.Rename(tmpPath, s.filePath); err != nil {
 		s.logger.Warn("failed to rename push tokens file", "error", err)
 	}
+}
+
+func (s *InMemoryTokenStore) RegisterPreferences(token string, showPreview bool) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if previous, ok := s.previews[token]; ok && previous == showPreview {
+		return
+	}
+	s.tokens[token] = struct{}{}
+	s.previews[token] = showPreview
+
+}
+
+func (s *InMemoryTokenStore) Preferences(token string) (bool, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	preview, ok := s.previews[token]
+	return preview, ok
+}
+
+func (s *PersistedTokenStore) RegisterPreferences(token string, showPreview bool) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if previous, ok := s.previews[token]; ok && previous == showPreview {
+		return
+	}
+	s.tokens[token] = struct{}{}
+	s.previews[token] = showPreview
+	s.persist()
+}
+
+func (s *PersistedTokenStore) Preferences(token string) (bool, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	preview, ok := s.previews[token]
+	return preview, ok
 }

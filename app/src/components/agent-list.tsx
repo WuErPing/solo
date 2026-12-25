@@ -1,3 +1,5 @@
+import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
+import { WORKBENCH_LABELS } from "@/utils/workbench";
 import {
   View,
   Text,
@@ -124,23 +126,6 @@ function deriveDateSectionLabel(lastActivityAt: Date): string {
   return "Older";
 }
 
-function formatStatusLabel(status: AggregatedAgent["status"]): string {
-  switch (status) {
-    case "initializing":
-      return "Starting";
-    case "idle":
-      return "Idle";
-    case "running":
-      return "Running";
-    case "error":
-      return "Error";
-    case "closed":
-      return "Closed";
-    default:
-      return status;
-  }
-}
-
 function SessionBadge({
   label,
   icon,
@@ -193,7 +178,11 @@ function SessionRow({
   const timeAgo = formatTimeAgo(agent.lastActivityAt);
   const agentKey = `${agent.serverId}:${agent.id}`;
   const isSelected = selectedAgentId === agentKey;
-  const statusLabel = formatStatusLabel(agent.status);
+  const bucket = deriveSidebarStateBucket(agent);
+  const showReply = showAttentionIndicator && bucket === "attention";
+  const statusLabel = bucket === "done" && agent.status === "closed" ? "Closed"
+    : bucket === "done" && agent.status === "initializing" ? "Starting"
+    : showReply ? WORKBENCH_LABELS.done : WORKBENCH_LABELS[bucket];
   const projectPath = shortenPath(agent.cwd);
   const ProviderIcon = getProviderIcon(agent.provider);
 
@@ -239,8 +228,8 @@ function SessionRow({
           {(agent.pendingPermissionCount ?? 0) > 0 ? (
             <SessionBadge label={`${agent.pendingPermissionCount} pending`} tone="warning" />
           ) : null}
-          {!isMobile && showAttentionIndicator && agent.requiresAttention ? (
-            <SessionBadge label="Attention" tone="danger" />
+          {!isMobile && showReply ? (
+            <SessionBadge label={WORKBENCH_LABELS.attention} />
           ) : null}
         </View>
         {isMobile && (
@@ -272,9 +261,9 @@ function SessionRow({
           <Text style={styles.columnMetaFixed}>{timeAgo}</Text>
         </>
       )}
-      {isMobile && showAttentionIndicator && agent.requiresAttention ? (
+      {isMobile && showReply ? (
         <View style={styles.rowTrailing}>
-          <SessionBadge label="Attention" tone="danger" />
+          <SessionBadge label={WORKBENCH_LABELS.attention} />
         </View>
       ) : null}
     </Pressable>

@@ -284,7 +284,8 @@ describe("ScheduleDetailScreen", () => {
       root?.render(<ScheduleDetailScreen serverId="server-1" scheduleId="schedule-1" />);
     });
 
-    expect(container?.textContent).toContain("0 9 * * *");
+    expect(container?.textContent).toContain("Show UTC expression");
+    expect(container?.textContent).not.toContain("0 9 * * *");
   });
 
   it("displays interval cadence in human-readable form", () => {
@@ -297,6 +298,12 @@ describe("ScheduleDetailScreen", () => {
     });
 
     expect(container?.textContent).toContain("Every 1h");
+  });
+
+  it("hides stale next-run values for completed schedules", () => {
+    inspectResult.current = makeInspectResult({ schedule: makeStoredSchedule({ status: "completed" }) });
+    act(() => { root?.render(<ScheduleDetailScreen serverId="server-1" scheduleId="schedule-1" />); });
+    expect(container?.textContent).not.toContain("Next run");
   });
 
   it("displays schedule status", () => {
@@ -385,7 +392,9 @@ describe("ScheduleDetailScreen", () => {
 
     // Should show local time expression, not UTC
     expect(container?.textContent).toContain("每天 00:25");
-    // Raw UTC expression should also be shown
+    expect(container?.textContent).not.toContain("25 16 * * *");
+    const toggle = Array.from(container?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Show UTC expression");
+    act(() => { toggle?.click(); });
     expect(container?.textContent).toContain("25 16 * * *");
   });
 

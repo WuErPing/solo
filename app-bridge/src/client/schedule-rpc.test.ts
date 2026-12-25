@@ -157,12 +157,14 @@ describe("ScheduleRpc — loop", () => {
 
     const promise = client.loopRun({
       requestId: "req-loop-run",
+      templateID: "template-1",
+      verifyChecks: [],
       prompt: "Fix lint errors",
       cwd: "/test/project",
     });
 
     const sent = findSentMessage(transport, "loop/run");
-    expect(sent).toBeDefined();
+    expect(sent?.parsed).toMatchObject({ message: {templateID: "template-1", verifyChecks: []} });
 
     simulateServerResponse(transport, {
       type: "loop/run/response",

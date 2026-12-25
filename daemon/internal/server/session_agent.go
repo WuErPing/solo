@@ -555,7 +555,11 @@ func (s *Session) handleAgentPermissionResponse(m *protocol.AgentPermissionRespo
 	if sess == nil {
 		return
 	}
+	if !ag.ClaimPermission(m.RequestID) {
+		return
+	}
 	if err := sess.RespondPermission(m.RequestID, m.Response); err != nil {
+		ag.ReleasePermission(m.RequestID)
 		s.logger.Warn("failed to respond to permission request", "agentId", m.AgentID, "requestId", m.RequestID, "error", err)
 		return
 	}

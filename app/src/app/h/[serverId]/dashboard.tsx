@@ -1,5 +1,7 @@
+import { useLocalSearchParams } from "expo-router";
 import { DashboardScreen } from "@/screens/dashboard/dashboard-screen";
 
 export default function HostDashboardPage() {
-  return <DashboardScreen />;
+  const { serverId } = useLocalSearchParams<{ serverId: string }>();
+  return <DashboardScreen key={serverId} serverId={serverId} />;
 }

@@ -3,6 +3,19 @@ import { buildCreateAgentPreferences, buildSeededHost } from "./helpers/daemon-r
 
 // Extend base test to provide dynamic baseURL from global-setup
 const test = base.extend({
+  // A shared module is cached between spec files in a Playwright worker.
+  // A page fixture seeds every file, even when its suite was not the first
+  // one to import this module.
+  page: async ({ page }, provide, testInfo) => {
+    const entries = await setupTestPage(page);
+    await provide(page);
+    if (entries.length && testInfo.status !== testInfo.expectedStatus) {
+      await testInfo.attach("browser-console", {
+        body: entries.join("\n"),
+        contentType: "text/plain",
+      });
+    }
+  },
   baseURL: async ({}, provide) => {
     const metroPort = process.env.E2E_METRO_PORT;
     if (!metroPort) {
@@ -12,20 +25,18 @@ const test = base.extend({
   },
 });
 
-const consoleEntries = new WeakMap<Page, string[]>();
-
-test.beforeEach(async ({ page }) => {
+async function setupTestPage(page: Page) {
   const daemonPort = process.env.E2E_DAEMON_PORT;
   const metroPort = process.env.E2E_METRO_PORT;
   if (!daemonPort) {
     throw new Error(
-      "E2E_DAEMON_PORT is not set. Refusing to run e2e against the default daemon (e.g. localhost:6767). " +
+      "E2E_DAEMON_PORT is not set. Refusing to run e2e against the default daemon (e.g. localhost:17612). " +
         "Ensure Playwright `globalSetup` starts the e2e daemon and exports E2E_DAEMON_PORT.",
     );
   }
-  if (daemonPort === "6767") {
+  if (daemonPort === "6767" || daemonPort === "17612") {
     throw new Error(
-      "E2E_DAEMON_PORT is 6767. Refusing to run e2e against the default local daemon. " +
+      "E2E_DAEMON_PORT matches a default host. Refusing to run e2e against the default local daemon. " +
         "Fix Playwright globalSetup to start an isolated test daemon and export its port.",
     );
   }
@@ -36,14 +47,13 @@ test.beforeEach(async ({ page }) => {
   }
 
   // Hard guardrail: never allow tests to hit the developer's default daemon.
-  // This blocks both HTTP and WS attempts to :6767 (before any navigation).
-  await page.route(/:(6767)\b/, (route) => route.abort());
-  await page.routeWebSocket(/:(6767)\b/, async (ws) => {
-    await ws.close({ code: 1008, reason: "Blocked connection to localhost:6767 during e2e." });
+  // This blocks both HTTP and WS attempts to both default ports (before any navigation).
+  await page.route(/:(?:6767|17612)\b/, (route) => route.abort());
+  await page.routeWebSocket(/:(?:6767|17612)\b/, async (ws) => {
+    await ws.close({ code: 1008, reason: "Blocked connection to the default host during e2e." });
   });
 
   const entries: string[] = [];
-  consoleEntries.set(page, entries);
 
   page.on("console", (message) => {
     entries.push(`[console:${message.type()}] ${message.text()}`);
@@ -90,22 +100,7 @@ test.beforeEach(async ({ page }) => {
     },
     { daemon: testDaemon, preferences: createAgentPreferences, seedNonce },
   );
-});
-
-test.afterEach(async ({ page }, testInfo) => {
-  const entries = consoleEntries.get(page);
-  if (!entries || entries.length === 0) {
-    return;
-  }
-
-  if (testInfo.status === testInfo.expectedStatus) {
-    return;
-  }
-
-  await testInfo.attach("browser-console", {
-    body: entries.join("\n"),
-    contentType: "text/plain",
-  });
-});
+  return entries;
+}
 
 export { test, expect, type Page };

@@ -83,15 +83,14 @@ func findAgentStreamEvent(msgs []map[string]interface{}) map[string]interface{} 
 	return nil
 }
 
-func TestSession_BroadcastAgentAttention_WithPush(t *testing.T) {
+func TestServer_BroadcastAgentAttention_WithPush(t *testing.T) {
 	mockPusher := &mockPusher{}
 	tokenStore := push.NewInMemoryTokenStore()
 	tokenStore.Register("token-1")
 
 	activityTracker := NewClientActivityTracker()
 
-	session := &Session{
-		clientID:        "test-client",
+	session := &WSServer{
 		cfg:             &config.Config{ServerID: "test-server"},
 		pushTokenStore:  tokenStore,
 		activityTracker: activityTracker,
@@ -105,7 +104,7 @@ func TestSession_BroadcastAgentAttention_WithPush(t *testing.T) {
 		Timestamp: time.Now(),
 	}
 
-	session.handleStreamEvent(event)
+	session.handlePushEvent(agent.AgentEvent{AgentID: event.AgentID, Stream: &event})
 
 	time.Sleep(100 * time.Millisecond)
 
@@ -114,6 +113,9 @@ func TestSession_BroadcastAgentAttention_WithPush(t *testing.T) {
 	}
 
 	call := mockPusher.CallAt(0)
+	if call.Payload.Data.ServerID != "test-server" {
+		t.Errorf("missing server id: %+v", call.Payload.Data)
+	}
 	if len(call.Tokens) != 1 || call.Tokens[0] != "token-1" {
 		t.Errorf("expected token-1, got %v", call.Tokens)
 	}
@@ -122,7 +124,7 @@ func TestSession_BroadcastAgentAttention_WithPush(t *testing.T) {
 	}
 }
 
-func TestSession_BroadcastAgentAttention_NoPushWhenFocused(t *testing.T) {
+func TestServer_BroadcastAgentAttention_NoPushWhenFocused(t *testing.T) {
 	mockPusher := &mockPusher{}
 	tokenStore := push.NewInMemoryTokenStore()
 	tokenStore.Register("token-1")
@@ -130,8 +132,7 @@ func TestSession_BroadcastAgentAttention_NoPushWhenFocused(t *testing.T) {
 	activityTracker := NewClientActivityTracker()
 	activityTracker.UpdateActivity("s1", true, "agent1")
 
-	session := &Session{
-		clientID:        "test-client",
+	session := &WSServer{
 		cfg:             &config.Config{ServerID: "test-server"},
 		pushTokenStore:  tokenStore,
 		activityTracker: activityTracker,
@@ -145,22 +146,21 @@ func TestSession_BroadcastAgentAttention_NoPushWhenFocused(t *testing.T) {
 		Timestamp: time.Now(),
 	}
 
-	session.handleStreamEvent(event)
+	session.handlePushEvent(agent.AgentEvent{AgentID: event.AgentID, Stream: &event})
 
 	if mockPusher.CallCount() != 0 {
 		t.Fatalf("expected 0 push calls when focused, got %d", mockPusher.CallCount())
 	}
 }
 
-func TestSession_BroadcastAgentAttention_NoPushWhenRecent(t *testing.T) {
+func TestServer_BroadcastAgentAttention_NoPushWhenRecent(t *testing.T) {
 	mockPusher := &mockPusher{}
 	tokenStore := push.NewInMemoryTokenStore()
 
 	activityTracker := NewClientActivityTracker()
 	activityTracker.UpdateActivity("s1", true, "agent2")
 
-	session := &Session{
-		clientID:        "test-client",
+	session := &WSServer{
 		cfg:             &config.Config{ServerID: "test-server"},
 		pushTokenStore:  tokenStore,
 		activityTracker: activityTracker,
@@ -174,20 +174,19 @@ func TestSession_BroadcastAgentAttention_NoPushWhenRecent(t *testing.T) {
 		Timestamp: time.Now(),
 	}
 
-	session.handleStreamEvent(event)
+	session.handlePushEvent(agent.AgentEvent{AgentID: event.AgentID, Stream: &event})
 
 	if mockPusher.CallCount() != 0 {
 		t.Fatalf("expected 0 push calls when client is recent, got %d", mockPusher.CallCount())
 	}
 }
 
-func TestSession_BroadcastAgentAttention_NoTokens(t *testing.T) {
+func TestServer_BroadcastAgentAttention_NoTokens(t *testing.T) {
 	mockPusher := &mockPusher{}
 	tokenStore := push.NewInMemoryTokenStore()
 	activityTracker := NewClientActivityTracker()
 
-	session := &Session{
-		clientID:        "test-client",
+	session := &WSServer{
 		cfg:             &config.Config{ServerID: "test-server"},
 		pushTokenStore:  tokenStore,
 		activityTracker: activityTracker,
@@ -201,22 +200,21 @@ func TestSession_BroadcastAgentAttention_NoTokens(t *testing.T) {
 		Timestamp: time.Now(),
 	}
 
-	session.handleStreamEvent(event)
+	session.handlePushEvent(agent.AgentEvent{AgentID: event.AgentID, Stream: &event})
 
 	if mockPusher.CallCount() != 0 {
 		t.Fatalf("expected 0 push calls with no tokens, got %d", mockPusher.CallCount())
 	}
 }
 
-func TestSession_BroadcastAgentAttention_ErrorReason(t *testing.T) {
+func TestServer_BroadcastAgentAttention_ErrorReason(t *testing.T) {
 	mockPusher := &mockPusher{}
 	tokenStore := push.NewInMemoryTokenStore()
 	tokenStore.Register("token-1")
 
 	activityTracker := NewClientActivityTracker()
 
-	session := &Session{
-		clientID:        "test-client",
+	session := &WSServer{
 		cfg:             &config.Config{ServerID: "test-server"},
 		pushTokenStore:  tokenStore,
 		activityTracker: activityTracker,
@@ -225,24 +223,33 @@ func TestSession_BroadcastAgentAttention_ErrorReason(t *testing.T) {
 	}
 
 	event := agent.AgentStreamEvent{
-		AgentID: "agent1",
-		Event: map[string]interface{}{
-			"type":     "attention_required",
-			"reason":   "error",
-			"provider": "opencode",
-		},
+		AgentID:   "agent1",
+		Event:     protocol.AttentionRequiredStreamEvent{Provider: "opencode", Reason: "error"},
 		Timestamp: time.Now(),
 	}
 
-	session.handleStreamEvent(event)
+	session.handlePushEvent(agent.AgentEvent{AgentID: event.AgentID, Stream: &event})
 
-	if mockPusher.CallCount() != 0 {
-		t.Fatalf("expected 0 push calls for error reason, got %d", mockPusher.CallCount())
+	time.Sleep(100 * time.Millisecond)
+
+	if mockPusher.CallCount() != 1 {
+		t.Fatalf("expected 1 push call, got %d", mockPusher.CallCount())
+	}
+
+	call := mockPusher.CallAt(0)
+	if call.Payload.Data.ServerID != "test-server" {
+		t.Errorf("missing server id: %+v", call.Payload.Data)
+	}
+	if len(call.Tokens) != 1 || call.Tokens[0] != "token-1" {
+		t.Errorf("expected token-1, got %v", call.Tokens)
+	}
+	if call.Payload.Title != "Agent needs attention" {
+		t.Errorf("expected title 'Agent needs attention', got %q", call.Payload.Title)
 	}
 }
 
 func TestSession_AttentionRequired_ForwardsNotificationFields(t *testing.T) {
-	mockPusher := &mockPusher{}
+
 	tokenStore := push.NewInMemoryTokenStore()
 	activityTracker := NewClientActivityTracker()
 	activityTracker.UpdateActivity("test-client", true, "other-agent")
@@ -251,7 +258,6 @@ func TestSession_AttentionRequired_ForwardsNotificationFields(t *testing.T) {
 	session.clientID = "test-client"
 	session.pushTokenStore = tokenStore
 	session.activityTracker = activityTracker
-	session.pusher = mockPusher
 
 	event := agent.AgentStreamEvent{
 		AgentID:   "agent1",
@@ -297,7 +303,7 @@ func TestSession_AttentionRequired_ForwardsNotificationFields(t *testing.T) {
 }
 
 func TestSession_AttentionRequired_SetsShouldNotifyTrueWhenInAppRecipient(t *testing.T) {
-	mockPusher := &mockPusher{}
+
 	tokenStore := push.NewInMemoryTokenStore()
 	activityTracker := NewClientActivityTracker()
 	activityTracker.UpdateActivity("test-client", true, "other-agent")
@@ -306,7 +312,6 @@ func TestSession_AttentionRequired_SetsShouldNotifyTrueWhenInAppRecipient(t *tes
 	session.clientID = "test-client"
 	session.pushTokenStore = tokenStore
 	session.activityTracker = activityTracker
-	session.pusher = mockPusher
 
 	event := agent.AgentStreamEvent{
 		AgentID:   "agent1",
@@ -331,7 +336,7 @@ func TestSession_AttentionRequired_SetsShouldNotifyTrueWhenInAppRecipient(t *tes
 }
 
 func TestSession_AttentionRequired_SetsShouldNotifyFalseWhenFocused(t *testing.T) {
-	mockPusher := &mockPusher{}
+
 	tokenStore := push.NewInMemoryTokenStore()
 	activityTracker := NewClientActivityTracker()
 	activityTracker.UpdateActivity("test-client", true, "agent1")
@@ -340,7 +345,6 @@ func TestSession_AttentionRequired_SetsShouldNotifyFalseWhenFocused(t *testing.T
 	session.clientID = "test-client"
 	session.pushTokenStore = tokenStore
 	session.activityTracker = activityTracker
-	session.pusher = mockPusher
 
 	event := agent.AgentStreamEvent{
 		AgentID:   "agent1",

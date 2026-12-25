@@ -1,3 +1,4 @@
+import { useTmuxRecoveryStore } from "./tmux-recovery-store";
 import { create } from "zustand";
 import type { TmuxAgent, TmuxPane } from "@/hooks/use-tmux-agents";
 
@@ -12,7 +13,10 @@ interface TmuxAgentStore {
 
 export const useTmuxAgentStore = create<TmuxAgentStore>((set) => ({
   selectedAgent: null,
-  setSelectedAgent: (agent) => set({ selectedAgent: agent }),
+  setSelectedAgent: (agent) => {
+    useTmuxRecoveryStore.getState().select(agent);
+    set({ selectedAgent: agent, paneInputSeed: null });
+  },
   paneInputSeed: null,
   setPaneInputSeed: (value) => set({ paneInputSeed: value }),
 }));

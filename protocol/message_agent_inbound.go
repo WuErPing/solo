@@ -415,8 +415,9 @@ func (m *AgentPermissionResponseMessage) MsgType() string { return "agent_permis
 
 // RegisterPushTokenMessage
 type RegisterPushTokenMessage struct {
-	Type  string `json:"type"`
-	Token string `json:"token"`
+	ShowPreview *bool  `json:"showPreview,omitempty"`
+	Type        string `json:"type"`
+	Token       string `json:"token"`
 }
 
 func (m *RegisterPushTokenMessage) MsgType() string { return "register_push_token" }

@@ -264,3 +264,21 @@ func TestPersistedTokenStore_EmptyTokenIgnored(t *testing.T) {
 		t.Errorf("expected 0 tokens when registering empty/whitespace, got %d", len(tokens))
 	}
 }
+
+func TestNotificationPrivacyIsPerDevice(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tokens.json")
+	store := NewPersistedTokenStore(file, slog.Default())
+	store.RegisterPreferences("public", false)
+	store.RegisterPreferences("private", true)
+	store.Register("legacy")
+	service := NewExpoPushService("", NewPersistedTokenStore(file, slog.Default()), nil)
+	payload := BuildAttentionNotificationWithServerID("a", "finished", "sensitive", "server")
+	for _, tt := range []struct{ token, body, channel string }{
+		{"public", "Finished working.", "solo-finished"}, {"private", "sensitive", "solo-finished"}, {"legacy", "Finished working.", ""},
+	} {
+		msg := service.message(tt.token, payload)
+		if msg.Body != tt.body || msg.ChannelID != tt.channel || msg.Data.ServerID != "server" {
+			t.Fatalf("incorrect device notification %+v", msg)
+		}
+	}
+}

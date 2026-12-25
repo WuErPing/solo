@@ -30,6 +30,10 @@ test.describe("loop crud", () => {
       .first();
     await maxIterationsInput.fill("1");
 
+    await page.getByText("Agent Template", { exact: true }).first().click();
+    await page.getByTestId("loop-provider-mock").click();
+    const consent = page.getByTestId("loop-allow-default");
+    if (await consent.isVisible()) await consent.click();
     await page.getByText("Create Loop", { exact: true }).first().click();
 
     // We should land on the detail page (not the create route).
@@ -59,6 +63,15 @@ test.describe("loop crud", () => {
     await page.getByText("Save", { exact: true }).first().click();
 
     await expect(page.getByText(renamedName).first()).toBeVisible({ timeout: 10000 });
+
+    // Re-run the same template, preserving the selected mock and history.
+    const detailUrl = page.url();
+    await page.getByText("Re-run", { exact: true }).first().click();
+    await expect(page.getByText("Review re-run", { exact: true }).first()).toBeVisible();
+    await page.getByText("Run again", { exact: true }).first().click();
+    await expect(page.getByText("Instances (2)", { exact: true }).first()).toBeVisible();
+    await expect(page).toHaveURL(detailUrl);
+    await expect(page.getByTestId("loop-detail-status").first()).toHaveText(/succeeded|failed|stopped/);
 
     // Delete the loop.
     await page.getByText("Delete", { exact: true }).first().click();

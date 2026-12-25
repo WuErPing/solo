@@ -212,3 +212,19 @@ func TestProviderRegistry_CustomProvidersInSnapshot(t *testing.T) {
 		t.Errorf("models: got %+v", custom.Models)
 	}
 }
+
+func TestSnapshotsExposeMockOnlyWhenRegistered(t *testing.T) {
+	r := NewProviderRegistry()
+	for _, entry := range r.ToProviderSnapshotEntries() {
+		if entry.Provider == "mock" {
+			t.Fatal("mock should not be offered by ordinary hosts")
+		}
+	}
+	r.Register(NewMockAgentClient())
+	for _, entry := range r.ToProviderSnapshotEntries() {
+		if entry.Provider == "mock" && entry.Status == "ready" && entry.Enabled {
+			return
+		}
+	}
+	t.Fatal("test host did not expose its mock provider")
+}

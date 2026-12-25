@@ -1,3 +1,4 @@
+import { WorkbenchNav } from "@/components/workbench-nav";
 import { useMemo, useState, useCallback } from "react";
 import { View, Text } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -46,7 +47,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
   }
 
   const sortedAgents = useMemo(() => {
-    return [...agents].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return [...agents].sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
   }, [agents]);
 
   const handleBack = useCallback(() => {
@@ -67,7 +68,14 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <MenuHeader title="Sessions" />
+      <MenuHeader
+        title="Recent sessions"
+        rightContent={
+          <Text numberOfLines={1} style={styles.hostLabel}>
+            {sortedAgents[0]?.serverLabel ?? serverId}
+          </Text>
+        }
+      />
       {isInitialLoad ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
@@ -91,6 +99,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
           showAttentionIndicator={false}
         />
       ) : null}
+      <WorkbenchNav serverId={serverId} current="Recent" />
     </View>
   );
 }
@@ -107,6 +116,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[6],
     padding: theme.spacing[6],
   },
+  hostLabel: { color: theme.colors.foregroundMuted, maxWidth: 160 },
   emptyText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.lg,

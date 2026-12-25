@@ -63,8 +63,8 @@ func TestComputeNotificationPlan_NoClientsOnline_Error(t *testing.T) {
 
 	plan := ComputeNotificationPlan(states, "agent1", "error", now)
 
-	if plan.ShouldPush {
-		t.Error("should not push for error when no clients online")
+	if !plan.ShouldPush {
+		t.Error("should push errors to the error channel when no clients online")
 	}
 }
 

@@ -82,9 +82,10 @@ export class AgentRpc {
     });
   }
 
-  registerPushToken(token: string): void {
+  registerPushToken(token: string, showPreview?: boolean): void {
     this.client.sendSessionMessage({
       type: "register_push_token",
+      ...(showPreview !== undefined ? { showPreview } : {}),
       token,
     });
   }

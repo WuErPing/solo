@@ -24,8 +24,8 @@ vi.mock("@/hooks/use-active-server-id", () => ({
   useActiveServerId: () => "srv",
 }));
 
-vi.mock("@/hooks/use-all-agents-list", () => ({
-  useAllAgentsList: () => ({ agents: [] }),
+vi.mock("@/hooks/use-aggregated-agents", () => ({
+  useAggregatedAgents: () => ({ agents: [] }),
 }));
 
 vi.mock("@/hooks/use-keyboard-shortcut-overrides", () => ({
@@ -50,13 +50,28 @@ vi.mock("@/utils/web-focus", () => ({
 }));
 
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
+import { router } from "expo-router";
+import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
+vi.mock("@/hooks/use-tmux-agents", () => ({
+  useAggregatedTmuxAgents: () => ({
+    agents: [],
+    otherPanes: [
+      {
+        serverId: "host2",
+        serverLabel: "Second host",
+        sessionName: "design",
+        paneId: "%4",
+        windowName: "main",
+        currentCmd: "bash",
+        workingDir: "/tmp",
+      },
+    ],
+  }),
+}));
+vi.mock("@/runtime/host-runtime", () => ({ useHosts: () => [] }));
 import { useCommandCenter, type CommandCenterItem } from "./use-command-center";
 
-function Probe({
-  onResult,
-}: {
-  onResult: (result: ReturnType<typeof useCommandCenter>) => void;
-}) {
+function Probe({ onResult }: { onResult: (result: ReturnType<typeof useCommandCenter>) => void }) {
   onResult(useCommandCenter());
   return null;
 }
@@ -84,6 +99,25 @@ describe("useCommandCenter", () => {
     root = null;
     container?.remove();
     container = null;
+  });
+
+  it("switches tmux targets with Enter and ignores composition", async () => {
+    await act(async () => {
+      root?.render(<Probe onResult={(next) => (result = next)} />);
+    });
+    act(() => result?.setQuery("design"));
+    expect(result?.items).toHaveLength(1);
+    const enter = (isComposing: boolean) =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing }));
+    act(() => {
+      enter(true);
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    act(() => {
+      enter(false);
+    });
+    expect(router.push).toHaveBeenCalledWith("/tmux-pane");
+    expect(useTmuxAgentStore.getState().selectedAgent?.serverId).toBe("host2");
   });
 
   it("starts a new agent from the New agent command", async () => {

@@ -1191,7 +1191,7 @@ func TestClearAgentAttentionResponseAndUpdate(t *testing.T) {
 }
 
 func TestAgentPermissionResponseBroadcastsPermissionResolved(t *testing.T) {
-	_, ts := newTestWSServer(t)
+	ws, ts := newTestWSServer(t)
 	conn := dialAndHello(t, ts.URL, "test-permission-resolved")
 	defer conn.Close()
 
@@ -1200,9 +1200,8 @@ func TestAgentPermissionResponseBroadcastsPermissionResolved(t *testing.T) {
 	createReq := protocol.WSInboundMessage{
 		Type: "session",
 		Message: mustMarshal(map[string]interface{}{
-			"type":          "create_agent_request",
-			"requestId":     "req-create-perm-resolved",
-			"initialPrompt": "Hello",
+			"type":      "create_agent_request",
+			"requestId": "req-create-perm-resolved",
 			"config": map[string]interface{}{
 				"provider": "mock",
 				"cwd":      filepath.Join(t.TempDir(), "perm-project"),
@@ -1216,6 +1215,7 @@ func TestAgentPermissionResponseBroadcastsPermissionResolved(t *testing.T) {
 	created := readUntilType(t, conn, "agent_created")
 	createdPayload := decodeStatusPayload[protocol.AgentCreatedPayload](t, created)
 
+	ws.agentMgr.GetAgent(createdPayload.AgentID).AddPermission(protocol.PermissionRequest{ID: "perm-1"})
 	permReq := protocol.WSInboundMessage{
 		Type: "session",
 		Message: mustMarshal(map[string]interface{}{

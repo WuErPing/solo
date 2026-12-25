@@ -32,6 +32,7 @@ function collectTsFiles(dir: string): string[] {
 // Route-level screens rendered by a navigator (navigation context present).
 const ALLOWED_FILES = new Set([
   "hooks/use-is-focused.ts",
+  "app/welcome.tsx",
   "screens/loop-detail-screen.tsx",
   "screens/loop-instance-detail-screen.tsx",
   "screens/loops-screen.tsx",

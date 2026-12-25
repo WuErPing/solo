@@ -46,6 +46,7 @@ vi.mock("lucide-react-native", () => ({
 }));
 
 vi.mock("@/components/adaptive-modal-sheet", () => ({
+  AdaptiveTextInput: ({ value }: { value: string }) => <textarea value={value} readOnly />,
   AdaptiveModalSheet: ({
     title,
     visible,
@@ -139,6 +140,9 @@ describe("NewTmuxAgentPicker", () => {
 
     fireEvent.click(screen.getByTestId("new-tmux-option-history:claude --resume x"));
 
+    expect(mockLaunch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("tmux-launch-preview").textContent).toContain("claude --resume x");
+    fireEvent.click(screen.getByTestId("tmux-launch-confirm"));
     await waitFor(() => {
       expect(mockLaunch).toHaveBeenCalledWith({
         serverId: "server-1",
@@ -159,6 +163,8 @@ describe("NewTmuxAgentPicker", () => {
 
     fireEvent.click(screen.getByTestId("new-tmux-option-name:claude"));
 
+    expect(mockLaunch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("tmux-launch-confirm"));
     const errorNode = await screen.findByTestId("new-tmux-launch-error");
     expect(errorNode.textContent).toContain("tmux is not installed or not in PATH");
     expect(onClose).not.toHaveBeenCalled();

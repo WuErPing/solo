@@ -169,10 +169,11 @@ export class ScheduleRpc {
       requestId: options.requestId,
       message: {
         type: "loop/run",
+        ...(options.templateID ? { templateID: options.templateID } : {}),
         prompt: options.prompt,
         cwd: options.cwd,
         ...(options.verifyPrompt ? { verifyPrompt: options.verifyPrompt } : {}),
-        ...(options.verifyChecks && options.verifyChecks.length > 0
+        ...(options.verifyChecks
           ? { verifyChecks: options.verifyChecks }
           : {}),
         ...(options.name ? { name: options.name } : {}),

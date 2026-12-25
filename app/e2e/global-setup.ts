@@ -451,13 +451,14 @@ async function startRelay(repoRoot: string): Promise<number> {
   );
 }
 
-function startMetro(metroPort: number, buffer: ReturnType<typeof createLineBuffer>): ChildProcess {
+function startMetro(metroPort: number, daemonPort: number, buffer: ReturnType<typeof createLineBuffer>): ChildProcess {
   const appDir = path.resolve(__dirname, "..");
   const child = spawn("npx", ["expo", "start", "--web", "--port", String(metroPort)], {
     cwd: appDir,
     env: {
       ...process.env,
       BROWSER: "none",
+      EXPO_PUBLIC_LOCAL_DAEMON: `127.0.0.1:${daemonPort}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: false,
@@ -590,7 +591,7 @@ export default async function globalSetup() {
 
   try {
     const relayPort = await startRelay(repoRoot);
-    metroProcess = startMetro(metroPort, metroLineBuffer);
+    metroProcess = startMetro(metroPort, port, metroLineBuffer);
     daemonProcess = startDaemon({
       port,
       relayPort,

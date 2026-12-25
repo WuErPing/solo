@@ -435,10 +435,13 @@ Return content string (with ANSI codes)
 ### Keystroke Injection
 
 ```
-App (TmuxPaneScreen)
+App (TmuxPaneScreen or TmuxPaneXtermScreen)
   │
   ▼
-onSendKeys(keys, sendEnter)
+useTmuxPaneInput → tmux/list_agents on the target host
+  │
+  ▼  Check session name, pane ID and pane PID
+tmuxSendKeys(paneId, keys, sendEnter)
   │
   ▼  WebSocket (tmux/send_keys)
 Relay → Daemon
@@ -447,7 +450,8 @@ Relay → Daemon
 sendKeysToTmuxPane(paneID, keys, sendEnter) → tmux send-keys -t {paneId} {keys} [Enter]
   │
   ▼  WebSocket (tmux/send_keys/response)
-Return success / error
+Receipt → delivered or failed
+Missing receipt after dispatch → inspect pane before any manual resend
 ```
 
 ### Status Line Query
@@ -473,8 +477,15 @@ See [Tmux Pane Content Loading](tmux-pane-content-loading.md) for the complete t
 ## Push Notification Flow
 
 ```
-Daemon → Expo Push Service → Apple/Google Push → Mobile App
+Native client → register_push_token(token, showPreview) → host token store
+Agent attention → daemon presence policy
+  ├─ Visible, recently active client focused on the agent → suppress alert
+  ├─ Other recently active visible client → in-app alert on the most recent one
+  └─ Otherwise → per-token body and channel → Expo → APNs or FCM → device
+Notification tap → resolve host, agent and optional permission request → open UI
 ```
+
+An approval requires an explicit response. The client waits for a matching host resolution and queries pending requests after a missing acknowledgement. See [push delivery and approval recovery](push-notifications.md).
 
 ## File Operation Flow
 

@@ -11,9 +11,7 @@ type NotificationPlan struct {
 // Rules (matching Solo behavior):
 //   - If any client is visible AND focused on the agent: no notification
 //   - If any client is online (visible, recent activity): in-app notification to most recent
-//   - If no clients are online:
-//   - reason != "error": push notification
-//   - reason == "error": no push (avoid spam)
+//   - Otherwise route the event to its mobile notification channel.
 func ComputeNotificationPlan(states []ClientPresenceState, agentID string, reason string, nowMs int64) NotificationPlan {
 	var mostRecentIndex *int
 	var mostRecentTime int64 = -1
@@ -54,9 +52,8 @@ func ComputeNotificationPlan(states []ClientPresenceState, agentID string, reaso
 		}
 	}
 
-	// No clients online - push unless it's an error
 	return NotificationPlan{
-		ShouldPush:          reason != "error",
+		ShouldPush:          true,
 		InAppRecipientIndex: nil,
 	}
 }

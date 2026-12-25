@@ -6,6 +6,7 @@ import {
   View,
   Text,
   Pressable,
+  ScrollView,
   TextInput,
   type NativeSyntheticEvent,
   type NativeScrollEvent,
@@ -29,7 +30,10 @@ import { useTmuxCapturePane } from "@/hooks/use-tmux-capture-pane";
 import { useAggregatedTmuxAgents } from "@/hooks/use-tmux-agents";
 import { useAppSettings } from "@/hooks/use-settings";
 import { filterSlashCommands } from "@/constants/agent-commands";
-import { withLiveTmuxClient } from "@/utils/tmux-rpc";
+import { useTmuxBack } from "@/hooks/use-tmux-back";
+import { useTmuxPaneInput } from "@/hooks/use-tmux-pane-input";
+import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
+import { paneKey, useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
 import { parseAnsi, type AnsiSegment } from "@/utils/ansi-parser";
 import { resolveTerminalColors } from "@/utils/resolve-terminal-colors";
@@ -56,6 +60,8 @@ function TmuxPaneScreenInner() {
   const { theme } = useUnistyles();
   const { settings, updateSettings } = useAppSettings();
   const agent = useTmuxAgentStore((s) => s.selectedAgent);
+  const key = agent ? paneKey(agent) : "";
+  const [savedScroll] = useState(() => useTmuxRecoveryStore.getState().drafts[key]?.scroll);
   const paneInputSeed = useTmuxAgentStore((s) => s.paneInputSeed);
   const setPaneInputSeed = useTmuxAgentStore((s) => s.setPaneInputSeed);
   const {
@@ -66,12 +72,16 @@ function TmuxPaneScreenInner() {
     refetch,
     hasMoreHistory,
     loadMoreHistory,
+    scrollbackLines,
     autoRefresh,
     setAutoRefresh,
   } = useTmuxCapturePane(
     agent?.serverId ?? "",
     agent?.paneId ?? "",
     Boolean(agent),
+    undefined,
+    key,
+    savedScroll?.lines,
   );
   const terminalThemeId = settings.terminalTheme;
 
@@ -93,26 +103,25 @@ function TmuxPaneScreenInner() {
     [segments],
   );
 
-  const [inputText, setInputText] = useState("");
-  const [sendError, setSendError] = useState(false);
+  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
   const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     if (!paneInputSeed) {
       return;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- consume the one-shot input seed set by the New tmux launch flow
     setInputText(paneInputSeed);
     setPaneInputSeed(null);
-  }, [paneInputSeed, setPaneInputSeed]);
+  }, [paneInputSeed, setPaneInputSeed, setInputText]);
   const { commandHistory, inputHistory } = useAggregatedTmuxAgents();
 
   const agentName = agent && "agentName" in agent ? agent.agentName : undefined;
   const paneTitle = agentName ?? (agent && "currentCmd" in agent ? agent.currentCmd : "Tmux Pane");
 
+  const [hiddenSlash, setHiddenSlash] = useState<string | null>(null);
   const slashCommands = useMemo(
-    () => filterSlashCommands(agentName ?? "", inputText),
-    [agentName, inputText],
+    () => hiddenSlash === inputText ? [] : filterSlashCommands(agentName ?? "", inputText),
+    [agentName, inputText, hiddenSlash],
   );
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
@@ -140,19 +149,26 @@ function TmuxPaneScreenInner() {
   }, [isLoading, content]);
 
   const isAtBottomRef = useRef(false);
+  const [pausedAt, setPausedAt] = useState<string | null>(null);
+  const hasNewOutput = pausedAt !== null && pausedAt !== content;
   const hasInitialScrolledRef = useRef(false);
 
   // Initial scroll to bottom on first content load
   useEffect(() => {
     if (content && !hasInitialScrolledRef.current) {
-      hasInitialScrolledRef.current = true;
       const id = setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: false });
-        isAtBottomRef.current = true;
+        hasInitialScrolledRef.current = true;
+        if (savedScroll) {
+          flatListRef.current?.scrollToOffset({ offset: savedScroll.offset, animated: false });
+          setPausedAt(content);
+        } else {
+          flatListRef.current?.scrollToEnd({ animated: false });
+          isAtBottomRef.current = true;
+        }
       }, 50);
       return () => clearTimeout(id);
     }
-  }, [content]);
+  }, [content, savedScroll]);
 
   // Auto-scroll to bottom when new content arrives and user is already at bottom
   useEffect(() => {
@@ -162,56 +178,20 @@ function TmuxPaneScreenInner() {
     }
   }, [lines, autoRefresh, isLoadingMore]);
 
-  // Auto-clear send error after 2 seconds
-  useEffect(() => {
-    if (sendError) {
-      const id = setTimeout(() => setSendError(false), 2000);
-      return () => clearTimeout(id);
-    }
-  }, [sendError]);
-
-  const handleSend = useCallback(() => {
-    const trimmed = inputText.trim();
-    if (!trimmed || !agent) return;
-    withLiveTmuxClient(agent.serverId, (c) => c.tmuxSendKeys(agent.paneId, trimmed))
-      .then(() => refetch())
-      .catch(() => setSendError(true));
-    setInputText("");
-  }, [inputText, agent, refetch]);
-
-  const handleContinue = useCallback(() => {
-    if (!agent) return;
-    withLiveTmuxClient(agent.serverId, (c) => c.tmuxSendKeys(agent.paneId, "continue"))
-      .then(() => refetch())
-      .catch(() => setSendError(true));
-  }, [agent, refetch]);
-
-  const sendKey = useCallback(
-    (key: string) => {
-      if (!agent) return;
-      withLiveTmuxClient(agent.serverId, (c) => c.tmuxSendKeys(agent.paneId, key, false))
-        .then(() => refetch())
-        .catch(() => setSendError(true));
-    },
-    [agent, refetch],
-  );
-
-  const sendCommand = useCallback(
-    (command: string) => {
-      if (!agent) return;
-      withLiveTmuxClient(agent.serverId, (c) => c.tmuxSendKeys(agent.paneId, command))
-        .then(() => refetch())
-        .catch(() => setSendError(true));
-    },
-    [agent, refetch],
-  );
-
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (selectMode) return;
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       isAtBottomRef.current =
         contentOffset.y + layoutMeasurement.height >= contentSize.height - SCROLL_TOP_THRESHOLD;
+      const atBottom = isAtBottomRef.current;
+      setPausedAt((previous) => atBottom ? null : previous ?? content);
+      if (hasInitialScrolledRef.current && !isLoadingMore) {
+        const store = useTmuxRecoveryStore.getState();
+        if (!atBottom || store.drafts[key]?.scroll) {
+          store.update(key, { scroll: atBottom ? null : { offset: Math.max(0, contentOffset.y), lines: scrollbackLines } });
+        }
+      }
       if (
         contentOffset.y < SCROLL_TOP_THRESHOLD &&
         !isLoadingMore &&
@@ -220,7 +200,7 @@ function TmuxPaneScreenInner() {
         loadMoreHistory();
       }
     },
-    [selectMode, isLoadingMore, hasMoreHistory, loadMoreHistory],
+    [selectMode, isLoadingMore, hasMoreHistory, loadMoreHistory, content, key, scrollbackLines],
   );
 
   const toggleSelectMode = useCallback(() => {
@@ -235,6 +215,10 @@ function TmuxPaneScreenInner() {
       return !prev;
     });
   }, [autoRefresh, setAutoRefresh]);
+
+  useTmuxBack(showHistory ? () => setShowHistory(false)
+    : selectMode ? toggleSelectMode
+    : slashCommands.length ? () => setHiddenSlash(inputText) : undefined);
 
   const handleTerminalThemeChange = useCallback(
     (id: TerminalThemeId) => {
@@ -256,6 +240,9 @@ function TmuxPaneScreenInner() {
 
   const autoRefreshToggle = (
     <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel="Automatically refresh pane"
+      accessibilityState={{ checked: autoRefresh }}
       onPress={() => setAutoRefresh(!autoRefresh)}
       style={({ pressed }) => [
         styles.toggleButton,
@@ -294,7 +281,7 @@ function TmuxPaneScreenInner() {
 
   const themePicker = (
     <DropdownMenu>
-      <DropdownMenuTrigger style={themePickerTriggerStyle}>
+      <DropdownMenuTrigger accessibilityLabel="Terminal theme" style={themePickerTriggerStyle}>
         <Palette size={16} color={theme.colors.foregroundMuted} />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="bottom" align="end" width={180}>
@@ -332,6 +319,8 @@ function TmuxPaneScreenInner() {
             {autoRefreshToggle}
             {themePicker}
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
               testID="tmux-hide-input-button"
               onPress={() => setInputPanelHidden((prev) => !prev)}
               style={({ pressed }) => [
@@ -347,6 +336,9 @@ function TmuxPaneScreenInner() {
               )}
             </Pressable>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={selectMode ? "Finish selecting text" : "Select text"}
+              accessibilityState={{ selected: selectMode }}
               testID="tmux-select-button"
               onPress={toggleSelectMode}
               style={({ pressed }) => [
@@ -396,29 +388,38 @@ function TmuxPaneScreenInner() {
         }
       />
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Jump to latest output"
         testID="tmux-scroll-to-bottom"
-        onPress={() => flatListRef.current?.scrollToEnd({ animated: false })}
+        onPress={() => {
+          isAtBottomRef.current = true;
+          setPausedAt(null);
+          useTmuxRecoveryStore.getState().update(key, { scroll: null });
+          flatListRef.current?.scrollToEnd({ animated: false });
+        }}
         style={({ pressed }) => [
           styles.scrollToBottomButton,
           { backgroundColor: theme.colors.foreground },
           pressed ? { opacity: 0.35 } : null,
         ]}
       >
+        {hasNewOutput && <Text style={{ color: theme.colors.background }}>New output</Text>}
         <ArrowDownToLine size={18} color={theme.colors.background} />
       </Pressable>
       </View>
+      <TmuxSendFeedback draft={draft} dismiss={dismiss} />
       {!inputPanelHidden && (
       <>
       <TmuxKeyBar
-        onSendKey={sendKey}
-        onSendCommand={sendCommand}
-        onRequestSlashMenu={() => { setInputText("/"); inputRef.current?.focus(); }}
+        onSendKey={(key) => void sendKeys(key)}
+        onSendCommand={(command) => void sendKeys(command, true)}
+        onRequestSlashMenu={() => { setHiddenSlash(null); setInputText("/"); inputRef.current?.focus(); }}
         content={content}
         extraButtons={[
           {
             key: "continue",
             icon: Play,
-            onPress: handleContinue,
+            onPress: () => void sendKeys("continue", true),
             testID: "tmux-continue-button",
           },
           ...(!autoRefresh
@@ -445,13 +446,8 @@ function TmuxPaneScreenInner() {
         ]}
         testIDPrefix="tmux"
       />
-      {sendError ? (
-        <Text style={[styles.sendErrorText, { color: theme.colors.destructive }]}>
-          Connection lost — command not sent
-        </Text>
-      ) : null}
-      {slashCommands.length > 0 && (
-        <View style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
+      {!showHistory && slashCommands.length > 0 && (
+        <ScrollView keyboardShouldPersistTaps="handled" style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
           {slashCommands.map((cmd) => (
             <Pressable
               key={cmd.command}
@@ -467,10 +463,10 @@ function TmuxPaneScreenInner() {
               </Text>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       )}
       {showHistory && (commandHistory.length > 0 || inputHistory.length > 0) ? (
-        <View style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
+        <ScrollView keyboardShouldPersistTaps="handled" style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
           {inputHistory.map((entry) => (
             <Pressable
               key={`input-${entry.text}`}
@@ -517,7 +513,7 @@ function TmuxPaneScreenInner() {
               </View>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       ) : null}
       <View style={styles.inputRow}>
         <TextInput
@@ -529,15 +525,22 @@ function TmuxPaneScreenInner() {
           placeholder="Type a command..."
           placeholderTextColor={theme.colors.foregroundMuted}
           value={inputText}
-          onChangeText={setInputText}
-          onSubmitEditing={handleSend}
+          onChangeText={(text) => { setHiddenSlash(null); setInputText(text); }}
+          onSubmitEditing={submit}
+          accessibilityLabel="Command"
+          autoCorrect={false}
+          autoCapitalize="none"
+          submitBehavior="submit"
           returnKeyType="send"
         />
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send command"
+          disabled={disabled}
           testID="send-button"
-          onPress={handleSend}
+          onPress={submit}
           style={[
-            styles.sendButton,
+            styles.sendButton, disabled && { opacity: 0.55 },
             { backgroundColor: theme.colors.primary },
           ]}
         >
@@ -548,6 +551,8 @@ function TmuxPaneScreenInner() {
       )}
       {inputPanelHidden && (
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
           testID="tmux-show-input-button"
           onPress={() => setInputPanelHidden(false)}
           style={({ pressed }) => [
@@ -593,9 +598,12 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     bottom: 12,
     right: 12,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    flexDirection: "row",
+    minWidth: 48,
+    paddingHorizontal: 10,
+    gap: 4,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     opacity: 0.55,
@@ -626,11 +634,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 12,
     lineHeight: 18,
   },
-  sendErrorText: {
-    fontSize: 12,
-    textAlign: "center",
-    paddingVertical: 4,
-  },
   inputRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -642,26 +645,29 @@ const styles = StyleSheet.create((theme) => ({
   },
   inputField: {
     flex: 1,
-    height: 40,
+    height: 48,
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 12,
     fontSize: 14,
   },
   sendButton: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
   slashDropdown: {
-    maxHeight: 200,
+    flexGrow: 0,
+    maxHeight: "30%",
     borderTopWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 4,
   },
   slashItem: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 4,
@@ -696,10 +702,15 @@ const styles = StyleSheet.create((theme) => ({
     gap: 4,
   },
   themePickerTrigger: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
     padding: 6,
     borderRadius: 6,
   },
   toggleButton: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -724,6 +735,8 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 6,
   },
   selectToggleButton: {
+    minWidth: 48,
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

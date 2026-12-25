@@ -455,6 +455,7 @@ type WSServer struct {
 	scriptProxy     *workspace.ScriptProxy
 	pushTokenStore  push.TokenStore
 	pusher          push.Pusher
+	unsubscribePush func()
 	activityTracker ActivityTracker
 	memoryBridge    MemoryBridge
 	scheduleStore   *schedule.Store
@@ -509,6 +510,9 @@ func NewWSServer(cfg *config.Config, logger *slog.Logger, agentMgr *agent.AgentM
 		done:            make(chan struct{}),
 	}
 	ws.tmuxWatcher = NewTmuxPaneWatcher(logger, ws.broadcast)
+	if agentMgr != nil && pusher != nil {
+		ws.unsubscribePush = agentMgr.Subscribe(ws.handlePushEvent)
+	}
 	return ws
 }
 
@@ -655,6 +659,9 @@ func (s *WSServer) fireHelloProcessed() {
 // Close shuts down all sessions, including any in the grace period.
 func (s *WSServer) Close() {
 	close(s.done)
+	if s.unsubscribePush != nil {
+		s.unsubscribePush()
+	}
 	s.tmuxWatcher.Stop()
 	// Collect grace sessions under the lock, but expire them after releasing
 	// it: expireGrace runs the onGraceExpire callback, which re-acquires
@@ -837,7 +844,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 		sess.gracePeriod = s.gracePeriod
 	}
 	sess.SetPushTokenStore(s.pushTokenStore)
-	sess.SetPusher(s.pusher)
+
 	sess.SetActivityTracker(s.activityTracker)
 	sess.SetMemoryBridge(s.memoryBridge)
 	sess.SetExitRequester(s.requestExit)

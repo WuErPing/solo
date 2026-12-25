@@ -1,7 +1,7 @@
 /**
  * Utilities for converting cron expressions between local timezone and UTC.
  *
- * Only the hour field is adjusted. Minute, dom, month, dow are unchanged.
+ * Presets shift minutes and weekdays as well as hours.
  * Cron format: "minute hour dom month dow"
  */
 
@@ -16,11 +16,23 @@ export function detectTimezone(): string {
 
 /** Get UTC offset in hours for a timezone at a given date. Positive = east of UTC. */
 function getUtcOffsetHours(timezone: string, date: Date): number {
-  const tzDate = new Date(
-    date.toLocaleString("en-US", { timeZone: timezone }),
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+  });
+  const p = Object.fromEntries(
+    format.formatToParts(date).map(({ type, value }) => [type, Number(value)]),
   );
-  const utcDate = new Date(date.toLocaleString("en-US", { timeZone: "UTC" }));
-  return (tzDate.getTime() - utcDate.getTime()) / 3600000;
+  return (
+    (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) -
+      Math.floor(date.getTime() / 60000) * 60000) /
+    3600000
+  );
 }
 
 /** Wrap hour to 0-23 range. */
@@ -36,7 +48,25 @@ function adjustCronHour(expression: string, offsetHours: number): string {
   const parts = expression.trim().split(/\s+/);
   if (parts.length < 2) return expression;
 
-  parts[1] = adjustHourField(parts[1], offsetHours);
+  let delta = Math.trunc(offsetHours);
+  if (/^\d+$/.test(parts[0])) {
+    const minute = Number(parts[0]) + Math.round(offsetHours * 60);
+    parts[0] = String(((minute % 60) + 60) % 60);
+    delta = Math.floor(minute / 60);
+  }
+  if (
+    /^\d+$/.test(parts[1]) &&
+    parts[2] === "*" &&
+    parts[3] === "*" &&
+    /^[0-6](,[0-6])*$/.test(parts[4])
+  ) {
+    const day = Math.floor((Number(parts[1]) + delta) / 24);
+    parts[4] = parts[4]
+      .split(",")
+      .map((d) => (Number(d) + day + 7) % 7)
+      .join(",");
+  }
+  parts[1] = adjustHourField(parts[1], delta);
   return parts.join(" ");
 }
 

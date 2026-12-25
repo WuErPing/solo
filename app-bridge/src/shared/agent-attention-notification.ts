@@ -204,6 +204,7 @@ export function buildAgentAttentionNotificationPayload(
     data: {
       serverId: input.serverId,
       agentId: input.agentId,
+      ...(input.permissionRequest?.id ? { requestId: input.permissionRequest.id } : {}),
       reason: input.reason,
     },
   };

@@ -24,7 +24,7 @@ export interface BuildWorkspacePaneContentModelInput {
   onCloseCurrentTab: () => void;
   onRetargetCurrentTab: (target: WorkspaceTabDescriptor["target"]) => void;
   onOpenWorkspaceFile: (filePath: string) => void;
-  onOpenDraftForFile: (filePath: string) => void;
+  onOpenDraftForFile: (filePath: string, quote?: string) => void;
 }
 
 export function buildWorkspacePaneContentModel({

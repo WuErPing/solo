@@ -142,6 +142,7 @@ function ScheduleCard({
         <Pressable
           style={styles.actionButton}
           onPress={() => onEdit(schedule)}
+          testID={`schedule-edit-${schedule.id}`}
           data-action={`edit-${schedule.id}`}
         >
           <Pencil size={16} color={theme.colors.foregroundMuted} />

@@ -1,69 +1,43 @@
 package server
 
 import (
-	"time"
-
+	"github.com/WuErPing/solo/daemon/internal/agent"
 	"github.com/WuErPing/solo/daemon/internal/push"
+	"github.com/WuErPing/solo/protocol"
+	"time"
 )
 
-// broadcastAgentAttention handles agent attention notifications by:
-// 1. Building notification payload
-// 2. Computing notification plan based on client presence
-// 3. Sending push notification if needed
-// 4. Broadcasting attention_required event to WebSocket clients
-func (s *Session) broadcastAgentAttention(agentID string, reason string) {
-	if s.activityTracker == nil {
-		return
-	}
-
-	// Get the last assistant message for notification preview
-	assistantMessage := s.getLastAssistantMessage(agentID)
-
-	// Build notification payload
-	notification := push.BuildAttentionNotification(agentID, reason, assistantMessage)
-
-	// Compute notification plan
-	states := s.activityTracker.GetAllStates()
-	nowMs := time.Now().UnixMilli()
-	plan := ComputeNotificationPlan(states, agentID, reason, nowMs)
-
-	// Send push notification if needed
-	if plan.ShouldPush && s.pusher != nil && s.pushTokenStore != nil {
-		tokens := s.pushTokenStore.GetAll()
-		if len(tokens) > 0 {
-			go func() {
-				if err := s.pusher.Send(tokens, notification); err != nil {
-					s.logger.Error("failed to send push notification", "error", err, "agentId", agentID)
-				}
-			}()
+func attentionPayload(store *agent.InMemoryTimelineStore, serverID, agentID string, e protocol.AttentionRequiredStreamEvent) push.NotificationPayload {
+	var preview string
+	if store != nil && e.Reason == "finished" {
+		if message := store.GetLastAssistantMessage(agentID); message != nil {
+			preview = *message
 		}
 	}
-
-	// Update activity tracker for this session (mark as active)
-	if s.clientID != "" {
-		s.activityTracker.UpdateActivity(s.clientID, true, agentID)
-	}
+	notification := push.BuildAttentionNotificationWithServerID(agentID, e.Reason, preview, serverID)
+	data, _ := e.Notification["data"].(map[string]interface{})
+	notification.Data.RequestID, _ = data["requestId"].(string)
+	return notification
 }
 
-// getLastAssistantMessage retrieves the last assistant message from the timeline store.
-func (s *Session) getLastAssistantMessage(agentID string) string {
-	if s.timelineStore == nil {
-		return ""
+// Subscribe once per daemon. A disconnected phone still needs pushes, and
+// multiple open WebSocket sessions must not duplicate them.
+func (s *WSServer) handlePushEvent(evt agent.AgentEvent) {
+	if evt.Stream == nil || s.activityTracker == nil || s.pusher == nil || s.pushTokenStore == nil {
+		return
 	}
-
-	result := s.timelineStore.Fetch(agentID, "tail", nil, 50)
-	if result == nil || len(result.Rows) == 0 {
-		return ""
+	e, ok := evt.Stream.Event.(protocol.AttentionRequiredStreamEvent)
+	if !ok || !ComputeNotificationPlan(s.activityTracker.GetAllStates(), evt.AgentID, e.Reason, time.Now().UnixMilli()).ShouldPush {
+		return
 	}
-
-	// Search backwards for the last assistant message
-	rows := result.Rows
-	for i := len(rows) - 1; i >= 0; i-- {
-		item := rows[i].Item
-		if item.Type == "assistant_message" {
-			return item.Text
+	tokens := s.pushTokenStore.GetAll()
+	if len(tokens) == 0 {
+		return
+	}
+	payload := attentionPayload(s.timelineStore, s.cfg.ServerID, evt.AgentID, e)
+	go func() {
+		if err := s.pusher.Send(tokens, payload); err != nil {
+			s.logger.Error("failed to send push notification", "error", err, "agentId", evt.AgentID)
 		}
-	}
-
-	return ""
+	}()
 }

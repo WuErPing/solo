@@ -40,12 +40,12 @@ function createQueryClient(): QueryClient {
   });
 }
 
-function renderAgentsHook() {
+function renderAgentsHook(serverId?: string) {
   const queryClient = createQueryClient();
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
 
-  return renderHook(() => useAggregatedTmuxAgents(), { wrapper });
+  return renderHook(() => useAggregatedTmuxAgents({serverId}), { wrapper });
 }
 
 beforeEach(() => {
@@ -65,6 +65,15 @@ afterEach(() => {
 });
 
 describe("useAggregatedTmuxAgents", () => {
+  it("only fetches panes belonging to the selected host", async () => {
+    mockHosts.value = [{serverId: "s1", label: "local"}, {serverId: "s2", label: "remote"}];
+    mockStore.getClient.mockClear();
+    const {result} = renderAgentsHook("s2");
+    await waitFor(() => expect(result.current.isInitialLoad).toBe(false));
+    expect(mockStore.getClient).toHaveBeenCalledWith("s2");
+    expect(mockStore.getClient).not.toHaveBeenCalledWith("s1");
+  });
+
   it("reports isInitialLoad true while queries are disabled (no connected host)", () => {
     isConnectedOverride = false;
     mockStore.getClient.mockReturnValue(null);

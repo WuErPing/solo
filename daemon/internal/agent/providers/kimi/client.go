@@ -732,10 +732,7 @@ func (t *kimiWireTranslator) Translate(raw []byte, timestamp time.Time) ([]inter
 				"tool":        payload.Sender,
 				"description": payload.Description,
 			},
-			Detail: map[string]interface{}{
-				"type":        payload.Sender,
-				"description": payload.Description,
-			},
+			Description: payload.Description,
 		})
 
 	case "CompactionBegin":

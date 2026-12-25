@@ -33,11 +33,12 @@ type ExpoPushService struct {
 
 // expoPushMessage represents the request body for Expo Push API.
 type expoPushMessage struct {
-	To    string           `json:"to"`
-	Title string           `json:"title"`
-	Body  string           `json:"body"`
-	Data  NotificationData `json:"data"`
-	Sound string           `json:"sound,omitempty"`
+	ChannelID string           `json:"channelId,omitempty"`
+	To        string           `json:"to"`
+	Title     string           `json:"title"`
+	Body      string           `json:"body"`
+	Data      NotificationData `json:"data"`
+	Sound     string           `json:"sound,omitempty"`
 }
 
 // expoPushTicket represents the response from Expo Push API.
@@ -71,6 +72,29 @@ func NewExpoPushService(baseURL string, tokenStore TokenStore, logger *slog.Logg
 	}
 }
 
+func (s *ExpoPushService) message(token string, payload NotificationPayload) expoPushMessage {
+	msg := expoPushMessage{To: token, Title: payload.Title, Body: payload.Body, Data: payload.Data, Sound: "default"}
+	var showPreview, registered bool
+	if s.tokenStore != nil {
+		showPreview, registered = s.tokenStore.Preferences(token)
+	}
+	if !showPreview && payload.Data.Reason == "finished" {
+		msg.Body = resolveBody("finished", "")
+	}
+	// Older apps have no custom channels, so let Android use the default.
+	if registered {
+		switch payload.Data.Reason {
+		case "permission":
+			msg.ChannelID = "solo-approval"
+		case "error":
+			msg.ChannelID = "solo-error"
+		case "finished":
+			msg.ChannelID = "solo-finished"
+		}
+	}
+	return msg
+}
+
 // Send sends push notifications to the given tokens.
 func (s *ExpoPushService) Send(tokens []string, payload NotificationPayload) error {
 	if len(tokens) == 0 {
@@ -80,15 +104,8 @@ func (s *ExpoPushService) Send(tokens []string, payload NotificationPayload) err
 	// Prepare messages
 	messages := make([]expoPushMessage, len(tokens))
 	for i, token := range tokens {
-		messages[i] = expoPushMessage{
-			To:    token,
-			Title: payload.Title,
-			Body:  payload.Body,
-			Data:  payload.Data,
-			Sound: "default",
-		}
+		messages[i] = s.message(token, payload)
 	}
-
 	// Batch and send
 	var firstErr error
 	for i := 0; i < len(messages); i += maxBatchSize {

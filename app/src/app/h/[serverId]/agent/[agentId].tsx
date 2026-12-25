@@ -1,10 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Text, View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { Button } from "@/components/ui/button";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
 import { useSessionStore } from "@/stores/session-store";
 import { useResolveWorkspaceIdByCwd } from "@/stores/session-store-hooks";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { buildHostRootRoute } from "@/utils/host-routes";
+import {
+  getHostRuntimeStore,
+  useHosts,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
+
 import { resolveWorkspaceIdByExecutionDirectory } from "@/utils/workspace-execution";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
 
@@ -27,6 +35,19 @@ function HostAgentReadyRouteContent() {
   const agentId = typeof params.agentId === "string" ? params.agentId : "";
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
+  const hostLabel = useHosts().find((host) => host.serverId === serverId)?.label || serverId;
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const openInbox = useCallback(() => router.replace("/dashboard"), [router]);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setAttempt((value) => value + 1);
+    if (!isConnected) {
+      void getHostRuntimeStore()
+        .retryConnection(serverId)
+        .catch(() => setFailed(true));
+    }
+  }, [isConnected, serverId]);
   const agentCwd = useSessionStore((state) => {
     if (!serverId || !agentId) {
       return null;
@@ -48,7 +69,7 @@ function HostAgentReadyRouteContent() {
       return;
     }
 
-    if (resolvedWorkspaceId) {
+    if (isConnected && resolvedWorkspaceId) {
       redirectedRef.current = true;
       router.replace(
         prepareWorkspaceTab({
@@ -58,23 +79,7 @@ function HostAgentReadyRouteContent() {
         }) as Href,
       );
     }
-  }, [agentId, resolvedWorkspaceId, router, serverId]);
-
-  useEffect(() => {
-    if (redirectedRef.current) {
-      return;
-    }
-    if (!serverId || !agentId) {
-      return;
-    }
-    if (agentCwd?.trim() && !hasHydratedWorkspaces) {
-      return;
-    }
-    if (!client || !isConnected) {
-      redirectedRef.current = true;
-      router.replace(buildHostRootRoute(serverId));
-    }
-  }, [agentCwd, agentId, client, hasHydratedWorkspaces, isConnected, router, serverId]);
+  }, [agentId, isConnected, resolvedWorkspaceId, router, serverId]);
 
   useEffect(() => {
     if (redirectedRef.current) {
@@ -100,8 +105,8 @@ function HostAgentReadyRouteContent() {
         if (!workspaceId && !hasHydratedWorkspaces) {
           return;
         }
-        redirectedRef.current = true;
         if (workspaceId) {
+          redirectedRef.current = true;
           router.replace(
             prepareWorkspaceTab({
               serverId,
@@ -111,21 +116,48 @@ function HostAgentReadyRouteContent() {
           );
           return;
         }
-        router.replace(buildHostRootRoute(serverId));
+        setFailed(true);
         return;
       })
       .catch(() => {
         if (cancelled || redirectedRef.current) {
           return;
         }
-        redirectedRef.current = true;
-        router.replace(buildHostRootRoute(serverId));
+        setFailed(true);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [agentId, client, hasHydratedWorkspaces, isConnected, router, serverId]);
+  }, [agentId, attempt, client, hasHydratedWorkspaces, isConnected, router, serverId]);
 
-  return null;
+  return (
+    <View style={styles.container}>
+      <Text style={styles.title}>{hostLabel}</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.note}>
+        {!isConnected
+          ? "Waiting for this host to reconnect…"
+          : failed
+            ? "This agent or its workspace is unavailable."
+            : "Opening agent…"}
+      </Text>
+      {!isConnected || failed ? <Button onPress={retry}>Retry</Button> : null}
+      <Button variant="outline" onPress={openInbox}>
+        Go to Inbox
+      </Button>
+    </View>
+  );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  container: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: theme.spacing[3],
+    padding: theme.spacing[4],
+    backgroundColor: theme.colors.surface0,
+  },
+  title: { color: theme.colors.foreground, fontSize: theme.fontSize.base },
+  note: { color: theme.colors.foregroundMuted, textAlign: "center" },
+}));

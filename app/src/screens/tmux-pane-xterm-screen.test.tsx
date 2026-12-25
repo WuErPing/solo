@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -80,6 +81,7 @@ vi.mock("lucide-react-native", () => {
 });
 
 vi.mock("expo-router", () => ({
+  useFocusEffect: vi.fn(),
   router: {
     back: vi.fn(),
     push: vi.fn(),
@@ -188,7 +190,7 @@ vi.mock("@/utils/to-xterm-theme", () => ({
 
 vi.mock("@/utils/tmux-rpc", () => ({
   withLiveTmuxClient: async (_serverId: string, fn: (client: unknown) => Promise<unknown>) => {
-    const client = { tmuxSendKeys: mockSendKeys };
+    const client = { tmuxSendKeys: mockSendKeys, tmuxListAgents: async () => ({ agents: [mockAgent] }) };
     return fn(client);
   },
 }));
@@ -240,12 +242,23 @@ import { TmuxPaneXtermScreen } from "./tmux-pane-xterm-screen";
 describe("TmuxPaneXtermScreen", () => {
   afterEach(() => {
     cleanup();
+    useTmuxRecoveryStore.setState({ drafts: {} });
     vi.clearAllMocks();
     contentRef.current = "$ ls\nfile1.txt\n$ _";
     autoRefreshRef.current = true;
     paneColsRef.current = null;
     hookArgsRef.current.cols = undefined;
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
+  });
+
+  it("preserves the draft after a rejected send", async () => {
+    mockSendKeys.mockResolvedValueOnce({ error: "pane unavailable" });
+    render(<TmuxPaneXtermScreen />);
+    const input = screen.getByTestId("tmux-xterm-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "deploy" } });
+    fireEvent.click(screen.getByTestId("tmux-xterm-send-button"));
+    await vi.waitFor(() => expect(screen.getByText(/pane unavailable/i)).toBeDefined());
+    expect(input.value).toBe("deploy");
   });
 
   it("renders the xterm surface", () => {

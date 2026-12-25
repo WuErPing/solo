@@ -127,9 +127,15 @@ export function computeTmuxAgentsRefetchInterval(
 
 export function useAggregatedTmuxAgents(options?: {
   enabled?: boolean;
+  serverId?: string;
 }): AggregatedTmuxAgentsResult {
   const enabled = options?.enabled ?? true;
-  const hosts = useHosts();
+  const allHosts = useHosts();
+  const serverId = options?.serverId;
+  const hosts = useMemo(
+    () => serverId ? allHosts.filter((host) => host.serverId === serverId) : allHosts,
+    [allHosts, serverId],
+  );
   const queryClient = useQueryClient();
   const hasFetched = useRef(false);
   const isAppVisible = useAppVisible();

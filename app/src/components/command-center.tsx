@@ -194,7 +194,7 @@ function CommandCenterAgentRowContent({ agent }: CommandCenterAgentRowContentPro
             {agent.title || "New agent"}
           </Text>
           <Text style={subtitleStyle} numberOfLines={1}>
-            {shortenPath(agent.cwd)} · {formatTimeAgo(agent.lastActivityAt)}
+            {(agent.pendingPermissionCount ?? 0) > 0 ? "Approval · " : ""}{agent.serverLabel} · {shortenPath(agent.cwd)} · {formatTimeAgo(agent.lastActivityAt)}
           </Text>
         </View>
       </View>
@@ -336,7 +336,7 @@ export function CommandCenter() {
               ref={inputRef}
               value={query}
               onChangeText={setQuery}
-              placeholder="Type a command or search agents..."
+              placeholder="Search agents, approvals, tabs, projects or tmux…"
               placeholderTextColor={theme.colors.foregroundMuted}
               style={inputStyle}
               autoCapitalize="none"

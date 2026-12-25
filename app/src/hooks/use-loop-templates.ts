@@ -136,6 +136,8 @@ export function useLoopTemplateDetail(options: {
   const queryKey = useMemo(() => loopTemplateDetailQueryKey(serverId, templateId), [serverId, templateId]);
 
   const query = useQuery<LoopTemplateDetailPayload, Error>({
+    refetchInterval: (current) =>
+      current.state.data?.template?.latestStatus === "running" ? 2000 : false,
     queryKey,
     enabled: Boolean(enabled && serverId && templateId && client && isConnected),
     staleTime: 30_000,

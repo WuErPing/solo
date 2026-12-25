@@ -169,6 +169,7 @@ export const ListCommandsRequestSchema = z.object({
 
 export const RegisterPushTokenMessageSchema = z.object({
   type: z.literal("register_push_token"),
+  showPreview: z.boolean().optional(),
   token: z.string(),
 });
 

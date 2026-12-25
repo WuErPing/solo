@@ -1,6 +1,6 @@
 import type { DaemonClient } from "@server/client/daemon-client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Text, View, StyleSheet as RNStyleSheet } from "react-native";
+import { ActivityIndicator, Pressable, Text, View, StyleSheet as RNStyleSheet } from "react-native";
 import ReanimatedAnimated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -14,6 +14,8 @@ import { FileDropZone } from "@/components/file-drop-zone";
 import type { ImageAttachment } from "@/components/message-input";
 import { getProviderIcon } from "@/components/provider-icons";
 import { ToastViewport, useToastHost } from "@/components/toast-host";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { usePanelStore } from "@/stores/panel-store";
 import { isNative } from "@/constants/platform";
 import { useAgentAttentionClear } from "@/hooks/use-agent-attention-clear";
 import { useAgentInitialization } from "@/hooks/use-agent-initialization";
@@ -1115,11 +1117,13 @@ function AgentStreamSection({
     if (!shouldUseOptimisticStream || !pendingCreate) {
       return;
     }
-    if (!shouldFinalizePendingCreate({
-      streamItems,
-      clientMessageId: pendingCreate.clientMessageId,
-      canFinalize: canFinalizePendingCreate,
-    })) {
+    if (
+      !shouldFinalizePendingCreate({
+        streamItems,
+        clientMessageId: pendingCreate.clientMessageId,
+        canFinalize: canFinalizePendingCreate,
+      })
+    ) {
       return;
     }
 
@@ -1254,6 +1258,11 @@ function ActiveAgentComposer({
   onMessageSent: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const focusRef = useRef<(() => void) | null>(null);
+  const attachFocus = useCallback((focus: () => void) => {
+    focusRef.current = focus;
+  }, []);
+  const focusComposer = useCallback(() => focusRef.current?.(), []);
   const agentInputDraft = useAgentInputDraft({
     draftKey: buildDraftStoreKey({
       serverId,
@@ -1269,7 +1278,11 @@ function ActiveAgentComposer({
 
   return (
     <View style={inputAreaStyle}>
+      {isPaneFocused && !isSubmitLoading ? (
+        <AgentReview serverId={serverId} agentId={agentId} onContinue={focusComposer} />
+      ) : null}
       <Composer
+        onFocusInput={attachFocus}
         agentId={agentId}
         serverId={serverId}
         isPaneFocused={isPaneFocused}
@@ -1290,6 +1303,112 @@ function ActiveAgentComposer({
     </View>
   );
 }
+
+function AgentReview({
+  serverId,
+  agentId,
+  onContinue,
+}: {
+  serverId: string;
+  agentId: string;
+  onContinue: () => void;
+}) {
+  const compact = useIsCompactFormFactor();
+  const { workspaceId } = usePaneContext();
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  // Read only the final response. A tool log, interrupted turn or pending request
+  // is not evidence that the agent has delivered an answer.
+  const reply = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    const agent = session?.agents?.get(agentId);
+    if (
+      !agent ||
+      agent.status !== "idle" ||
+      agent.pendingPermissions.length ||
+      agent.attentionReason === "permission" ||
+      agent.attentionReason === "error"
+    )
+      return null;
+    const tail = session.agentStreamTail?.get(agentId);
+    const last = tail?.[tail.length - 1];
+    return last?.kind === "assistant_message" && last.text.trim() ? last : null;
+  });
+  const isGit = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    const agent = session?.agents?.get(agentId);
+    if (!agent) return false;
+    const workspace = session.workspaces.get(workspaceId);
+    return workspace
+      ? workspace.projectKind === "git"
+      : (agent.projectPlacement?.checkout.isGit ?? true);
+  });
+  const reviewChanges = useCallback(() => {
+    const session = useSessionStore.getState().sessions[serverId];
+    const cwd = session?.workspaces.get(workspaceId)?.workspaceDirectory ?? session?.agents.get(agentId)?.cwd;
+    if (!cwd) return;
+    const checkout = { serverId, cwd, isGit };
+    const panel = usePanelStore.getState();
+    panel.setExplorerTabForCheckout({ ...checkout, tab: isGit ? "changes" : "files" });
+    panel.openFileExplorerForCheckout({ isCompact: compact, checkout });
+  }, [agentId, compact, isGit, serverId, workspaceId]);
+  const resume = useCallback(() => {
+    if (reply) setDismissed(reply.id);
+    onContinue();
+  }, [onContinue, reply]);
+
+  if (!reply || dismissed === reply.id) return null;
+  return (
+    <View style={reviewStyles.card} testID="agent-review">
+      <Text style={reviewStyles.reply} numberOfLines={1}>
+        {reply.text.trim()}
+      </Text>
+      <Text style={reviewStyles.hint}>Tests unverified · Workspace may include your edits.</Text>
+      <View style={reviewStyles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          style={reviewStyles.action}
+          onPress={reviewChanges}
+          testID="agent-review-changes"
+        >
+          <Text style={reviewStyles.link}>{isGit ? "Review changes" : "Review files"}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          style={reviewStyles.action}
+          onPress={resume}
+          testID="agent-review-continue"
+        >
+          <Text style={reviewStyles.link}>Continue</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const reviewStyles = StyleSheet.create((theme) => ({
+  card: {
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 820,
+    paddingHorizontal: theme.spacing[4],
+    paddingTop: theme.spacing[2],
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.lg,
+  },
+  reply: {
+    color: theme.colors.foreground,
+    fontWeight: theme.fontWeight.medium,
+    fontSize: theme.fontSize.sm,
+  },
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  actions: { flexDirection: "row", gap: theme.spacing[4] },
+  action: { minHeight: 44, justifyContent: "center" },
+  link: {
+    color: theme.colors.accent,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+}));
 
 function AgentSessionUnavailableState({
   serverLabel,

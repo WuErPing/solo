@@ -1,5 +1,19 @@
+import { useSessionStore } from "@/stores/session-store";
+import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { router, usePathname } from "expo-router";
-import { Calendar, FolderPlus, Gauge, LayoutDashboard, MessagesSquare, Plus, Repeat, Settings, Terminal } from "lucide-react-native";
+import {
+  Calendar,
+  FolderPlus,
+  Gauge,
+  LayoutDashboard,
+  MessagesSquare,
+  Pin,
+  PinOff,
+  Plus,
+  Repeat,
+  Settings,
+  Terminal,
+} from "lucide-react-native";
 import {
   type Dispatch,
   memo,
@@ -14,6 +28,7 @@ import {
 } from "react";
 import {
   Pressable,
+  ScrollView,
   StyleSheet as RNStyleSheet,
   Text,
   useWindowDimensions,
@@ -65,6 +80,7 @@ import { formatConnectionStatus } from "@/utils/daemons";
 import { useWindowControlsPadding } from "@/utils/desktop-window";
 import {
   buildHostDashboardRoute,
+  buildHostOpenProjectRoute,
   buildHostLoopsRoute,
   buildHostSchedulesRoute,
   buildHostSessionsRoute,
@@ -77,7 +93,7 @@ import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
 import { SidebarWorkspaceList } from "./sidebar-workspace-list";
 
-const MIN_CHAT_WIDTH = 400;
+const MIN_CHAT_WIDTH = 520;
 
 type SidebarShortcutModel = ReturnType<typeof useSidebarShortcutModel>;
 type SidebarTheme = ReturnType<typeof useUnistyles>["theme"];
@@ -215,7 +231,11 @@ export const LeftSidebar = memo(function LeftSidebar({
   });
   const { collapsedProjectKeys, shortcutIndexByWorkspaceKey, toggleProjectCollapsed } =
     useSidebarShortcutModel({ projects, isInitialLoad });
-  const tmuxPaneCountMap = useTmuxProjectCounts(projects, activeServerId, isCompactLayout || isOpen);
+  const tmuxPaneCountMap = useTmuxProjectCounts(
+    projects,
+    activeServerId,
+    isCompactLayout || isOpen,
+  );
   const soloAgentCounts = useSoloAgentCounts(activeServerId);
   const loopCounts = useLoopProjectCounts(projects, activeServerId);
   const scheduleCounts = useScheduleProjectCounts(projects, activeServerId);
@@ -556,6 +576,7 @@ function SidebarFooter({
   renderHostOption,
   handleOpenProject,
   handleSettings,
+  handleUsage,
 }: {
   theme: SidebarTheme;
   activeServerId: string | null;
@@ -569,6 +590,7 @@ function SidebarFooter({
   renderHostOption: SidebarSharedProps["renderHostOption"];
   handleOpenProject: () => void;
   handleSettings: () => void;
+  handleUsage: () => void;
 }) {
   const newAgentKeys = useShortcutKeys("new-agent");
   return (
@@ -595,6 +617,20 @@ function SidebarFooter({
           </TooltipTrigger>
           <TooltipContent side="top" align="center" offset={8}>
             <AddProjectTooltipContent newAgentKeys={newAgentKeys} />
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip delayDuration={300}>
+          <TooltipTrigger asChild>
+            <FooterIconButton
+              onPress={handleUsage}
+              testID="sidebar-usage"
+              accessibilityLabel="Usage"
+              icon={Gauge}
+              theme={theme}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="top" align="center" offset={8}>
+            <Text style={styles.tooltipText}>Usage</Text>
           </TooltipContent>
         </Tooltip>
         <FooterIconButton
@@ -658,14 +694,6 @@ function MobileSidebar({
   handleDashboardNavigate,
   handleTmuxDashboardNavigate,
 }: MobileSidebarProps) {
-  const pathname = usePathname();
-  const isSessionsActive = pathname.includes("/sessions");
-  const isSchedulesActive = pathname.includes("/schedules");
-  const isLoopsActive = pathname.includes("/loops");
-  const isUsageActive = pathname.includes("/usage");
-  const isDashboardActive = pathname === "/dashboard" || /^\/h\/[^/]+\/dashboard$/.test(pathname);
-  const isTmuxDashboardActive =
-    pathname === "/tmux-dashboard" || /^\/h\/[^/]+\/tmux-dashboard$/.test(pathname);
   const {
     translateX,
     backdropOpacity,
@@ -706,65 +734,35 @@ function MobileSidebar({
     backdropOpacity.value = 0;
     closeToAgent();
     handleSchedulesNavigate();
-  }, [
-    backdropOpacity,
-    closeToAgent,
-    handleSchedulesNavigate,
-    translateX,
-    windowWidth,
-  ]);
+  }, [backdropOpacity, closeToAgent, handleSchedulesNavigate, translateX, windowWidth]);
 
   const handleLoops = useCallback(() => {
     translateX.value = -windowWidth;
     backdropOpacity.value = 0;
     closeToAgent();
     handleLoopsNavigate();
-  }, [
-    backdropOpacity,
-    closeToAgent,
-    handleLoopsNavigate,
-    translateX,
-    windowWidth,
-  ]);
+  }, [backdropOpacity, closeToAgent, handleLoopsNavigate, translateX, windowWidth]);
 
   const handleUsage = useCallback(() => {
     translateX.value = -windowWidth;
     backdropOpacity.value = 0;
     closeToAgent();
     handleUsageNavigate();
-  }, [
-    backdropOpacity,
-    closeToAgent,
-    handleUsageNavigate,
-    translateX,
-    windowWidth,
-  ]);
+  }, [backdropOpacity, closeToAgent, handleUsageNavigate, translateX, windowWidth]);
 
   const handleDashboard = useCallback(() => {
     translateX.value = -windowWidth;
     backdropOpacity.value = 0;
     closeToAgent();
     handleDashboardNavigate();
-  }, [
-    backdropOpacity,
-    closeToAgent,
-    handleDashboardNavigate,
-    translateX,
-    windowWidth,
-  ]);
+  }, [backdropOpacity, closeToAgent, handleDashboardNavigate, translateX, windowWidth]);
 
   const handleTmuxDashboard = useCallback(() => {
     translateX.value = -windowWidth;
     backdropOpacity.value = 0;
     closeToAgent();
     handleTmuxDashboardNavigate();
-  }, [
-    backdropOpacity,
-    closeToAgent,
-    handleTmuxDashboardNavigate,
-    translateX,
-    windowWidth,
-  ]);
+  }, [backdropOpacity, closeToAgent, handleTmuxDashboardNavigate, translateX, windowWidth]);
 
   const handleWorkspacePress = useCallback(() => {
     closeToAgent();
@@ -895,62 +893,16 @@ function MobileSidebar({
       <GestureDetector gesture={closeGesture} touchAction="pan-y">
         <Animated.View style={mobileSidebarStyle} pointerEvents="auto">
           <View style={styles.sidebarContent} pointerEvents="auto">
-            <SidebarHeaderRow
-              icon={Plus}
-              iconColor={theme.colors.accent}
-              label="New agent"
-              onPress={handleNewAgent}
-              testID="sidebar-new-agent"
+            <SidebarDestinations
+              activeServerId={activeServerId}
+              theme={theme}
+              handleNewAgent={handleNewAgent}
+              handleViewMore={handleViewMore}
+              handleDashboard={handleDashboard}
+              handleTmuxDashboard={handleTmuxDashboard}
+              handleSchedules={handleSchedules}
+              handleLoops={handleLoops}
             />
-            <SidebarHeaderRow
-              icon={MessagesSquare}
-              iconColor={theme.colors.palette.green[500]}
-              label="Sessions"
-              onPress={handleViewMore}
-              isActive={isSessionsActive}
-              testID="sidebar-sessions"
-            />
-            <SidebarHeaderRow
-              icon={LayoutDashboard}
-              iconColor={theme.colors.palette.amber[500]}
-              label="Agents"
-              onPress={handleDashboard}
-              isActive={isDashboardActive}
-              testID="sidebar-dashboard"
-            />
-            <SidebarHeaderRow
-              icon={Terminal}
-              iconColor={theme.colors.palette.orange[500]}
-              label="Tmux"
-              onPress={handleTmuxDashboard}
-              isActive={isTmuxDashboardActive}
-              testID="sidebar-tmux-dashboard"
-            />
-            <SidebarHeaderRow
-              icon={Calendar}
-              iconColor={theme.colors.palette.blue[500]}
-              label="Schedules"
-              onPress={handleSchedules}
-              isActive={isSchedulesActive}
-              testID="sidebar-schedules"
-            />
-            <SidebarHeaderRow
-              icon={Repeat}
-              iconColor={theme.colors.palette.purple[500]}
-              label="Loops"
-              onPress={handleLoops}
-              isActive={isLoopsActive}
-              testID="sidebar-loops"
-            />
-            <SidebarHeaderRow
-              icon={Gauge}
-              iconColor={theme.colors.palette.teal[200]}
-              label="Usage"
-              onPress={handleUsage}
-              isActive={isUsageActive}
-              testID="sidebar-usage"
-            />
-
             {isInitialLoad ? (
               <SidebarAgentListSkeleton />
             ) : (
@@ -985,6 +937,7 @@ function MobileSidebar({
               renderHostOption={renderHostOption}
               handleOpenProject={handleOpenProject}
               handleSettings={handleSettings}
+              handleUsage={handleUsage}
             />
           </View>
         </Animated.View>
@@ -1028,18 +981,13 @@ function DesktopSidebar({
   handleDashboardNavigate,
   handleTmuxDashboardNavigate,
 }: DesktopSidebarProps) {
-  const pathname = usePathname();
-  const isSessionsActive = pathname.includes("/sessions");
-  const isSchedulesActive = pathname.includes("/schedules");
-  const isLoopsActive = pathname.includes("/loops");
-  const isUsageActive = pathname.includes("/usage");
-  const isDashboardActive = pathname === "/dashboard" || /^\/h\/[^/]+\/dashboard$/.test(pathname);
-  const isTmuxDashboardActive =
-    pathname === "/tmux-dashboard" || /^\/h\/[^/]+\/tmux-dashboard$/.test(pathname);
   const padding = useWindowControlsPadding("sidebar");
-  const sidebarWidth = usePanelStore((state) => state.sidebarWidth);
-  const setSidebarWidth = usePanelStore((state) => state.setSidebarWidth);
   const { width: viewportWidth } = useWindowDimensions();
+  const sidebarWidth = Math.min(
+    usePanelStore((state) => state.sidebarWidth),
+    Math.max(MIN_SIDEBAR_WIDTH, viewportWidth - MIN_CHAT_WIDTH),
+  );
+  const setSidebarWidth = usePanelStore((state) => state.setSidebarWidth);
   const hostStatusDotStyle = useMemo(
     () => [styles.hostStatusDot, { backgroundColor: activeHostStatusColor }],
     [activeHostStatusColor],
@@ -1103,60 +1051,15 @@ function DesktopSidebar({
         <View style={styles.sidebarDragArea}>
           <TitlebarDragRegion />
           {padding.top > 0 ? <View style={paddingTopSpacerStyle} /> : null}
-          <SidebarHeaderRow
-            icon={Plus}
-            label="New agent"
-            onPress={handleNewAgent}
-            testID="sidebar-new-agent"
-            iconColor={theme.colors.accent}
-          />
-          <SidebarHeaderRow
-            icon={MessagesSquare}
-            label="Sessions"
-            onPress={handleViewMore}
-            isActive={isSessionsActive}
-            testID="sidebar-sessions"
-            iconColor={theme.colors.palette.green[500]}
-          />
-          <SidebarHeaderRow
-            icon={LayoutDashboard}
-            label="Agents"
-            onPress={handleDashboardNavigate}
-            isActive={isDashboardActive}
-            testID="sidebar-dashboard"
-            iconColor={theme.colors.palette.amber[500]}
-          />
-          <SidebarHeaderRow
-            icon={Terminal}
-            label="Tmux"
-            onPress={handleTmuxDashboardNavigate}
-            isActive={isTmuxDashboardActive}
-            testID="sidebar-tmux-dashboard"
-            iconColor={theme.colors.palette.orange[500]}
-          />
-          <SidebarHeaderRow
-            icon={Calendar}
-            label="Schedules"
-            onPress={handleSchedulesNavigate}
-            isActive={isSchedulesActive}
-            testID="sidebar-schedules"
-            iconColor={theme.colors.palette.blue[500]}
-          />
-          <SidebarHeaderRow
-            icon={Repeat}
-            label="Loops"
-            onPress={handleLoopsNavigate}
-            isActive={isLoopsActive}
-            testID="sidebar-loops"
-            iconColor={theme.colors.palette.purple[500]}
-          />
-          <SidebarHeaderRow
-            icon={Gauge}
-            label="Usage"
-            onPress={handleUsageNavigate}
-            isActive={isUsageActive}
-            testID="sidebar-usage"
-            iconColor={theme.colors.palette.teal[200]}
+          <SidebarDestinations
+            activeServerId={activeServerId}
+            theme={theme}
+            handleNewAgent={handleNewAgent}
+            handleViewMore={handleViewMore}
+            handleDashboard={handleDashboardNavigate}
+            handleTmuxDashboard={handleTmuxDashboardNavigate}
+            handleSchedules={handleSchedulesNavigate}
+            handleLoops={handleLoopsNavigate}
           />
         </View>
 
@@ -1194,6 +1097,7 @@ function DesktopSidebar({
           renderHostOption={renderHostOption}
           handleOpenProject={handleOpenProject}
           handleSettings={handleSettings}
+          handleUsage={handleUsageNavigate}
         />
 
         {/* Resize handle - absolutely positioned over right border */}
@@ -1229,7 +1133,170 @@ const staticStyles = RNStyleSheet.create({
   },
 });
 
+function SidebarDestinations({
+  activeServerId,
+  theme,
+  handleNewAgent,
+  handleViewMore,
+  handleDashboard,
+  handleTmuxDashboard,
+  handleSchedules,
+  handleLoops,
+}: {
+  activeServerId: string | null;
+  theme: SidebarTheme;
+  handleNewAgent: () => void;
+  handleViewMore: () => void;
+  handleDashboard: () => void;
+  handleTmuxDashboard: () => void;
+  handleSchedules: () => void;
+  handleLoops: () => void;
+}) {
+  const pathname = usePathname();
+  const { height } = useWindowDimensions();
+  const isSessionsActive = pathname.includes("/sessions");
+  const isSchedulesActive = pathname.includes("/schedules");
+  const isLoopsActive = pathname.includes("/loops");
+  const isCompact = useIsCompactFormFactor();
+  const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
+  const pinned = usePanelStore((state) => state.tmuxPinned);
+  const togglePin = usePanelStore((state) => state.toggleTmuxPinned);
+  const openProjects = useCallback(() => {
+    if (!activeServerId) return;
+    if (isCompact) showMobileAgent();
+    router.push(buildHostOpenProjectRoute(activeServerId));
+  }, [activeServerId, isCompact, showMobileAgent]);
+  const isDashboardActive = pathname === "/dashboard" || /^\/h\/[^/]+\/dashboard$/.test(pathname);
+  const isTmuxDashboardActive =
+    pathname === "/tmux-dashboard" || /^\/h\/[^/]+\/tmux-dashboard$/.test(pathname);
+  const agents = useSessionStore((state) =>
+    activeServerId ? state.sessions[activeServerId]?.agents : undefined,
+  );
+  const pendingCount = useMemo(() => {
+    let count = 0;
+    if (!agents) return count;
+    for (const agent of agents.values()) {
+      if (
+        !agent.archivedAt &&
+        deriveSidebarStateBucket({
+          status: agent.status,
+          attentionReason: agent.attentionReason,
+          pendingPermissionCount: agent.pendingPermissions.length,
+        }) === "needs_input"
+      )
+        count++;
+    }
+    return count;
+  }, [agents]);
+  const terminal = (
+    <View style={styles.navGroup}>
+      <View style={styles.navItem}>
+        <SidebarHeaderRow
+          compact
+          icon={Terminal}
+          iconColor={theme.colors.palette.orange[500]}
+          label="Tmux"
+          onPress={handleTmuxDashboard}
+          isActive={isTmuxDashboardActive}
+          testID="sidebar-tmux-dashboard"
+        />
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={pinned ? "Unpin Tmux" : "Pin Tmux"}
+        testID="sidebar-toggle-tmux-pin"
+        style={styles.pin}
+        onPress={togglePin}
+      >
+        {pinned ? (
+          <PinOff size={16} color={theme.colors.foregroundMuted} />
+        ) : (
+          <Pin size={16} color={theme.colors.foregroundMuted} />
+        )}
+      </Pressable>
+    </View>
+  );
+  const destinations = (
+    <>
+      <SidebarHeaderRow
+        icon={Plus}
+        iconColor={theme.colors.accent}
+        label="New agent"
+        onPress={handleNewAgent}
+        testID="sidebar-new-agent"
+      />
+      <SidebarHeaderRow
+        icon={LayoutDashboard}
+        iconColor={theme.colors.palette.amber[500]}
+        label="Inbox"
+        badgeLabel={pendingCount ? String(pendingCount) : undefined}
+        accessibilityLabel={pendingCount ? `Inbox, ${pendingCount} need input` : "Inbox"}
+        onPress={handleDashboard}
+        isActive={isDashboardActive}
+        testID="sidebar-dashboard"
+      />
+      <SidebarHeaderRow
+        icon={MessagesSquare}
+        iconColor={theme.colors.palette.green[500]}
+        label="Recent sessions"
+        onPress={handleViewMore}
+        isActive={isSessionsActive}
+        testID="sidebar-sessions"
+      />
+      <SidebarHeaderRow
+        compact
+        icon={FolderPlus}
+        iconColor={theme.colors.palette.teal[200]}
+        label="Projects"
+        onPress={openProjects}
+        isActive={pathname.endsWith("/open-project")}
+        testID="sidebar-projects"
+      />
+      {pinned ? terminal : null}
+      <Text style={styles.navHeading}>Automation</Text>
+      <View style={styles.navGroup}>
+        <View style={styles.navItem}>
+          <SidebarHeaderRow
+            compact
+            icon={Calendar}
+            iconColor={theme.colors.palette.blue[500]}
+            label="Schedules"
+            onPress={handleSchedules}
+            isActive={isSchedulesActive}
+            testID="sidebar-schedules"
+          />
+        </View>
+        <View style={styles.navItem}>
+          <SidebarHeaderRow
+            compact
+            icon={Repeat}
+            iconColor={theme.colors.palette.purple[500]}
+            label="Loops"
+            onPress={handleLoops}
+            isActive={isLoopsActive}
+            testID="sidebar-loops"
+          />
+        </View>
+      </View>
+      {!pinned ? terminal : null}
+    </>
+  );
+  if (height < 620) return <ScrollView style={styles.shortNav}>{destinations}</ScrollView>;
+  return destinations;
+}
+
 const styles = StyleSheet.create((theme) => ({
+  pin: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  shortNav: { maxHeight: "48%" },
+  navHeading: {
+    paddingHorizontal: theme.spacing[4],
+    paddingTop: theme.spacing[2],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.xs,
+    fontWeight: theme.fontWeight.medium,
+  },
+  navGroup: { flexDirection: "row" },
+  navItem: { flex: 1 },
   sidebarContent: {
     flex: 1,
     minHeight: 0,
@@ -1296,8 +1363,8 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   footerIconButton: {
-    width: 28,
-    height: 28,
+    width: { xs: 44, md: 30 },
+    height: { xs: 44, md: 30 },
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: theme.spacing[1],

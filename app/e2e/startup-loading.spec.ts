@@ -29,7 +29,7 @@ test.describe("Startup loading presentation", () => {
       .openRoot();
 
     await startup.expectsReconnectWelcome();
-    await startup.expectsNoSavedHostStatus({ label: "Dev" });
+    await startup.expectsSavedHostStatus({ label: "Dev" });
     await startup.expectsNoLocalServerStartupCopy();
   });
 

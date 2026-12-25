@@ -18,7 +18,6 @@ import {
   usePanelStore,
   selectIsFileExplorerOpen,
   MIN_EXPLORER_SIDEBAR_WIDTH,
-  MAX_EXPLORER_SIDEBAR_WIDTH,
   type ExplorerTab,
 } from "@/stores/panel-store";
 import { useExplorerSidebarAnimation } from "@/contexts/explorer-sidebar-animation-context";
@@ -30,7 +29,7 @@ import { useWindowControlsPadding } from "@/utils/desktop-window";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { isWeb } from "@/constants/platform";
 
-const MIN_CHAT_WIDTH = 400;
+import { explorerLayout } from "@/utils/explorer-layout";
 function logExplorerSidebar(_event: string, _details: Record<string, unknown>): void {}
 
 interface ExplorerSidebarProps {
@@ -58,7 +57,8 @@ export function ExplorerSidebar({
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
   const closeDesktopFileExplorer = usePanelStore((state) => state.closeDesktopFileExplorer);
   const explorerTab = usePanelStore((state) => state.explorerTab);
-  const explorerWidth = usePanelStore((state) => state.explorerWidth);
+  const preferredWidth = usePanelStore((state) => state.explorerWidth);
+  const left = usePanelStore((state) => state.desktop.agentListOpen ? state.sidebarWidth : 0);
   const setExplorerTabForCheckout = usePanelStore((state) => state.setExplorerTabForCheckout);
   const setExplorerWidth = usePanelStore((state) => state.setExplorerWidth);
   const { width: viewportWidth } = useWindowDimensions();
@@ -70,18 +70,25 @@ export function ExplorerSidebar({
     enabled: isMobile,
   });
 
+  const { width: explorerWidth, overlay, maxWidth } = explorerLayout(viewportWidth, left, preferredWidth);
+
   useEffect(() => {
-    if (isMobile) {
-      return;
-    }
-    const maxWidth = Math.max(
-      MIN_EXPLORER_SIDEBAR_WIDTH,
-      Math.min(MAX_EXPLORER_SIDEBAR_WIDTH, viewportWidth - MIN_CHAT_WIDTH),
-    );
-    if (explorerWidth > maxWidth) {
-      setExplorerWidth(maxWidth);
-    }
-  }, [explorerWidth, isMobile, setExplorerWidth, viewportWidth]);
+    if (!isWeb || !isOpen || !overlay || isMobile || !isRouteFocused) return;
+    const original = document.activeElement;
+    const keydown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
+        e.preventDefault();
+        closeDesktopFileExplorer();
+      }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      if (original instanceof HTMLElement && original.isConnected && document.activeElement === document.body) {
+        original.focus({ preventScroll: true });
+      }
+    };
+  }, [isMobile, isOpen, overlay, isRouteFocused, closeDesktopFileExplorer]);
 
   const {
     translateX,
@@ -97,6 +104,9 @@ export function ExplorerSidebar({
   // For resize drag, track the starting width
   const startWidthRef = useRef(explorerWidth);
   const resizeWidth = useSharedValue(explorerWidth);
+  useEffect(() => {
+    resizeWidth.value = explorerWidth;
+  }, [resizeWidth, explorerWidth]);
 
   const handleClose = useCallback(
     (reason: string) => {
@@ -234,17 +244,13 @@ export function ExplorerSidebar({
         .onUpdate((event) => {
           // Dragging left (negative translationX) increases width
           const newWidth = startWidthRef.current - event.translationX;
-          const maxWidth = Math.max(
-            MIN_EXPLORER_SIDEBAR_WIDTH,
-            Math.min(MAX_EXPLORER_SIDEBAR_WIDTH, viewportWidth - MIN_CHAT_WIDTH),
-          );
           const clampedWidth = Math.max(MIN_EXPLORER_SIDEBAR_WIDTH, Math.min(maxWidth, newWidth));
           resizeWidth.value = clampedWidth;
         })
         .onEnd(() => {
           runOnJS(setExplorerWidth)(resizeWidth.value);
         }),
-    [isMobile, explorerWidth, resizeWidth, setExplorerWidth, viewportWidth],
+    [isMobile, explorerWidth, resizeWidth, setExplorerWidth, maxWidth],
   );
 
   const sidebarAnimatedStyle = useAnimatedStyle(() => ({
@@ -332,8 +338,8 @@ export function ExplorerSidebar({
     return null;
   }
 
-  return (
-    <Animated.View style={desktopSidebarStyle}>
+  const sidebar = (
+    <Animated.View testID="desktop-explorer" style={desktopSidebarStyle}>
       <View style={DESKTOP_SIDEBAR_BORDER_STYLE}>
         {/* Resize handle - absolutely positioned over left border */}
         <GestureDetector gesture={resizeGesture}>
@@ -348,12 +354,20 @@ export function ExplorerSidebar({
           workspaceId={workspaceId}
           workspaceRoot={workspaceRoot}
           isGit={isGit}
-          isMobile={false}
+          isMobile={overlay}
           isOpen={isOpen}
-          onOpenFile={onOpenFile}
+          onOpenFile={overlay && onOpenFile ? (path) => { onOpenFile(path); handleDesktopClose(); } : onOpenFile}
         />
       </View>
     </Animated.View>
+  );
+  if (!overlay) return sidebar;
+  return (
+    <View testID="explorer-overlay" style={[StyleSheet.absoluteFill, { zIndex: 20, flexDirection: "row" }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close explorer"
+        style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.24)" }} onPress={handleDesktopClose} />
+      {sidebar}
+    </View>
   );
 }
 

@@ -1,18 +1,17 @@
+import { MenuHeader } from "@/components/headers/menu-header";
+import { WorkbenchNav } from "@/components/workbench-nav";
+import { Button } from "@/components/ui/button";
+import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { groupWorkbench, WORKBENCH_LABELS, WORKBENCH_ORDER } from "@/utils/workbench";
 import { useCallback, useMemo, useState } from "react";
-import {
-  View,
-  Text,
-  Pressable,
-  ScrollView,
-  RefreshControl,
-} from "react-native";
+import { View, Text, Pressable, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
 import {
   Activity,
   AlertTriangle,
-  CheckCircle2,
+  MessageCircle,
   Clock,
   LayoutDashboard,
   Terminal,
@@ -28,21 +27,13 @@ import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 
-interface StatusGroup {
-  bucket: SidebarStateBucket;
-  label: string;
-  icon: typeof Activity;
-  agents: AggregatedAgent[];
-}
-
-function getAgentBucket(agent: AggregatedAgent): SidebarStateBucket {
-  return deriveSidebarStateBucket({
-    status: agent.status,
-    pendingPermissionCount: agent.pendingPermissionCount,
-    requiresAttention: agent.requiresAttention,
-    attentionReason: agent.attentionReason,
-  });
-}
+const icons = {
+  running: Activity,
+  needs_input: AlertTriangle,
+  failed: AlertTriangle,
+  attention: MessageCircle,
+  done: Clock,
+};
 
 function StatusCard({
   label,
@@ -63,6 +54,8 @@ function StatusCard({
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: isActive }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.statusCard,
@@ -81,7 +74,8 @@ function StatusCard({
 
 function AgentCard({ agent }: { agent: AggregatedAgent }) {
   const { theme } = useUnistyles();
-  const bucket = getAgentBucket(agent);
+  const bucket = deriveSidebarStateBucket(agent);
+  const online = useHostRuntimeIsConnected(agent.serverId);
   const statusColor = getStatusDotColor({ theme, bucket }) ?? theme.colors.foregroundMuted;
   const timeAgo = formatTimeAgo(agent.lastActivityAt);
   const projectPath = shortenPath(agent.cwd);
@@ -93,11 +87,13 @@ function AgentCard({ agent }: { agent: AggregatedAgent }) {
 
   return (
     <Pressable
+      accessibilityRole="button"
       onPress={handlePress}
       style={({ pressed }) => [styles.agentCard, pressed && styles.agentCardPressed]}
     >
       <View style={styles.agentCardHeader}>
         <View style={[styles.statusIndicator, { backgroundColor: statusColor }]} />
+        <Text style={styles.statusLabel}>{WORKBENCH_LABELS[bucket]}</Text>
         <Text style={styles.agentTitle} numberOfLines={1}>
           {agent.title || "New session"}
         </Text>
@@ -108,6 +104,7 @@ function AgentCard({ agent }: { agent: AggregatedAgent }) {
           <Terminal size={12} color={theme.colors.foregroundMuted} />
           <Text style={styles.metaText} numberOfLines={1}>
             {agent.serverLabel}
+            {online ? "" : " · Offline snapshot"}
           </Text>
         </View>
         <View style={styles.metaRow}>
@@ -127,14 +124,14 @@ function AgentCard({ agent }: { agent: AggregatedAgent }) {
       {(agent.pendingPermissionCount ?? 0) > 0 ? (
         <View style={styles.badge}>
           <AlertTriangle size={12} color={theme.colors.palette.amber[500]} />
-          <Text style={styles.badgeText}>{agent.pendingPermissionCount} pending</Text>
+          <Text style={styles.badgeText}>Review · {agent.pendingPermissionCount} pending</Text>
         </View>
       ) : null}
     </Pressable>
   );
 }
 
-export function DashboardScreen() {
+export function DashboardScreen({ serverId }: { serverId?: string }) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
@@ -142,118 +139,74 @@ export function DashboardScreen() {
 
   const [selectedBucket, setSelectedBucket] = useState<SidebarStateBucket | null>(null);
 
-  const groups = useMemo<StatusGroup[]>(() => {
-    const buckets: Record<SidebarStateBucket, StatusGroup> = {
-      running: {
-        bucket: "running",
-        label: "Running",
-        icon: Activity,
-        agents: [],
-      },
-      needs_input: {
-        bucket: "needs_input",
-        label: "Needs Input",
-        icon: AlertTriangle,
-        agents: [],
-      },
-      failed: {
-        bucket: "failed",
-        label: "Failed",
-        icon: AlertTriangle,
-        agents: [],
-      },
-      attention: {
-        bucket: "attention",
-        label: "Attention",
-        icon: CheckCircle2,
-        agents: [],
-      },
-      done: {
-        bucket: "done",
-        label: "Idle",
-        icon: Clock,
-        agents: [],
-      },
-    };
-
-    for (const agent of agents) {
-      const bucket = getAgentBucket(agent);
-      buckets[bucket].agents.push(agent);
-    }
-
-    return Object.values(buckets);
-  }, [agents]);
-
-  const displayedAgents = useMemo(() => {
-    if (!selectedBucket) return agents;
-    return agents.filter((agent) => getAgentBucket(agent) === selectedBucket);
-  }, [agents, selectedBucket]);
-
-  const handleRefresh = useCallback(() => {
-    refreshAll();
-  }, [refreshAll]);
-
-  const totalCount = agents.length;
-  const activeCount = agents.filter(
-    (a) => getAgentBucket(a) !== "done"
-  ).length;
+  const hosts = useHosts();
+  const [scope, setScope] = useState<string | null>(serverId ?? null);
+  const groups = useMemo(() => groupWorkbench(agents, scope), [agents, scope]);
+  const displayedAgents = useMemo(
+    () => (selectedBucket ? groups[selectedBucket] : WORKBENCH_ORDER.flatMap((key) => groups[key])),
+    [groups, selectedBucket],
+  );
+  const counts = (
+    <View style={styles.headerBadge}>
+      <Text style={styles.headerBadgeText}>
+        {groups.needs_input.length} need input · {groups.running.length} running
+      </Text>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
-      <BackHeader
-        title="Agents"
-        onBack={() => router.navigate("/")}
-        rightContent={
-          <View style={styles.headerBadge}>
-            <Text style={styles.headerBadgeText}>
-              {activeCount}/{totalCount} active
-            </Text>
-          </View>
-        }
-      />
-
+      {serverId ? (
+        <MenuHeader title="Inbox" rightContent={counts} />
+      ) : (
+        <BackHeader title="Inbox" rightContent={counts} />
+      )}
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: insets.bottom + 16 },
+          { paddingBottom: (serverId && isCompact ? 0 : insets.bottom) + 16 },
         ]}
         refreshControl={
           <RefreshControl
             refreshing={isRevalidating}
-            onRefresh={handleRefresh}
+            onRefresh={refreshAll}
             tintColor={theme.colors.foregroundMuted}
           />
         }
       >
-        {/* Status Summary Cards */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.statusCardsContainer}
+          contentContainerStyle={styles.scope}
         >
-          {groups.map((group) => {
-            if (group.agents.length === 0) return null;
-            const color =
-              getStatusDotColor({ theme, bucket: group.bucket }) ??
-              theme.colors.foregroundMuted;
-            return (
-              <StatusCard
-                key={group.bucket}
-                label={group.label}
-                count={group.agents.length}
-                icon={group.icon}
-                color={color}
-                isActive={selectedBucket === group.bucket}
-                onPress={() =>
-                  setSelectedBucket(
-                    selectedBucket === group.bucket ? null : group.bucket
-                  )
-                }
-              />
-            );
-          })}
+          {[{ serverId: null, label: "All hosts" }, ...hosts].map((host) => (
+            <Button
+              key={host.serverId ?? "all"}
+              variant={scope === host.serverId ? "secondary" : "ghost"}
+              accessibilityState={{ selected: scope === host.serverId }}
+              onPress={() => {
+                setScope(host.serverId);
+                setSelectedBucket(null);
+              }}
+            >
+              {host.serverId && host.serverId === serverId ? `Current · ${host.label}` : host.label}
+            </Button>
+          ))}
         </ScrollView>
+        <View style={styles.statusCardsContainer}>
+          {WORKBENCH_ORDER.map((bucket) => (
+            <StatusCard
+              key={bucket}
+              label={WORKBENCH_LABELS[bucket]}
+              count={groups[bucket].length}
+              icon={icons[bucket]}
+              color={getStatusDotColor({ theme, bucket }) ?? theme.colors.foregroundMuted}
+              isActive={selectedBucket === bucket}
+              onPress={() => setSelectedBucket(selectedBucket === bucket ? null : bucket)}
+            />
+          ))}
+        </View>
 
         {/* Agent Grid */}
         {isInitialLoad ? (
@@ -270,7 +223,9 @@ export function DashboardScreen() {
             <Text style={styles.emptySubtitle}>
               {selectedBucket
                 ? "Try selecting a different filter"
-                : "Connect to a host to see your agents"}
+                : hosts.length
+                  ? "Start an agent from a project to see it here"
+                  : "Connect to a host to see your agents"}
             </Text>
           </View>
         ) : (
@@ -281,6 +236,7 @@ export function DashboardScreen() {
           </View>
         )}
       </ScrollView>
+      {serverId ? <WorkbenchNav serverId={serverId} current="Inbox" /> : null}
     </View>
   );
 }
@@ -308,13 +264,16 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foregroundMuted,
   },
+  scope: { gap: 6, alignItems: "center" },
   statusCardsContainer: {
-    gap: 12,
-    paddingHorizontal: 4,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
   },
   statusCard: {
-    width: 120,
-    padding: 16,
+    flexDirection: "row",
+    minHeight: 46,
+    paddingHorizontal: 8,
     borderRadius: theme.borderRadius.xl,
     backgroundColor: theme.colors.surface1,
     alignItems: "center",
@@ -323,20 +282,20 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: "transparent",
   },
   statusCardActive: {
-    borderColor: theme.colors.primary,
+    borderColor: theme.colors.accent,
   },
   statusCardPressed: {
     opacity: 0.8,
   },
   statusIconWrap: {
-    width: 40,
-    height: 40,
+    width: 25,
+    height: 25,
     borderRadius: theme.borderRadius.lg,
     alignItems: "center",
     justifyContent: "center",
   },
   statusCount: {
-    fontSize: 24,
+    fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.bold,
     color: theme.colors.foreground,
   },

@@ -8,15 +8,16 @@
 - 语义化版本 [SemVer](https://semver.org/lang/zh-CN/)：`MAJOR.MINOR.PATCH`。
 - CHANGELOG 遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)。
 - Release tag 锚定 **app** 版本，形如 `v0.15.0`。
+- 本地 Android 验证包使用 `<app 版本>-YYYYMMDD-HHmm`，例如 `0.19.0-20261225-2056`。同一构建的 APK `versionName` 和「设置 → 关于」使用同一时间戳。基础版本、Expo 运行时版本和 Git tag 不加该后缀。详见[本地 Android APK](mobile-app.md#本地-android-apk)。
 
 ## 各模块版本位置
 
 | 模块 | 版本存放位置 | 当前值 | 说明 |
 |------|--------------|--------|------|
-| app | `app/package.json` → `version` | `0.15.0` | release tag 锚点 |
-| app-bridge | `app-bridge/package.json` → `version` | `0.6.0` | |
+| app | `app/package.json` → `version` | `0.19.0` | release tag 锚点 |
+| app-bridge | `app-bridge/package.json` → `version` | `0.8.1` | |
 | highlight | `packages/highlight/package.json` → `version` | `0.2.0` | |
-| daemon | `daemon/internal/config/config.go` → `var Version` | `0.6.0` | 构建时经 `-ldflags` 覆盖 |
+| daemon | `daemon/internal/config/config.go` → `var Version` | `0.8.0` | 构建时经 `-ldflags` 覆盖 |
 | cli | `cli/internal/config/version.go` → `var Version` | `dev` | 构建时经 `-ldflags` 覆盖 |
 | relay-go | `relay-go/internal/relay/server.go` → `const version` | `relay-go-v2` | 字符串常量，非 SemVer |
 | protocol | `protocol/protocol.go` → `WSProtocolVersion` / `RelayProtocolVersion` | `2` / `"2"` | 仅 wire 格式变更时递增 |

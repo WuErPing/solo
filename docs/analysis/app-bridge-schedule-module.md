@@ -2,14 +2,7 @@
 
 ## Overview
 
-This directory defines the **type contract and RPC schema** for Solo's schedule subsystem — a cron/interval runner that periodically executes a prompt against an agent. It contains **zero runtime logic**; only Zod schemas and TypeScript types.
-
-| File | Lines | Purpose |
-|------|-------|---------|
-| `types.ts` | 98 | Core domain models (`StoredSchedule`, `ScheduleRun`, `ScheduleCadence`, `ScheduleTarget`, etc.) |
-| `rpc-schemas.ts` | 132 | Request/response message schemas for 7 RPC operations |
-
----
+The bridge defines validation and types in [types.ts](../../app-bridge/src/server/schedule/types.ts) and [rpc-schemas.ts](../../app-bridge/src/server/schedule/rpc-schemas.ts). [ScheduleRpc](../../app-bridge/src/client/schedule-rpc.ts) sends the requests. The [Go handlers](../../daemon/internal/server/session_schedule.go) manage the host's schedules. See the [creation flow](create-schedule-flow.md) for local-time previews and persistence.
 
 ## Domain Model
 
@@ -21,7 +14,8 @@ The canonical persisted schedule record.
 |-------|------|-------|
 | `prompt` | `string` | The instruction sent to the agent on each run |
 | `cadence` | `ScheduleCadence` | Discriminated union: `every` or `cron` |
-| `target` | `ScheduleTarget` | Discriminated union: `agent` or `new-agent` |
+| `target` | `ScheduleTarget` | Provider, existing agent or new agent template |
+| `cwd` | `string \| null` (optional) | Working directory on the selected host |
 | `status` | `ScheduleStatus` | `active \| paused \| completed` |
 | `nextRunAt` | `string \| null` | ISO-8601 timestamp of next scheduled execution |
 | `lastRunAt` | `string \| null` | ISO-8601 timestamp of last execution |
@@ -48,10 +42,10 @@ Discriminated union of two recurrence patterns with optional timezone support:
 
 ### `ScheduleTarget`
 
-Discriminated union defining what gets invoked:
-
-- **`{ type: "agent", agentId: UUID }`** — Reuse an existing agent by UUID.
-- **`{ type: "new-agent", config: AgentConfig }`** — Spawn a new agent per run with full configuration (provider, model, thinking option, approval policy, sandbox mode, MCP servers, system prompt, etc.).
+- `{ type: "provider", providerId }` selects the provider used by the manual create and edit forms.
+- `{ type: "agent", agentId }` reuses an existing agent by nonempty string ID.
+- `{ type: "new-agent", config }` uses the shared [agent session template](../decisions/adr-001-shared-agent-template-for-loop-and-schedule.md).
+- A synthetic `unknown` target lets the client read obsolete records and offer a supported replacement. The create/update schema also accepts `self`, but the Go store rejects it. Send one of the three supported targets above.
 
 ### `ScheduleRun`
 
@@ -64,7 +58,7 @@ Single execution snapshot:
 | `startedAt` | `string` | Actual start time |
 | `endedAt` | `string \| null` | Completion time |
 | `status` | `"running" \| "succeeded" \| "failed"` | Execution status |
-| `agentId` | `UUID \| null` | Agent that executed the run |
+| `agentId` | `string \| null` | Agent that executed the run |
 | `output` | `string \| null` | Run output |
 | `error` | `string \| null` | Error message if failed |
 
@@ -76,11 +70,13 @@ Single execution snapshot:
 
 ## RPC Surface
 
-Seven request/response pairs, all following the envelope pattern `{ requestId, ...payload, error: string | null }`.
+The client matches each response to its request ID.
 
 | Request | Response | Payload Notes |
 |---------|----------|---------------|
-| `schedule/create` | `schedule/create/response` | Accepts `ScheduleCreateTargetSchema` (includes `self` alias); returns `ScheduleSummary` |
+| `schedule/create` | `schedule/create/response` | Returns a `ScheduleSummary` |
+| `schedule/update` | `schedule/update/response` | Includes `scheduleId` and the updated configuration |
+| `schedule/assist` | `schedule/assist/response` | Returns a proposal or clarification for review |
 | `schedule/list` | `schedule/list/response` | Returns `ScheduleSummary[]` |
 | `schedule/inspect` | `schedule/inspect/response` | Returns full `StoredSchedule` |
 | `schedule/logs` | `schedule/logs/response` | Returns `ScheduleRun[]` for a given schedule |
@@ -88,53 +84,8 @@ Seven request/response pairs, all following the envelope pattern `{ requestId, .
 | `schedule/resume` | `schedule/resume/response` | Toggles status back to `active` |
 | `schedule/delete` | `schedule/delete/response` | Returns deleted `scheduleId` |
 
-Client timeout for all operations: **10 seconds**.
+The client allows 10 seconds for schedule management requests and 120 seconds for [assistant proposals](../architecture/schedule-assistant.md). An assistant proposal still needs confirmation before the app sends a mutation.
 
----
+## Execution limits and previews
 
-## Notable Design Details
-
-### `self` Target Resolution
-
-`ScheduleCreateTargetSchema` accepts `type: "self"` (with an `agentId`), but `ScheduleTargetSchema` (the storage model) only knows `agent` and `new-agent`. This implies `self` is a client-side convenience alias that is resolved to `agent` at creation time.
-
-### Bounded Execution
-
-`maxRuns` and `expiresAt` support finite/lifetime-bound schedules, not just infinite recurring jobs. A schedule naturally transitions to `completed` when either bound is reached.
-
-### Agent Spawning Config Parity
-
-The `new-agent` config shape mirrors the full agent creation options:
-
-- `provider`, `model`, `modeId`, `thinkingOptionId`
-- `approvalPolicy`, `sandboxMode`, `networkAccess`, `webSearch`
-- `mcpServers`, `systemPrompt`
-- Provider-specific `extra` fields (`codex`, `claude`)
-
-This allows schedules to spin up fully-customized ephemeral agents with the same flexibility as interactive creation.
-
-### Module Pattern Consistency
-
-The directory mirrors `app-bridge/src/server/chat/` and `app-bridge/src/server/loop/`:
-
-1. Export `types.ts` + `rpc-schemas.ts`
-2. Import into `shared/messages.ts` to build the unified message union
-3. Expose through `client/daemon-client.ts` as typed async methods
-
----
-
-## Gaps & Observations
-
-| # | Observation | Impact |
-|---|-------------|--------|
-| 1 | **No server-side handler** exists in `app-bridge/src/server/schedule/` or elsewhere under `app-bridge/src/server/`. The scheduling engine, persistence, and execution logic likely lives in the Go daemon or is not yet implemented. | This is purely a contract/schema layer. |
-| 2 | `ScheduleRun.id` uses `z.string()` while `agentId` uses `z.string().uuid()`. If run IDs are UUIDs, the schema is slightly loose. | Minor inconsistency in validation strictness. |
-| 3 | **No `update` or `edit` RPC**. Schedules appear immutable after creation aside from pause/resume. Any change requires delete + recreate. | Could be intentional (schedules are cheap to recreate) or a future feature gap. |
-| 4 | All timestamps (`nextRunAt`, `lastRunAt`, etc.) are strings, not `Date` objects. | Consistent with bridge conventions, but consumers must parse for date arithmetic. |
-| 5 | `runs` array lives inline in `StoredSchedule`. For schedules with high-frequency cadences and long lifetimes, this could become a large document. | Consider pagination or a separate `logs` query strategy if scale increases. |
-
----
-
-## Verdict
-
-A clean, well-typed schema layer. The design supports both interval and cron cadences, targets existing or newly-spawned agents, and includes lifecycle controls (pause / resume / expiration / max-runs). It is **contract-only** at this layer — the runtime implementation lives elsewhere in the system.
+Create and update forward `cwd`, `maxRuns` and `expiresAt` when supplied. Times are strings on the wire. The detail screen reads `runs` from the full record to calculate remaining occurrences. List summaries omit that history. See [preview and time conversion](create-schedule-flow.md#preview-and-time-conversion).

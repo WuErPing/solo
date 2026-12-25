@@ -17,9 +17,10 @@ type NotificationPayload struct {
 
 // NotificationData contains routing information for the client.
 type NotificationData struct {
-	AgentID  string `json:"agentId"`
-	Reason   string `json:"reason"`
-	ServerID string `json:"serverId,omitempty"`
+	AgentID   string `json:"agentId"`
+	Reason    string `json:"reason"`
+	RequestID string `json:"requestId,omitempty"`
+	ServerID  string `json:"serverId,omitempty"`
 }
 
 // BuildAttentionNotification creates a notification payload for an agent attention event.

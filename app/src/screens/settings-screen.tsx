@@ -31,6 +31,8 @@ import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SoloLogo } from "@/components/icons/solo-logo";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
+import { isNative } from "@/constants/platform";
+import { NotificationSettings } from "@/screens/settings/notification-settings";
 import { SettingsSection } from "@/screens/settings/settings-section";
 import {
   useAppSettings,
@@ -311,6 +313,7 @@ function GeneralSection({
           </View>
         </View>
       </SettingsSection>
+      {isNative ? <NotificationSettings /> : null}
       {serverId ? <ProvidersSection serverId={serverId} /> : null}
       {serverId ? <LlmProvidersSection serverId={serverId} /> : null}
       {serverId ? <TmuxAgentsSection serverId={serverId} /> : null}

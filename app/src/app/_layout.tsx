@@ -91,6 +91,7 @@ import {
   parseServerIdFromPathname,
   parseWorkspaceOpenIntent,
 } from "@/utils/host-routes";
+import { usePermissionTarget } from "@/stores/permission-target-store";
 import { buildNotificationRoute, resolveNotificationTarget } from "@/utils/notification-routing";
 import {
   ensureOsNotificationPermission,
@@ -127,15 +128,36 @@ function PushNotificationRouter() {
   const router = useRouter();
   const pathname = usePathname();
   const lastHandledIdRef = useRef<string | null>(null);
-  const openNotification = useStableEvent((data: Record<string, unknown> | undefined) => {
+  const ready = useStoreReady();
+  const hosts = useHosts();
+  const pending = useRef<Record<string, unknown> | null>(null);
+  const flushNotification = useStableEvent(() => {
+    // The index route restores the last visited workspace. Wait until its
+    // redirect has settled so it cannot overwrite a cold-start notification.
+    if (!ready || !pathname || pathname === "/" || !pending.current) return;
+    const data = pending.current;
+    pending.current = null;
     const target = resolveNotificationTarget(data);
     const serverId = target.serverId;
     const agentId = target.agentId;
-    if (serverId && agentId) {
+    if (!serverId || !hosts.some((host) => host.serverId === serverId)) {
+      usePermissionTarget.setState({ target: null });
+      router.navigate("/dashboard");
+      return;
+    }
+    const requestId = typeof data.requestId === "string" ? data.requestId.trim() : "";
+    usePermissionTarget.setState({
+      target: agentId && requestId ? { serverId, agentId, requestId } : null,
+    });
+    if (agentId) {
       const session = useSessionStore.getState().sessions[serverId];
-      const agent = session?.agents.get(agentId);
+      if (!session?.client?.isConnected) {
+        router.navigate(buildNotificationRoute({ serverId, agentId }));
+        return;
+      }
+      const agent = session.agents.get(agentId);
       const workspaceId =
-        target.workspaceId ??
+        (target.workspaceId && session.workspaces.has(target.workspaceId) ? target.workspaceId : null) ??
         resolveWorkspaceIdByExecutionDirectory({
           workspaces: session?.workspaces.values(),
           workspaceDirectory: agent?.cwd,
@@ -153,8 +175,17 @@ function PushNotificationRouter() {
       }
     }
 
-    router.navigate(buildNotificationRoute(data));
+    router.navigate(buildNotificationRoute({ serverId, agentId }));
   });
+
+  const openNotification = useStableEvent((data: Record<string, unknown> | undefined) => {
+    if (data?.soloLocalTest === true) return;
+    pending.current = data ?? {};
+    flushNotification();
+  });
+  useEffect(() => {
+    flushNotification();
+  }, [flushNotification, ready, pathname, hosts]);
 
   useEffect(() => {
     if (isWeb) {
@@ -208,12 +239,11 @@ function PushNotificationRouter() {
     }
 
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        // When the app is open, don't show OS banners.
-        shouldShowAlert: false,
-        shouldShowBanner: false,
-        shouldShowList: false,
-        shouldPlaySound: false,
+      handleNotification: async ({ request }) => ({
+        shouldShowAlert: request.content.data?.soloLocalTest === true,
+        shouldShowBanner: request.content.data?.soloLocalTest === true,
+        shouldShowList: request.content.data?.soloLocalTest === true,
+        shouldPlaySound: request.content.data?.soloLocalTest === true,
         shouldSetBadge: false,
       }),
     });
@@ -229,16 +259,17 @@ function PushNotificationRouter() {
         | Record<string, unknown>
         | undefined;
       openNotification(data);
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {});
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(openFromResponse);
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) {
+      if (response && !lastHandledIdRef.current) {
         openFromResponse(response);
       }
       return;
-    });
+    }).catch(() => {});
 
     return () => {
       subscription.remove();

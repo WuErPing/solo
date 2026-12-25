@@ -584,45 +584,41 @@ func (s *openCodeSession) Close() error {
 // RespondPermission responds to a pending permission request (gap #11, #12).
 func (s *openCodeSession) RespondPermission(requestID string, response protocol.AgentPermissionResponse) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	pending, ok := s.pendingPerms[requestID]
+	s.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("no pending permission for request %s", requestID)
 	}
-	delete(s.pendingPerms, requestID)
 
+	path := "/permission/" + requestID + "/reply"
+	var body map[string]interface{}
 	if pending.kind == "question" {
-		if response.Behavior == "deny" {
-			go func() {
-				_ = opencodePostJSON(context.Background(), s.baseURL, "/question/"+requestID+"/reject", s.base.Config().Cwd, nil, nil)
-			}()
-		} else {
-			// Extract answers from response (gap #11)
-			answers := extractQuestionAnswers(pending.input, response)
-			go func() {
-				_ = opencodePostJSON(context.Background(), s.baseURL, "/question/"+requestID+"/reply", s.base.Config().Cwd,
-					map[string]interface{}{"answers": answers}, nil)
-			}()
+		path = "/question/" + requestID + "/reject"
+		if response.Behavior == "allow" {
+			path = "/question/" + requestID + "/reply"
+			body = map[string]interface{}{"answers": extractQuestionAnswers(pending.input, response)}
 		}
 	} else {
 		reply := "reject"
 		if response.Behavior == "allow" {
 			reply = "once"
 		}
-		body := map[string]interface{}{
-			"requestID": requestID,
-			"reply":     reply,
-		}
-		// Include message on deny (gap #12)
+		body = map[string]interface{}{"requestID": requestID, "reply": reply}
 		if response.Behavior == "deny" && response.Message != "" {
 			body["message"] = response.Message
 		}
-		go func() {
-			_ = opencodePostJSON(context.Background(), s.baseURL, "/permission/"+requestID+"/reply", s.base.Config().Cwd, body, nil)
-		}()
 	}
 
+	// Only acknowledge after OpenCode accepts the decision. The agent manager
+	// keeps the request claimed while the provider is contacted.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := opencodePostJSON(ctx, s.baseURL, path, s.base.Config().Cwd, body, nil); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.pendingPerms, requestID)
+	s.mu.Unlock()
 	return nil
 }
 

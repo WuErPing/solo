@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -16,8 +17,11 @@ import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/term
 import { TmuxKeyBar } from "@/components/tmux-key-bar";
 import { filterSlashCommands } from "@/constants/agent-commands";
 import { useTmuxCapturePane } from "@/hooks/use-tmux-capture-pane";
+import { paneKey } from "@/stores/tmux-recovery-store";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
-import { withLiveTmuxClient } from "@/utils/tmux-rpc";
+import { useTmuxBack } from "@/hooks/use-tmux-back";
+import { useTmuxPaneInput } from "@/hooks/use-tmux-pane-input";
+import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
 import { toXtermTheme } from "@/utils/to-xterm-theme";
 
 export function TmuxPaneXtermScreen() {
@@ -43,18 +47,11 @@ function TmuxPaneXtermScreenInner() {
   const { theme } = useUnistyles();
   const agent = useTmuxAgentStore((s) => s.selectedAgent);
   const terminalRef = useRef<TerminalEmulatorHandle>(null);
-  const [inputText, setInputText] = useState("");
-  const [sendError, setSendError] = useState(false);
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
   const [viewMode, setViewMode] = useState<"fit" | "original">("fit");
   const inputRef = useRef<TextInput>(null);
   const agentName = agent && "agentName" in agent ? agent.agentName : undefined;
-  const slashCommands = useMemo(
-    () => filterSlashCommands(agentName ?? "", inputText),
-    [agentName, inputText],
-  );
-
   // Always fetch the pane's native-width content (omit cols) so the full tmux
   // grid is rendered — never a lossy rewrapped approximation. paneCols drives
   // forceCols so xterm renders at the pane's native column count in both modes.
@@ -69,7 +66,14 @@ function TmuxPaneXtermScreenInner() {
     autoRefresh,
     setAutoRefresh,
     paneCols,
-  } = useTmuxCapturePane(agent?.serverId ?? "", agent?.paneId ?? "", Boolean(agent), undefined);
+  } = useTmuxCapturePane(agent?.serverId ?? "", agent?.paneId ?? "", Boolean(agent), undefined, agent ? paneKey(agent) : undefined);
+
+  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
+  const [hiddenSlash, setHiddenSlash] = useState<string | null>(null);
+  const slashCommands = useMemo(
+    () => hiddenSlash === inputText ? [] : filterSlashCommands(agentName ?? "", inputText),
+    [agentName, inputText, hiddenSlash],
+  );
 
   const forcedCols = paneCols ?? undefined;
 
@@ -80,44 +84,22 @@ function TmuxPaneXtermScreenInner() {
     [agent],
   );
 
-  useEffect(() => {
-    if (sendError) {
-      const id = setTimeout(() => setSendError(false), 2000);
-      return () => clearTimeout(id);
-    }
-  }, [sendError]);
-
-  const sendKeys = useCallback(
-    async (keys: string, sendEnter = false) => {
-      if (!agent) return;
-      try {
-        await withLiveTmuxClient(agent.serverId, (c) => c.tmuxSendKeys(agent.paneId, keys, sendEnter));
-        void refetch();
-      } catch {
-        setSendError(true);
-      }
-    },
-    [agent, refetch],
-  );
-
-  const handleSendInput = useCallback(() => {
-    const trimmed = inputText.trim();
-    if (!trimmed) return;
-    void sendKeys(trimmed, true);
-    setInputText("");
-  }, [inputText, sendKeys]);
-
   const handleTerminalInput = useCallback(
     (data: string) => {
-      void sendKeys(data, false);
+      void sendKeys(data, false, "raw");
     },
     [sendKeys],
   );
+
+  useTmuxBack(slashCommands.length ? () => setHiddenSlash(inputText) : undefined);
 
   const title = agent && "agentName" in agent ? agent.agentName : agent?.currentCmd ?? "Tmux Pane";
 
   const autoRefreshToggle = (
     <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel="Automatically refresh pane"
+      accessibilityState={{ checked: autoRefresh }}
       onPress={() => setAutoRefresh(!autoRefresh)}
       style={({ pressed }) => [styles.toggleButton, pressed ? { opacity: 0.7 } : null]}
     >
@@ -178,6 +160,8 @@ function TmuxPaneXtermScreenInner() {
           <View style={styles.headerRightRow}>
             {autoRefreshToggle}
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
               testID="tmux-xterm-hide-input-button"
               onPress={() => setInputPanelHidden((prev) => !prev)}
               style={({ pressed }) => [
@@ -226,6 +210,8 @@ function TmuxPaneXtermScreenInner() {
           </View>
         ) : null}
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Jump to latest output"
           testID="tmux-xterm-scroll-to-bottom"
           onPress={() => terminalRef.current?.scrollToBottom()}
           style={({ pressed }) => [
@@ -238,12 +224,13 @@ function TmuxPaneXtermScreenInner() {
         </Pressable>
       </View>
 
+      <TmuxSendFeedback draft={draft} dismiss={dismiss} />
       {!inputPanelHidden && (
         <>
           <TmuxKeyBar
             onSendKey={(key) => void sendKeys(key, false)}
             onSendCommand={(cmd) => void sendKeys(cmd, true)}
-            onRequestSlashMenu={() => { setInputText("/"); inputRef.current?.focus(); }}
+            onRequestSlashMenu={() => { setHiddenSlash(null); setInputText("/"); inputRef.current?.focus(); }}
             content={content}
             extraButtons={[
               {
@@ -276,14 +263,8 @@ function TmuxPaneXtermScreenInner() {
             testIDPrefix="tmux-xterm"
           />
 
-          {sendError ? (
-            <Text style={[styles.sendErrorText, { color: theme.colors.destructive }]}>
-              Connection lost — command not sent
-            </Text>
-          ) : null}
-
           {slashCommands.length > 0 && (
-            <View style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={[styles.slashDropdown, { backgroundColor: theme.colors.surface0, borderColor: theme.colors.border }]}>
               {slashCommands.map((cmd) => (
                 <Pressable
                   key={cmd.command}
@@ -299,7 +280,7 @@ function TmuxPaneXtermScreenInner() {
                   </Text>
                 </Pressable>
               ))}
-            </View>
+            </ScrollView>
           )}
 
           <View style={styles.inputRow}>
@@ -313,14 +294,21 @@ function TmuxPaneXtermScreenInner() {
               placeholder="Type a command..."
               placeholderTextColor={theme.colors.foregroundMuted}
               value={inputText}
-              onChangeText={setInputText}
-              onSubmitEditing={handleSendInput}
+              onChangeText={(text) => { setHiddenSlash(null); setInputText(text); }}
+              onSubmitEditing={submit}
+              accessibilityLabel="Command"
+              autoCorrect={false}
+              autoCapitalize="none"
+              submitBehavior="submit"
               returnKeyType="send"
             />
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send command"
+              disabled={disabled}
               testID="tmux-xterm-send-button"
-              onPress={handleSendInput}
-              style={[styles.sendButton, { backgroundColor: theme.colors.primary }]}
+              onPress={submit}
+              style={[styles.sendButton, disabled && { opacity: 0.55 }, { backgroundColor: theme.colors.primary }]}
             >
               <Send size={16} color={theme.colors.background} />
             </Pressable>
@@ -330,6 +318,8 @@ function TmuxPaneXtermScreenInner() {
 
       {inputPanelHidden && (
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
           testID="tmux-xterm-show-input-button"
           onPress={() => {
             setInputPanelHidden(false);
@@ -375,9 +365,9 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     bottom: 12,
     right: 12,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     opacity: 0.55,
@@ -406,6 +396,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: 8,
   },
   toggleButton: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -430,17 +421,24 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 6,
   },
   iconButton: {
+    minHeight: 48,
+    minWidth: 48,
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 6,
     paddingVertical: 4,
     borderRadius: 6,
   },
   slashDropdown: {
-    maxHeight: 200,
+    flexGrow: 0,
+    maxHeight: "30%",
     borderTopWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 4,
   },
   slashItem: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 4,
@@ -460,23 +458,18 @@ const styles = StyleSheet.create((theme) => ({
   },
   inputField: {
     flex: 1,
-    height: 40,
+    height: 48,
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 12,
     fontSize: 14,
   },
   sendButton: {
-    width: 40,
-    height: 40,
+    width: 48,
+    height: 48,
     borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
-  },
-  sendErrorText: {
-    fontSize: 12,
-    textAlign: "center",
-    paddingVertical: 4,
   },
   floatingShowButton: {
     position: "absolute",

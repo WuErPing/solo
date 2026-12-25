@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View, ScrollView } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, type Href } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { QrCode, Link2, ClipboardPaste, ExternalLink, Settings } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HostProfile } from "@/types/host-connection";
-import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  readLastOnline,
+  useHostRuntimeSnapshot,
+  useHosts,
+} from "@/runtime/host-runtime";
 import { AddHostModal } from "./add-host-modal";
 import { PairLinkModal } from "./pair-link-modal";
 import { PairWebLoginModal } from "./pair-web-login-modal";
 import { Button } from "@/components/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
-import { buildHostRootRoute } from "@/utils/host-routes";
+import { getLastNavigationRoute } from "@/stores/navigation-active-workspace-store";
+import { resumeHostRoute } from "@/utils/workbench";
+import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { SoloLogo } from "@/components/icons/solo-logo";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { isWeb, isNative } from "@/constants/platform";
@@ -60,7 +68,27 @@ const styles = StyleSheet.create((theme) => ({
   copyBlock: {
     alignItems: "center",
     gap: theme.spacing[2],
-    marginBottom: theme.spacing[12],
+    marginBottom: theme.spacing[4],
+    width: "100%",
+    maxWidth: 420,
+  },
+  savedHost: {
+    width: "100%",
+    padding: theme.spacing[4],
+    gap: theme.spacing[2],
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.xl,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  hostActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: theme.spacing[2],
+  },
+  actionGroup: {
+    gap: theme.spacing[1],
   },
   actions: {
     width: "100%",
@@ -152,11 +180,77 @@ function useAnyHostOnline(serverIds: string[]): string | null {
   );
 }
 
+function SavedHost({ host }: { host: HostProfile }) {
+  const router = useRouter();
+  const snapshot = useHostRuntimeSnapshot(host.serverId);
+  const [retrying, setRetrying] = useState(false);
+  const [lastOnline, setLastOnline] = useState<string | null>(null);
+  const [retryFailed, setRetryFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void readLastOnline(host.serverId).then((date) => {
+      if (active) setLastOnline(date);
+    });
+    return () => {
+      active = false;
+    };
+  }, [host.serverId]);
+
+  const retry = useCallback(async () => {
+    setRetrying(true);
+    setRetryFailed(false);
+    try {
+      await getHostRuntimeStore().retryConnection(host.serverId);
+    } catch {
+      setRetryFailed(true);
+    } finally {
+      setRetrying(false);
+    }
+  }, [host.serverId]);
+
+  const settings = useCallback(
+    () => router.push(buildSettingsHostRoute(host.serverId)),
+    [host.serverId, router],
+  );
+  const connecting = !retryFailed && (!snapshot || snapshot.connectionStatus === "connecting");
+  const hasRelay = host.connections.some((c) => c.type === "relay");
+  const types = Array.from(
+    new Set(host.connections.map((c) => (c.type === "relay" ? "Relay" : "Direct"))),
+  ).join(" + ");
+  return (
+    <View style={styles.savedHost} testID="welcome-saved-host">
+      <Text style={styles.title} numberOfLines={1}>
+        {host.label}
+      </Text>
+      <Text style={styles.subtitle} accessibilityLiveRegion="polite">
+        {retrying || connecting ? "Connecting…" : "Offline"} · {types || "No connection configured"}
+      </Text>
+      {lastOnline ? (
+        <Text style={styles.subtitle}>Last online {new Date(lastOnline).toLocaleString()}</Text>
+      ) : null}
+      <Text style={styles.subtitle}>
+        {hasRelay
+          ? "Check internet access and that Solo is running on your computer."
+          : "Check that Solo is running and this device can reach the host address."}
+      </Text>
+      <View style={styles.hostActions}>
+        <Button onPress={retry} variant="default" disabled={retrying} testID="welcome-retry">
+          {retrying ? "Retrying…" : "Retry"}
+        </Button>
+        <Button onPress={settings} variant="outline">
+          Host settings
+        </Button>
+      </View>
+    </View>
+  );
+}
+
 export interface WelcomeScreenProps {
+  isFocused: boolean;
   onHostAdded?: (profile: HostProfile) => void;
 }
 
-export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
+export function WelcomeScreen({ onHostAdded, isFocused }: WelcomeScreenProps) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -168,10 +262,14 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
   const hosts = useHosts();
   const anyOnlineServerId = useAnyHostOnline(hosts.map((h) => h.serverId));
 
+  const [showOtherHosts, setShowOtherHosts] = useState(false);
+  const isPairing = isDirectOpen || isPasteLinkOpen || isQrLoginOpen;
   useEffect(() => {
-    if (!anyOnlineServerId) return;
-    router.replace(buildHostRootRoute(anyOnlineServerId));
-  }, [anyOnlineServerId, router]);
+    if (!isFocused || isPairing || !anyOnlineServerId) return;
+    router.replace(resumeHostRoute(anyOnlineServerId, getLastNavigationRoute()) as Href);
+  }, [anyOnlineServerId, isFocused, isPairing, router]);
+
+  const switchHost = useCallback(() => setShowOtherHosts(true), []);
 
   const finishOnboarding = useCallback(
     (serverId: string) => {
@@ -213,61 +311,46 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
     [onHostAdded, finishOnboarding],
   );
 
-  const actions: WelcomeAction[] = isWeb
-    ? [
-        {
-          key: "qr-login",
-          label: "Sign in with QR code",
-          testID: "welcome-qr-login",
-          primary: true,
-          icon: QrCode,
-          onPress: handleOpenQrLogin,
-        },
-        {
-          key: "direct-connection",
-          label: "Direct connection",
-          testID: "welcome-direct-connection",
-          primary: false,
-          icon: Link2,
-          onPress: handleOpenDirect,
-        },
-        {
-          key: "paste-pairing-link",
-          label: "Paste pairing link",
-          testID: "welcome-paste-pairing-link",
-          primary: false,
-          icon: ClipboardPaste,
-          onPress: handleOpenPasteLink,
-        },
-      ]
-    : [
-        {
-          key: "scan-qr",
-          label: "Scan QR code",
-          testID: "welcome-scan-qr",
-          primary: true,
-          icon: QrCode,
-          onPress: handleScanQr,
-        },
-        {
-          key: "direct-connection",
-          label: "Direct connection",
-          testID: "welcome-direct-connection",
-          primary: false,
-          icon: Link2,
-          onPress: handleOpenDirect,
-        },
-        {
-          key: "paste-pairing-link",
-          label: "Paste pairing link",
-          testID: "welcome-paste-pairing-link",
-          primary: false,
-          icon: ClipboardPaste,
-          onPress: handleOpenPasteLink,
-        },
-      ];
-
   const isConnectingToSavedHosts = hosts.length > 0 && !anyOnlineServerId;
+  const direct: WelcomeAction = {
+    key: "direct-connection",
+    label: "Direct connection",
+    testID: "welcome-direct-connection",
+    primary: false,
+    icon: Link2,
+    onPress: handleOpenDirect,
+  };
+  const link: WelcomeAction = {
+    key: "paste-pairing-link",
+    label: "Paste pairing link",
+    testID: "welcome-paste-pairing-link",
+    primary: isWeb && !isConnectingToSavedHosts,
+    icon: ClipboardPaste,
+    onPress: handleOpenPasteLink,
+  };
+  const actions: WelcomeAction[] = isWeb ? [
+    link,
+    {
+      key: "qr-login",
+      label: "Sign in with QR code",
+      testID: "welcome-qr-login",
+      primary: false,
+      icon: QrCode,
+      onPress: handleOpenQrLogin,
+    },
+    direct,
+  ] : [
+    {
+      key: "scan-qr",
+      label: "Scan QR code",
+      testID: "welcome-scan-qr",
+      primary: !isConnectingToSavedHosts,
+      icon: QrCode,
+      onPress: handleScanQr,
+    },
+    link,
+    direct,
+  ];
 
   const scrollContentContainerStyle = useMemo(
     () => [styles.container, { paddingBottom: theme.spacing[6] + insets.bottom }],
@@ -286,11 +369,21 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
           <SoloLogo size={96} />
           <View style={styles.copyBlock}>
             {isConnectingToSavedHosts ? (
-              <Text style={styles.subtitle}>Connecting…</Text>
+              <>
+                {hosts.slice(0, showOtherHosts ? hosts.length : 1).map((host) => (
+                  <SavedHost key={host.serverId} host={host} />
+                ))}
+                {hosts.length > 1 && !showOtherHosts ? (
+                  <Button variant="ghost" onPress={switchHost}>
+                    Switch host
+                  </Button>
+                ) : null}
+                <Text style={styles.subtitle}>Or connect another computer</Text>
+              </>
             ) : (
               <>
                 <Text style={styles.title}>Welcome to Solo</Text>
-                <Text style={styles.subtitle}>Connect your computer to get started</Text>
+                <Text style={styles.subtitle}>Connect your computer to start an agent</Text>
                 {isNative ? (
                   <Pressable style={styles.setupLink} onPress={handleOpenSoloSite}>
                     <Text style={styles.setupLinkText}>solo.sh</Text>
@@ -359,13 +452,28 @@ function WelcomeActionButton({ action }: WelcomeActionButtonProps) {
     () => [styles.actionText, action.primary ? styles.actionTextPrimary : null],
     [action.primary],
   );
+  const hints = {
+    "qr-login": "Use a phone already paired through Solo Relay to scan this browser’s code.",
+    "scan-qr": "On your computer, run solo-cli daemon pair to show a QR code.",
+    "direct-connection": "Use a reachable host and port on a trusted network.",
+    "paste-pairing-link": "On your computer, run solo-cli daemon pair and copy the link.",
+  };
   return (
-    <Pressable style={buttonStyle} onPress={action.onPress} testID={action.testID}>
-      <Icon
-        size={18}
-        color={action.primary ? theme.colors.accentForeground : theme.colors.foreground}
-      />
-      <Text style={textStyle}>{action.label}</Text>
-    </Pressable>
+    <View style={styles.actionGroup}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={hints[action.key]}
+        style={buttonStyle}
+        onPress={action.onPress}
+        testID={action.testID}
+      >
+        <Icon
+          size={18}
+          color={action.primary ? theme.colors.accentForeground : theme.colors.foreground}
+        />
+        <Text style={textStyle}>{action.label}</Text>
+      </Pressable>
+      <Text style={styles.subtitle}>{hints[action.key]}</Text>
+    </View>
   );
 }

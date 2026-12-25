@@ -1,3 +1,4 @@
+import { queueQuote } from "@/stores/draft-quote";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { BackHandler, Pressable, Text, View } from "react-native";
@@ -1608,13 +1609,37 @@ function WorkspaceScreenContent({
     }
     document.title = "Workspace";
   }, [activeTabDescriptor, isRouteFocused]);
-  const handleOpenDraftForFile = useCallback(
-    (input: { filePath: string; paneId?: string | null }) => {
+  const previousChat = useRef<{key: string; tabId: string} | null>(null);
+  useEffect(() => {
+    if (!persistenceKey || !activeTabDescriptor) return;
+    if (activeTabDescriptor.target.kind === "agent" || activeTabDescriptor.target.kind === "draft") {
+      previousChat.current = {key: persistenceKey, tabId: activeTabDescriptor.tabId};
+    }
+  }, [persistenceKey, activeTabDescriptor]);
+
+  const handleOpenDraftForFile = useStableEvent(
+    (input: { filePath: string; quote?: string; paneId?: string | null }) => {
       const filePath = trimNonEmpty(input.filePath);
       if (!filePath || !persistenceKey || !workspaceDirectory) {
         return;
       }
 
+      const mention = buildFileMentionDraftText(filePath);
+      const text = input.quote ? mention + "\n" + input.quote.split("\n").map((line) => "> " + line).join("\n") : mention;
+      const previous = previousChat.current;
+      if (input.quote && previous?.key === persistenceKey) {
+        const layout = useWorkspaceLayoutStore.getState();
+        const target = layout.getWorkspaceTabs(persistenceKey).find((tab) => tab.tabId === previous.tabId)?.target;
+        if (target?.kind === "agent" || target?.kind === "draft") {
+          queueQuote(buildDraftStoreKey({
+            serverId: normalizedServerId,
+            agentId: target.kind === "agent" ? target.agentId : target.draftId,
+            draftId: target.kind === "draft" ? target.draftId : undefined,
+          }), text);
+          layout.focusTab(persistenceKey, previous.tabId);
+          return;
+        }
+      }
       const draftId = generateDraftId();
       useDraftStore.getState().saveDraftInput({
         draftKey: buildDraftStoreKey({
@@ -1623,7 +1648,7 @@ function WorkspaceScreenContent({
           draftId,
         }),
         draft: {
-          text: buildFileMentionDraftText(filePath),
+          text,
           attachments: [],
           cwd: workspaceDirectory,
         },
@@ -1640,16 +1665,6 @@ function WorkspaceScreenContent({
       }
       openWorkspaceDraftTab({ draftId });
     },
-    [
-      canRenderDesktopPaneSplits,
-      focusWorkspacePane,
-      isMobile,
-      normalizedServerId,
-      openWorkspaceDraftTab,
-      persistenceKey,
-      splitWorkspacePaneEmpty,
-      workspaceDirectory,
-    ],
   );
   const buildPaneContentModel = useCallback(
     (input: {
@@ -1692,8 +1707,8 @@ function WorkspaceScreenContent({
           }
           handleOpenFileFromChat({ filePath });
         },
-        onOpenDraftForFile: (filePath) => {
-          handleOpenDraftForFile({ filePath, paneId: input.paneId });
+        onOpenDraftForFile: (filePath, quote) => {
+          handleOpenDraftForFile({ filePath, quote, paneId: input.paneId });
         },
       }),
     [

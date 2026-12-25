@@ -249,7 +249,10 @@ Note: the `tmux/get_theme` types were removed from `protocol/message_tmux.go` an
 |-----------|------|---------------|
 | `TmuxDashboardScreen` | `screens/tmux-dashboard/tmux-dashboard-screen.tsx` | Dashboard showing aggregated tmux agents from all hosts |
 | `TmuxPaneScreen` | `screens/tmux-pane-screen.tsx` | Full-screen pane content view with ANSI rendering and input |
-| `tmux-agent-store` | `stores/tmux-agent-store.ts` | Zustand store for selected agent (serverId + paneId) |
+| `tmux-agent-store` | `stores/tmux-agent-store.ts` | Selected live pane and optional initial input from a Markdown launch |
+| `tmux-recovery-store` | `stores/tmux-recovery-store.ts` | Unsent drafts and text-view scroll position keyed by host, session, pane ID and PID |
+| `TmuxPaneBoundary` | `components/tmux-pane-boundary.tsx` | Verify the restored target before mounting the text or xterm screen |
+| `useTmuxPaneInput` | `hooks/use-tmux-pane-input.ts` | Shared input and [delivery confirmation](tmux-pane-content-loading.md#13-keystroke-interaction-flow) |
 | `useAggregatedTmuxAgents` | `hooks/use-tmux-agents.ts` | Parallel useQueries across all hosts for agent discovery |
 | `useTmuxCapturePane` | `hooks/use-tmux-capture-pane.ts` | Polling useQuery for pane content with foreground awareness |
 | `useTmuxNewSession` | `hooks/use-tmux-new-session.ts` | Create new tmux sessions from the dashboard |

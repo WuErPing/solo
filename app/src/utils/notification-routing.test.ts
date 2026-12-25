@@ -65,9 +65,9 @@ describe("buildNotificationRoute", () => {
     expect(buildNotificationRoute({ serverId: "srv-only" })).toBe("/h/srv-only");
   });
 
-  it("falls back to root when no server id is present", () => {
-    expect(buildNotificationRoute({ agentId: "agent-legacy" })).toBe("/");
-    expect(buildNotificationRoute(undefined)).toBe("/");
+  it("falls back to the Inbox when no server id is present", () => {
+    expect(buildNotificationRoute({ agentId: "agent-legacy" })).toBe("/dashboard");
+    expect(buildNotificationRoute(undefined)).toBe("/dashboard");
   });
 
   it("encodes path segments", () => {

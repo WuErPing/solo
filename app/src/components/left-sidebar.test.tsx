@@ -97,6 +97,8 @@ vi.mock("lucide-react-native", () => {
     Gauge: createIcon("Gauge"),
     LayoutDashboard: createIcon("LayoutDashboard"),
     MessagesSquare: createIcon("MessagesSquare"),
+    Pin: createIcon("Pin"),
+    PinOff: createIcon("PinOff"),
     Plus: createIcon("Plus"),
     RefreshCw: createIcon("RefreshCw"),
     Repeat: createIcon("Repeat"),
@@ -182,6 +184,7 @@ vi.mock("@/utils/desktop-window", () => ({
 }));
 
 vi.mock("@/utils/host-routes", () => ({
+  buildHostOpenProjectRoute: (serverId: string) => `/hosts/${serverId}/open-project`,
   buildHostSessionsRoute: (serverId: string) => `/hosts/${serverId}/sessions`,
   buildHostUsageRoute: (serverId: string) => `/hosts/${serverId}/usage`,
   buildSettingsRoute: () => "/settings",
@@ -291,6 +294,19 @@ describe("LeftSidebar", () => {
     });
   });
 
+  it("groups automation tools and keeps the inbox and recent sessions visible", async () => {
+    await act(async () => {
+      root?.render(<LeftSidebar />);
+    });
+    expect(container?.textContent).toContain("Inbox");
+    expect(container?.textContent).toContain("Recent sessions");
+    expect(container?.textContent).toContain("Automation");
+    const projects = container?.querySelector<HTMLElement>('[data-testid="sidebar-projects"]');
+    expect(projects).toBeTruthy();
+    await act(async () => projects?.click());
+    expect(router.push).toHaveBeenCalledWith("/hosts/srv/open-project");
+  });
+
   it("renders the Usage entry and navigates to the active host's usage route", async () => {
     await act(async () => {
       root?.render(<LeftSidebar />);
@@ -298,7 +314,7 @@ describe("LeftSidebar", () => {
 
     const usageEntry = container?.querySelector('[data-testid="sidebar-usage"]');
     expect(usageEntry).not.toBeNull();
-    expect(usageEntry?.textContent).toContain("Usage");
+    expect(usageEntry?.getAttribute("aria-label")).toBe("Usage");
 
     await act(async () => {
       (usageEntry as HTMLElement).click();

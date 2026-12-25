@@ -28,16 +28,21 @@ function matchPromptArgAgent(token: string): boolean {
   });
 }
 
+export function supportsInitialPrompt(command: string): boolean {
+  const token = command.trim();
+  return !/\s/.test(token) && matchPromptArgAgent(token);
+}
+
 export function buildAgentLaunchCommand(input: {
   launchCmd: string;
   filePath: string;
+  prompt?: string | null;
 }): string {
-  const trimmed = input.launchCmd.trim();
   // Commands carrying args/subcommands (e.g. "claude --resume x") run verbatim.
-  if (/\s/.test(trimmed) || !matchPromptArgAgent(trimmed)) {
+  if (input.prompt === null || !supportsInitialPrompt(input.launchCmd)) {
     return input.launchCmd;
   }
-  return `${input.launchCmd} ${shellQuoteSingle(buildFilePrompt(input.filePath))}`;
+  return `${input.launchCmd} ${shellQuoteSingle(input.prompt ?? buildFilePrompt(input.filePath))}`;
 }
 
 export function buildTmuxSessionName(agentName: string, now: number): string {

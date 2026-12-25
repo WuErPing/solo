@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Web and Android** — Inbox groups agents by attention state across hosts or on one host. Compact screens link Projects, Inbox, Recent and Tmux. The web command center finds pending approvals, open tabs, projects and tmux sessions.
+- **App** — Markdown previews offer an editable draft or a reviewed tmux launch. On Android, copy a passage from the file to quote it in a chat draft. Completed turns link to workspace changes or files and flag unverified tests.
+- **Android and daemon** — Separate approval, error and completion channels, a local test alert and opt-in completion previews per device. Reconnect each updated host to apply the preference.
+
+### Changed
+
+- **App** — Saved hosts offer retry and switching. Desktop tabs scroll, the explorer can overlay narrow workspaces and split diffs depend on the measured pane width.
+- **App** — Schedule and Loop forms offer recent workspaces and a summary before submission. Schedules preview up to three local run times. Loops expose the permission mode and require confirmation before delegating unattended access to the host.
+- **App and daemon** — Approval links target the host, agent and request when available. The app waits for confirmation and can check unresolved requests. The daemon serializes competing replies to the same request.
+
+### Fixed
+
+- **Tmux** — Restore unsent drafts by pane identity, check the live target before sending and require manual review after a lost delivery receipt.
+- **Automation** — Preserve Loop draft fields across layout changes, keep template and run IDs distinct, and handle fractional UTC offsets and weekday rollover for schedule presets.
+
 ## [0.19.0] - 2026-11-18
 
 ### Added

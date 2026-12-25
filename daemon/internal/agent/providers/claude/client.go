@@ -805,18 +805,15 @@ func (t *claudeTranslator) translatePermissionRequest(msg sdkMessage, now time.T
 	// Register pending permission with the session's permission manager
 	t.session.permissions.Register(requestID)
 
-	// Build structured detail (matches OpenCode's permission detail format)
-	detail := map[string]interface{}{"type": "unknown"}
+	// A provider tool name is not a protocol tool-detail discriminator.
 	toolName := msg.ToolName
 	input := map[string]interface{}{}
 
 	if toolName != "" {
-		detail = map[string]interface{}{"type": toolName}
 		input["tool"] = toolName
 	}
 	if msg.Description != "" {
 		input["description"] = msg.Description
-		detail["description"] = msg.Description
 	}
 	if msg.Summary != "" {
 		input["summary"] = msg.Summary
@@ -830,13 +827,13 @@ func (t *claudeTranslator) translatePermissionRequest(msg sdkMessage, now time.T
 	}
 
 	request := protocol.PermissionRequest{
-		ID:       requestID,
-		Provider: claudeProviderName,
-		Name:     toolName,
-		Kind:     "tool",
-		Title:    base.HumanReadablePermission(toolName),
-		Input:    input,
-		Detail:   detail,
+		ID:          requestID,
+		Provider:    claudeProviderName,
+		Name:        toolName,
+		Kind:        "tool",
+		Title:       base.HumanReadablePermission(toolName),
+		Input:       input,
+		Description: msg.Description,
 	}
 
 	return streamevents.New(claudeProviderName, now).PermissionRequested(request).Events()

@@ -10,6 +10,8 @@ import {
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Terminal, Monitor, RefreshCw, SquareTerminal, Clock, Plus, Play, X } from "lucide-react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import { WorkbenchNav } from "@/components/workbench-nav";
+import { buildHostTmuxDashboardRoute } from "@/utils/host-routes";
 import { BackHeader } from "@/components/headers/back-header";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
@@ -336,24 +338,24 @@ function CommandHistoryCard({
   );
 }
 
-export function TmuxDashboardScreen() {
+export function TmuxDashboardScreen({ serverId }: { serverId?: string } = {}) {
   return (
     <ErrorBoundary fallbackLabel="Tmux dashboard encountered an error">
-      <TmuxDashboardScreenInner />
+      <TmuxDashboardScreenInner key={serverId} serverId={serverId} />
     </ErrorBoundary>
   );
 }
 
 type DashboardTab = "agents" | "other-panes" | "history";
 
-function TmuxDashboardScreenInner() {
+function TmuxDashboardScreenInner({ serverId }: { serverId?: string }) {
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
   const storeReady = useStoreReady();
   const hosts = useHosts();
   const queryClient = useQueryClient();
   const { agents, otherPanes, commandHistory, isLoading, isInitialLoad, error, refreshAll } =
-    useAggregatedTmuxAgents();
+    useAggregatedTmuxAgents({ serverId });
   const statusLines = useTmuxStatusLines(agents);
   const { createSession, isLoading: isCreating, error: createError } = useTmuxNewSession();
   const { killSession } = useTmuxKillSession();
@@ -378,28 +380,29 @@ function TmuxDashboardScreenInner() {
   );
 
   const handleClearFilter = useCallback(() => {
-    router.replace("/tmux-dashboard" as never);
-  }, []);
+    router.replace(serverId ? buildHostTmuxDashboardRoute(serverId) : "/tmux-dashboard");
+  }, [serverId]);
 
   // Refresh tmux agents on launch so the daemon updates ~/.solo/agent-commands.json.
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
 
-  const firstConnectedServerId = useMemo(() => {
-    return hosts.length > 0 ? hosts[0].serverId : null;
-  }, [hosts]);
+  const [chosenHost, setChosenHost] = useState<string | null>(null);
+  const currentHost = hosts.find((host) => host.serverId === (serverId ?? chosenHost));
+  const targetServerId = currentHost?.serverId ?? (!serverId && hosts.length === 1 ? hosts[0].serverId : null);
+  const canCreate = serverId ? Boolean(currentHost) : hosts.length > 0;
 
   const handleCreateSession = useCallback(async () => {
-    if (!firstConnectedServerId || !newSessionName.trim()) return;
+    if (!targetServerId || !newSessionName.trim()) return;
     const name = newSessionName.trim();
-    const sessionName = await createSession(firstConnectedServerId, { name });
+    const sessionName = await createSession(targetServerId, { name });
     if (sessionName) {
       setShowNewSessionInput(false);
       setNewSessionName("");
       refreshAll();
     }
-  }, [firstConnectedServerId, newSessionName, createSession, refreshAll]);
+  }, [targetServerId, newSessionName, createSession, refreshAll]);
 
   const nameGroups = useMemo(() => {
     const map = new Map<string, number>();
@@ -535,10 +538,12 @@ function TmuxDashboardScreenInner() {
     <View style={styles.container}>
       <BackHeader
         title="Tmux"
-        onBack={() => router.navigate("/")}
+        titleAccessory={<Text style={styles.serverLabel} numberOfLines={1}>
+          {serverId ? currentHost?.label ?? serverId : "All hosts"}
+        </Text>}
         rightContent={
           <View style={styles.headerRightRow}>
-            {firstConnectedServerId ? (
+            {canCreate ? (
               <Pressable
                 style={[styles.headerButton, { backgroundColor: theme.colors.primary }]}
                 onPress={() => setShowNewSessionInput((prev) => !prev)}
@@ -567,6 +572,24 @@ function TmuxDashboardScreenInner() {
         </View>
       ) : null}
 
+      {showNewSessionInput && !serverId && hosts.length > 1 ? (
+        <ScrollView horizontal style={styles.hostPicker}>
+          {hosts.map((host) => (
+            <Pressable
+              key={host.serverId}
+              accessibilityRole="button"
+              accessibilityState={{ selected: targetServerId === host.serverId }}
+              style={styles.headerButton}
+              onPress={() => setChosenHost(host.serverId)}
+            >
+              <Text style={{ color: targetServerId === host.serverId ? theme.colors.primary : theme.colors.foregroundMuted }}>
+                {host.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+
       {showNewSessionInput ? (
         <View style={[styles.newSessionRow, { backgroundColor: theme.colors.surface0 }]}>
           <TextInput
@@ -581,7 +604,7 @@ function TmuxDashboardScreenInner() {
           <Pressable
             style={[styles.newSessionButton, { backgroundColor: theme.colors.primary }]}
             onPress={handleCreateSession}
-            disabled={isCreating || !newSessionName.trim()}
+            disabled={!targetServerId || isCreating || !newSessionName.trim()}
           >
             <Text style={[styles.newSessionButtonText, { color: theme.colors.background }]}>
               {isCreating ? "..." : "Create"}
@@ -607,7 +630,7 @@ function TmuxDashboardScreenInner() {
         <View style={styles.centerContent}>
           <Text style={styles.errorText}>{error}</Text>
           <View style={styles.emptyActionsRow}>
-            {firstConnectedServerId ? (
+            {canCreate ? (
               <Pressable
                 style={[styles.refreshButton, { backgroundColor: theme.colors.primary }]}
                 onPress={() => setShowNewSessionInput(true)}
@@ -633,7 +656,7 @@ function TmuxDashboardScreenInner() {
             Open a tmux session to see panes here.
           </Text>
           <View style={styles.emptyActionsRow}>
-            {firstConnectedServerId ? (
+            {canCreate ? (
               <Pressable
                 style={[styles.refreshButton, { backgroundColor: theme.colors.primary }]}
                 onPress={() => setShowNewSessionInput(true)}
@@ -834,6 +857,7 @@ function TmuxDashboardScreenInner() {
           )}
         </ScrollView>
       )}
+      {serverId ? <WorkbenchNav serverId={serverId} current="Tmux" /> : null}
     </View>
   );
 }
@@ -1117,6 +1141,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 8,
   },
+  hostPicker: { maxHeight: 48, flexGrow: 0, paddingHorizontal: 12 },
   headerButton: {
     flexDirection: "row",
     alignItems: "center",

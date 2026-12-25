@@ -1,6 +1,7 @@
+import { nextRuns } from "@/utils/schedule-preview";
 import { useCallback, useMemo, useState } from "react";
 import {
-  View,
+  Pressable, View,
   Text,
   ScrollView,
 } from "react-native";
@@ -15,7 +16,7 @@ import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule
 import { useScheduleInspect } from "@/hooks/use-schedule-inspect";
 import { buildHostSchedulesRoute } from "@/utils/host-routes";
 import { cronFromUTC, describeCron, detectTimezone } from "@/utils/cron-timezone";
-import type { ScheduleCadence, ScheduleRun, ScheduleStatus } from "@server/server/schedule/types";
+import type { ScheduleCadence, ScheduleRun, ScheduleStatus, StoredSchedule } from "@server/server/schedule/types";
 
 export function ScheduleDetailScreen({
   serverId,
@@ -70,9 +71,8 @@ function formatDuration(startedAt: string, endedAt: string | null): string {
   return `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`;
 }
 
-function formatTimestamp(iso: string): string {
+function formatTimestamp(iso: string, tz = detectTimezone()): string {
   const date = new Date(iso);
-  const tz = detectTimezone();
   if (tz && tz !== "UTC") {
     return date.toLocaleString("zh-CN", {
       timeZone: tz,
@@ -155,6 +155,17 @@ function RunCard({ run }: { run: ScheduleRun }) {
   );
 }
 
+function upcomingTimes(schedule: StoredSchedule) {
+  const first = schedule.nextRunAt;
+  if (!first || schedule.status !== "active") return [];
+  if (schedule.expiresAt && Date.parse(first) >= Date.parse(schedule.expiresAt)) return [];
+  const remaining = schedule.maxRuns == null ? 3 : schedule.maxRuns - schedule.runs.length;
+  if (remaining <= 0) return [];
+  const dates = nextRuns(schedule.cadence, new Date(first), Math.min(2, remaining - 1),
+    schedule.expiresAt ?? undefined);
+  return [first, ...dates.map((date) => date.toISOString())];
+}
+
 function ScheduleDetailScreenContent({
   serverId,
   scheduleId,
@@ -164,6 +175,7 @@ function ScheduleDetailScreenContent({
 }) {
   const { theme } = useUnistyles();
   const { schedule, isLoading, error } = useScheduleInspect({ serverId, scheduleId });
+  const [showUTC, setShowUTC] = useState(false);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const handleBack = useCallback(() => {
@@ -243,6 +255,7 @@ function ScheduleDetailScreenContent({
 
   const name = schedule.name ?? "Untitled";
   const cadenceInfo = formatCadence(schedule.cadence);
+  const upcoming = upcomingTimes(schedule);
 
   return (
     <View style={styles.container}>
@@ -278,17 +291,19 @@ function ScheduleDetailScreenContent({
               </View>
             ) : null}
             {cadenceInfo.raw ? (
-              <View style={styles.rawCronBox}>
-                <Text style={styles.rawCronLabel}>原始表达式 (UTC)</Text>
-                <Text style={styles.rawCronValue}>{cadenceInfo.raw}</Text>
-              </View>
+              <Pressable accessibilityRole="button" style={styles.rawCronBox} onPress={() => setShowUTC(!showUTC)}>
+                <Text style={styles.rawCronLabel}>{showUTC ? "Hide UTC expression" : "Show UTC expression"}</Text>
+                {showUTC && <Text style={styles.rawCronValue}>{cadenceInfo.raw}</Text>}
+              </Pressable>
             ) : null}
           </View>
 
-          {schedule.nextRunAt ? (
+          {upcoming.length > 0 ? (
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Next run</Text>
-              <Text style={styles.detailValue}>{formatTimestamp(schedule.nextRunAt)}</Text>
+              {upcoming.map((date) => (
+                <Text key={date} style={styles.detailValue}>{formatTimestamp(date, cadenceInfo.timezone)}</Text>
+              ))}
             </View>
           ) : null}
 

@@ -41,5 +41,5 @@ export function buildNotificationRoute(data: NotificationData): NotificationRout
   if (serverId) {
     return buildHostRootRoute(serverId);
   }
-  return "/" as const;
+  return "/dashboard" as const;
 }

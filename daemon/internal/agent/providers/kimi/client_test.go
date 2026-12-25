@@ -425,6 +425,9 @@ func TestKimiWireTranslator_EmitsStreamEvents(t *testing.T) {
 				if !ok {
 					t.Fatalf("expected PermissionRequestedStreamEvent, got %T", evt.Event)
 				}
+				if pr.Request.Detail != nil || pr.Request.Description != "write main.py" {
+					t.Errorf("untyped tool must use plain description and input, got %+v", pr.Request)
+				}
 				if pr.Provider != "kimi" {
 					t.Errorf("provider = %q, want kimi", pr.Provider)
 				}

@@ -68,7 +68,11 @@ export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutation
       }
       return payload.loop;
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (record, variables) => {
+      void queryClient.invalidateQueries({ queryKey: loopTemplatesQueryKey(serverId) });
+      void queryClient.invalidateQueries({
+        queryKey: loopTemplateDetailQueryKey(serverId, record.templateID || variables.loopId),
+      });
       void queryClient.invalidateQueries({
         queryKey: loopsQueryKey(serverId),
         refetchType: "all",
@@ -92,6 +96,8 @@ export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutation
       return payload.id;
     },
     onSuccess: async () => {
+      void queryClient.invalidateQueries({ queryKey: loopTemplatesQueryKey(serverId) });
+      void queryClient.invalidateQueries({ queryKey: ["loop-template-detail", serverId] });
       await queryClient.invalidateQueries({
         queryKey: loopsQueryKey(serverId),
         refetchType: "all",

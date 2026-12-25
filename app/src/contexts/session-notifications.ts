@@ -62,9 +62,6 @@ export function createNotifyAgentAttention(deps: NotifyAttentionDeps) {
     const appState = deps.appStateRef.current;
     const session = deps.getSessionState();
     const attentionFocusedAgentId = session?.focusedAgentId ?? null;
-    if (params.reason === "error") {
-      return;
-    }
     const isActivelyVisible = deps.isAppActivelyVisible(appState);
     const isAwayFromAgent = !isActivelyVisible || attentionFocusedAgentId !== params.agentId;
     if (!isAwayFromAgent) {

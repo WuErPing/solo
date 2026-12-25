@@ -48,6 +48,13 @@ describe("withLiveTmuxClient", () => {
     vi.restoreAllMocks();
   });
 
+  it("never replays a write after a lost response", async () => {
+    mockStore.getClient.mockReturnValue(makeFakeClient());
+    const op = vi.fn().mockRejectedValue(new Error("disposed"));
+    await expect(withLiveTmuxClient("s", op, { retry: false })).rejects.toThrow("disposed");
+    expect(op).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards the result on first success", async () => {
     const client = makeFakeClient();
     mockStore.getClient.mockReturnValue(client as unknown as DaemonClient);

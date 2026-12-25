@@ -9,6 +9,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { ChevronUp, MoreHorizontal } from "lucide-react-native";
 import { useTmuxKeyBarStore } from "@/stores/tmux-keybar-store";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { parseContextOptions } from "@/utils/tmux-option-parser";
 
 export interface TmuxKeyBarExtraButton {
@@ -32,8 +33,8 @@ export interface TmuxKeyBarProps {
 
 const ANIMATION_DURATION = 220;
 const ANIMATION_EASING = Easing.bezier(0.25, 0.1, 0.25, 1);
-const EXPANDED_ROW_HEIGHT = 40;
-const CONTEXT_STRIP_HEIGHT = 36;
+const EXPANDED_ROW_HEIGHT = 56;
+const CONTEXT_STRIP_HEIGHT = 56;
 
 const PRIMARY_KEYS: { label: string; key: string }[] = [
   { label: "↑", key: "Up" },
@@ -43,8 +44,8 @@ const PRIMARY_KEYS: { label: string; key: string }[] = [
 const ACTION_KEYS: { label: string; key: string }[] = [
   { label: "Enter", key: "Enter" },
   { label: "Esc", key: "Escape" },
-  { label: "^C", key: "C-c" },
   { label: "⇥", key: "Tab" },
+  { label: "^C", key: "C-c" },
 ];
 
 const EXPANDED_KEYS: { label: string; key: string }[] = [
@@ -65,10 +66,26 @@ const AGENT_COMMAND_KEYS: { label: string; command: string }[] = [
   { label: "Cost", command: "/cost" },
 ];
 
+function keyLabel(key: string) {
+  if (key === "C-c") return "Interrupt (Ctrl+C)";
+  if (key === "BTab") return "Shift+Tab";
+  return key;
+}
+
 export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, content, extraButtons, testIDPrefix = "tmux" }: TmuxKeyBarProps) {
   const { theme } = useUnistyles();
   const expanded = useTmuxKeyBarStore((s) => s.expanded);
   const toggleExpanded = useTmuxKeyBarStore((s) => s.toggleExpanded);
+
+  async function sendCommand(command: string) {
+    if (command === "/clear" && !await confirmDialog({
+      title: "Clear conversation?",
+      message: "This sends /clear to the current pane.",
+      confirmLabel: "Clear",
+      destructive: true,
+    })) return;
+    onSendCommand?.(command);
+  }
 
   const contextOptions = useMemo(() => parseContextOptions(content), [content]);
   const stripVisible = contextOptions.length > 0;
@@ -116,12 +133,15 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
       <Animated.View style={stripStyle}>
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.stripContent}
         >
           {contextOptions.map((option) => (
             <Pressable
               key={option.digit}
+              accessibilityRole="button"
+              accessibilityLabel={option.digit + " " + option.label}
               testID={`${testIDPrefix}-option-${option.digit}`}
               onPress={() => onSendKey(option.digit)}
               android_ripple={{ color: theme.colors.surface2 }}
@@ -147,15 +167,22 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
         </ScrollView>
       </Animated.View>
 
-      <Animated.View style={expandedRowStyle}>
+      <Animated.View
+        style={expandedRowStyle}
+        accessibilityElementsHidden={!expanded}
+        importantForAccessibility={expanded ? "auto" : "no-hide-descendants"}
+      >
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={[styles.expandedRowContent, { backgroundColor: theme.colors.surface0 }]}
         >
           {expandedKeys.map(({ label, key }) => (
             <React.Fragment key={key}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={keyLabel(key)}
                 testID={`${testIDPrefix}-key-${key}`}
                 onPress={() => onSendKey(key)}
                 android_ripple={{ color: theme.colors.surface2 }}
@@ -173,6 +200,8 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
               </Pressable>
               {key === "Right" && onRequestSlashMenu && (
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={"Slash commands"}
                   testID={`${testIDPrefix}-slash-menu`}
                   onPress={onRequestSlashMenu}
                   android_ripple={{ color: theme.colors.surface2 }}
@@ -198,18 +227,20 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
               {AGENT_COMMAND_KEYS.map(({ label, command }) => (
                 <Pressable
                   key={command}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
                   testID={`${testIDPrefix}-cmd-${command.slice(1)}`}
-                  onPress={() => onSendCommand(command)}
+                  onPress={() => void sendCommand(command)}
                   android_ripple={{ color: theme.colors.surface2 }}
                   style={({ pressed }) => [
                     styles.expandedKeyButton,
                     {
                       backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
-                      borderColor: theme.colors.primary,
+                      borderColor: command === "/clear" ? theme.colors.destructive : theme.colors.primary,
                     },
                   ]}
                 >
-                  <Text style={[styles.expandedKeyLabel, { color: theme.colors.primary }]}>
+                  <Text style={[styles.expandedKeyLabel, { color: command === "/clear" ? theme.colors.destructive : theme.colors.primary }]}>
                     {label}
                   </Text>
                 </Pressable>
@@ -219,14 +250,12 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
         </ScrollView>
       </Animated.View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.primaryRow}
-      >
+      <View style={styles.primaryRow}>
         {PRIMARY_KEYS.map(({ label, key }) => (
           <Pressable
             key={key}
+            accessibilityRole="button"
+            accessibilityLabel={keyLabel(key)}
             testID={`${testIDPrefix}-key-${key}`}
             onPress={() => onSendKey(key)}
             android_ripple={{ color: theme.colors.surface2 }}
@@ -246,31 +275,64 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
 
         <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
 
-        {ACTION_KEYS.map(({ label, key }) => {
-          if (key === "Enter") {
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.actionRow}
+        >
+          {ACTION_KEYS.map(({ label, key }) => {
+            if (key === "Enter") {
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={keyLabel(key)}
+                  testID={`${testIDPrefix}-key-${key}`}
+                  onPress={() => onSendKey(key)}
+                  android_ripple={{ color: theme.colors.surface2 }}
+                  style={({ pressed }) => [
+                    styles.primaryKeyButton,
+                    styles.enterKeyButton,
+                    { backgroundColor: theme.colors.primary },
+                    pressed ? { opacity: 0.85 } : null,
+                  ]}
+                >
+                  <Text style={[styles.primaryKeyLabel, { color: theme.colors.background }]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            }
+            if (key === "C-c") {
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={keyLabel(key)}
+                  testID={`${testIDPrefix}-key-${key}`}
+                  onPress={() => onSendKey(key)}
+                  android_ripple={{ color: theme.colors.surface2 }}
+                  style={({ pressed }) => [
+                    styles.primaryKeyButton,
+                    {
+                      backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
+                      marginLeft: 12,
+                      borderColor: theme.colors.destructive,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.primaryKeyLabel, { color: theme.colors.destructive }]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            }
             return (
               <Pressable
                 key={key}
-                testID={`${testIDPrefix}-key-${key}`}
-                onPress={() => onSendKey(key)}
-                android_ripple={{ color: theme.colors.surface2 }}
-                style={({ pressed }) => [
-                  styles.primaryKeyButton,
-                  styles.enterKeyButton,
-                  { backgroundColor: theme.colors.primary },
-                  pressed ? { opacity: 0.85 } : null,
-                ]}
-              >
-                <Text style={[styles.primaryKeyLabel, { color: theme.colors.background }]}>
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          }
-          if (key === "C-c") {
-            return (
-              <Pressable
-                key={key}
+                accessibilityRole="button"
+                accessibilityLabel={keyLabel(key)}
                 testID={`${testIDPrefix}-key-${key}`}
                 onPress={() => onSendKey(key)}
                 android_ripple={{ color: theme.colors.surface2 }}
@@ -282,84 +344,70 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
                   },
                 ]}
               >
-                <Text style={[styles.primaryKeyLabel, { color: theme.colors.destructive }]}>
+                <Text style={[styles.primaryKeyLabel, { color: theme.colors.foreground }]}>
                   {label}
                 </Text>
               </Pressable>
             );
-          }
-          return (
-            <Pressable
-              key={key}
-              testID={`${testIDPrefix}-key-${key}`}
-              onPress={() => onSendKey(key)}
-              android_ripple={{ color: theme.colors.surface2 }}
-              style={({ pressed }) => [
-                styles.primaryKeyButton,
-                {
-                  backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
-                  borderColor: theme.colors.border,
-                },
-              ]}
-            >
-              <Text style={[styles.primaryKeyLabel, { color: theme.colors.foreground }]}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
+          })}
 
-        <View style={styles.primaryRowSpacer} />
+          <View style={styles.primaryRowSpacer} />
 
-        {extraButtons?.map((button) => {
-          const Icon = button.icon;
-          const isActive = button.variant === "active";
-          return (
-            <Pressable
-              key={button.key}
-              testID={button.testID}
-              onPress={button.onPress}
-              disabled={button.disabled}
-              android_ripple={{ color: theme.colors.surface2 }}
-              style={({ pressed }) => [
-                styles.primaryKeyButton,
-                {
-                  backgroundColor: isActive
-                    ? theme.colors.primary
-                    : pressed
-                      ? theme.colors.surface2
-                      : theme.colors.surface1,
-                  borderColor: theme.colors.border,
-                },
-                button.disabled ? { opacity: 0.4 } : null,
-              ]}
-            >
-              {Icon ? (
-                <Icon
-                  size={14}
-                  color={isActive ? theme.colors.background : theme.colors.foreground}
-                />
-              ) : (
-                <Text
-                  style={[
-                    styles.primaryKeyLabel,
-                    {
-                      color: isActive
-                        ? theme.colors.background
-                        : button.key === "refresh"
-                          ? theme.colors.primary
-                          : theme.colors.foreground,
-                    },
-                  ]}
-                >
-                  {button.label}
-                </Text>
-              )}
-            </Pressable>
-          );
-        })}
+          {extraButtons?.map((button) => {
+            const Icon = button.icon;
+            const isActive = button.variant === "active";
+            return (
+              <Pressable
+                key={button.key}
+                accessibilityRole="button"
+                accessibilityLabel={button.label ?? button.key}
+                testID={button.testID}
+                onPress={button.onPress}
+                disabled={button.disabled}
+                android_ripple={{ color: theme.colors.surface2 }}
+                style={({ pressed }) => [
+                  styles.primaryKeyButton,
+                  {
+                    backgroundColor: isActive
+                      ? theme.colors.primary
+                      : pressed
+                        ? theme.colors.surface2
+                        : theme.colors.surface1,
+                    borderColor: theme.colors.border,
+                  },
+                  button.disabled ? { opacity: 0.4 } : null,
+                ]}
+              >
+                {Icon ? (
+                  <Icon
+                    size={14}
+                    color={isActive ? theme.colors.background : theme.colors.foreground}
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.primaryKeyLabel,
+                      {
+                        color: isActive
+                          ? theme.colors.background
+                          : button.key === "refresh"
+                            ? theme.colors.primary
+                            : theme.colors.foreground,
+                      },
+                    ]}
+                  >
+                    {button.label}
+                  </Text>
+                )}
+              </Pressable>
+            );
+          })}
 
+        </ScrollView>
         <Pressable
+          accessibilityState={{ expanded }}
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? "Collapse keys" : "More keys"}
           testID={`${testIDPrefix}-expand-toggle`}
           onPress={toggleExpanded}
           android_ripple={{ color: theme.colors.surface2 }}
@@ -379,7 +427,7 @@ export function TmuxKeyBar({ onSendKey, onSendCommand, onRequestSlashMenu, conte
             )}
           </Animated.View>
         </Pressable>
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -397,6 +445,7 @@ const styles = StyleSheet.create((theme) => ({
     height: CONTEXT_STRIP_HEIGHT,
   },
   optionChip: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -432,7 +481,8 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    minWidth: 34,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -446,11 +496,13 @@ const styles = StyleSheet.create((theme) => ({
     marginVertical: 6,
     marginHorizontal: 2,
   },
-  primaryRow: {
-    // flexGrow lets primaryRowSpacer push the trailing buttons to the right
-    // edge when the row fits, while the horizontal ScrollView keeps every key
-    // reachable on narrow screens (the fixed row used to clip them).
+  actionRow: {
     flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  primaryRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -462,8 +514,8 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    minWidth: 36,
-    height: 32,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
   },

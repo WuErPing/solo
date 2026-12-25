@@ -22,6 +22,7 @@ const VALID_THEMES = new Set<string>([...Object.keys(THEME_TO_UNISTYLES), "auto"
 const VALID_TERMINAL_THEMES = new Set<string>(TERMINAL_THEME_IDS);
 
 export interface AppSettings {
+  showNotificationPreviews?: boolean;
   theme: ThemeName | "auto";
   sendBehavior: SendBehavior;
   terminalTheme: TerminalThemeId;
@@ -234,6 +235,9 @@ function pickAppSettings(stored: Partial<AppSettings>): Partial<AppSettings> {
   }
   if (typeof stored.terminalTheme === "string" && VALID_TERMINAL_THEMES.has(stored.terminalTheme)) {
     result.terminalTheme = stored.terminalTheme;
+  }
+  if (typeof stored.showNotificationPreviews === "boolean") {
+    result.showNotificationPreviews = stored.showNotificationPreviews;
   }
   if (typeof stored.filePreviewPageButtons === "boolean") {
     result.filePreviewPageButtons = stored.filePreviewPageButtons;

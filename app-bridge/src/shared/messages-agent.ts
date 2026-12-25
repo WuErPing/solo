@@ -375,6 +375,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
         data: z.object({
           serverId: z.string(),
           agentId: z.string(),
+          requestId: z.string().optional(),
           reason: z.enum(["finished", "error", "permission"]),
         }),
       })

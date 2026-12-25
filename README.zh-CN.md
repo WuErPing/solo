@@ -252,6 +252,14 @@ solo/
 
 ---
 
+## 在 Web 和 Android 之间继续工作
+
+- **连接主机**。在主机运行 `solo-cli daemon pair`，用 Android 扫码或粘贴配对链接。已通过 Solo Relay 配对的手机也能为浏览器扫码登录。已保存的主机离线时，可以重试或切换主机。
+- **找到待办**。打开 **Inbox** 查看待输入、失败、运行中和有新回复的代理。窄屏底栏可切换 **Projects、Inbox、Recent、Tmux**。Web 端按 **Cmd/Ctrl + K** 可查找待审批请求、代理、已打开的标签页、项目和 tmux 会话。空间不足时，文件浏览器会浮在工作区上方，左右对照视图按 Diff 面板的实际宽度启用。
+- **审批和复核**。核对主机和请求后再授权。未收到确认时，重连后先点 **Check status**。代理完成后可点 **Review changes** 查看工作区变更，其中可能包含你自己的修改，测试结果需要另行确认。
+- **引用 Markdown**。点 **Draft** 打开可编辑的消息草稿。Android 上也可以点 **Select text**，长按复制原文后引用到最近的对话或新草稿。点 **Start in tmux…** 可预览主机、目录和命令。默认 **Reference** 模式在确认后启动 CLI，文本保留为未发送草稿。Claude 和 Codex 还支持 **Analyze** 和 **Follow instructions**，这两种模式会在确认时发送提示词。
+- **管理 Android 通知**。在 **Settings → General → Notifications** 管理通知。完成消息预览默认关闭，需更新各主机的守护进程并重新连接才能应用偏好。**Send test** 只测试本机审批通道。详见[推送通知与审批](docs/architecture/push-notifications.md)。
+
 ## Tmux 仪表板
 
 应用内置 Tmux 仪表板，可自动检测在 tmux 会话中运行的 AI 代理，并提供交互式控制。
@@ -266,12 +274,13 @@ solo/
 
 ### 功能
 
-- **新建会话** — 直接从仪表板创建新的 tmux 会话，支持可选的工作目录和命令
+- **新建会话** — 在仪表板输入会话名。通过 Markdown 启动时还会传入工作区目录和已核对的命令。
 - **代理卡片** — 按代理名称分组，显示会话徽章（会话名、窗口、窗格），点击可筛选
 - **非代理窗格显示** — 浏览和交互非代理 tmux 窗格（shell、编辑器等），按命令分组
 - **命令历史** — 跟踪和显示发送给编程代理的最近命令，支持删除过期条目
 - **会话管理** — 关闭（kill）tmux 会话，代理/窗格卡片带确认对话框
-- **窗格内容捕获** — 实时终端视图（最近 500 行），每 5 秒自动刷新
+- **窗格内容捕获** — 上滑查看历史，返回底部继续跟踪新输出
+- **草稿恢复** — 未发送的文本按主机、会话和窗格分别保存。看到 **Delivery unknown** 时，先检查窗格再点 **I checked**，Solo 不会自动重发命令。详见[恢复行为与存储范围](docs/architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow)。
 - **终端主题** — 可配置的颜色主题（系统、深色、浅色、Bash、自动）用于窗格渲染
 - **交互式控制** — 发送文本命令（带 Enter），或使用快捷操作按钮：
   - 方向键（↑↓←→）用于 TUI 菜单导航
@@ -299,8 +308,8 @@ Solo 内置时区感知的 cron 调度系统，用于运行 AI 代理的自动�
 
 - **时区感知 cron** — 用户以本地时区输入计划；表达式以 UTC 存储并直接在 UTC 中求值，避免双重转换 bug
 - **友好的界面** — 创建、编辑、列出和查看定时任务，支持频率预设、时间输入和时区显示
-- **可读描述** — 以友好文本展示执行频率（如 "每日 00:25"），同时显示原始 UTC 表达式
-- **代理定向** — 将计划分配给现有代理，或为每次运行创建新代理
+- **执行预览** — 选择最近工作区和提供商，核对最多三次预计执行的本地时间。Cron 任务可点 **Show UTC expression** 查看 UTC 表达式。主机按固定 UTC 表达式调度，跨夏令时请重新核对本地时间。
+- **代理定向** — 创建表单选用提供商，协议另支持指定现有代理或新代理模板
 - **执行历史** — 每个定时任务的完整运行记录
 - **自愈** — 守护进程加载时自动修复过期的 `nextRunAt` 值
 - **日程助手** — 在对话面板中用自然语言创建和编辑定时任务（"Ask AI"），由主机配置的 LLM 提供商驱动；所有变更均为提案，经用户明确确认后才会应用
@@ -312,7 +321,7 @@ Solo 内置时区感知的 cron 调度系统，用于运行 AI 代理的自动�
 Solo 内置 LLM 驱动的循环系统，将定时任务进化为自治迭代循环。
 
 - **完整 CRUD** — 从应用或 CLI 创建、查看、更新、运行、停止和删除循环
-- **循环模板** — 可复用的模板 CRUD 用于定义循环配置；实例按模板分组
+- **循环模板** — 创建前可核对工作目录、提供商、权限模式、验证命令和迭代上限。每次运行在模板下生成独立实例。切换屏幕布局时，表单草稿保留在内存中，创建前需重新核对权限。
 - **应用界面** — 侧边栏中专用的循环列表、详情、实例详情和创建页面
 - **CLI 命令** — `solo-cli loop ls|run|status|stop|update|delete`
 - **提供商集成** — 循环使用现有 AI 提供商执行迭代步骤
@@ -394,6 +403,7 @@ Solo 包含一个全面的 CLI (`solo-cli`)，具有以下命令组：
 - [会话记忆持久化](docs/architecture/session-memory-persistence.md)
 - [代理停滞检测](docs/architecture/agent-stall-detection.md)
 - [推送通知](docs/architecture/push-notifications.md)
+- [Android 构建与真机验证](docs/release/mobile-app.md)
 - [日程助手](docs/architecture/schedule-assistant.md)
 - [守护进程看护](docs/architecture/daemon-supervision.md)
 - [部署指南](docs/architecture/deployment.md)

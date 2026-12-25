@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
-	"github.com/WuErPing/solo/daemon/internal/push"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -95,8 +94,7 @@ func (s *Session) handleStreamEvent(evt agent.AgentStreamEvent) {
 		// Enrich notification with assistant message from timeline and compute shouldNotify
 		e.Timestamp = evt.Timestamp.UTC().Format(time.RFC3339)
 		if s.activityTracker != nil {
-			assistantMessage := s.getLastAssistantMessage(evt.AgentID)
-			notification := push.BuildAttentionNotificationWithServerID(evt.AgentID, e.Reason, assistantMessage, s.cfg.ServerID)
+			notification := attentionPayload(s.timelineStore, s.cfg.ServerID, evt.AgentID, e)
 			states := s.activityTracker.GetAllStates()
 			nowMs := time.Now().UnixMilli()
 			plan := ComputeNotificationPlan(states, evt.AgentID, e.Reason, nowMs)
@@ -104,15 +102,10 @@ func (s *Session) handleStreamEvent(evt agent.AgentStreamEvent) {
 			e.Notification = map[string]interface{}{
 				"title": notification.Title,
 				"body":  notification.Body,
-				"data": map[string]interface{}{
-					"agentId":  notification.Data.AgentID,
-					"reason":   notification.Data.Reason,
-					"serverId": notification.Data.ServerID,
-				},
+				"data":  notification.Data,
 			}
-			e.ShouldNotify = plan.InAppRecipientIndex != nil
+			e.ShouldNotify = plan.InAppRecipientIndex != nil && states[*plan.InAppRecipientIndex].SessionID == s.clientID
 		}
-		s.broadcastAgentAttention(evt.AgentID, e.Reason)
 		s.sendAgentStream(evt.AgentID, e, evt.Timestamp, nil, nil)
 		return
 

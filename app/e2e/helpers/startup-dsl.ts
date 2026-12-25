@@ -140,7 +140,7 @@ class StartupAssertions {
 
   async expectsReconnectWelcome(): Promise<this> {
     await expect(this.page.getByTestId("welcome-screen")).toBeVisible({ timeout: 15_000 });
-    await expect(this.page.getByText("Connecting…", { exact: true })).toBeVisible();
+    await expect(this.page.getByTestId("welcome-retry")).toBeVisible();
     await expect(this.page.getByTestId("welcome-open-settings")).toBeVisible();
     await expect(this.page.getByTestId("welcome-direct-connection")).toBeVisible();
     await expect(this.page.getByTestId("welcome-paste-pairing-link")).toBeVisible();
@@ -148,10 +148,13 @@ class StartupAssertions {
     return this;
   }
 
-  async expectsNoSavedHostStatus(input: { label: string }): Promise<this> {
-    await expect(this.page.getByText(input.label, { exact: true })).toHaveCount(0);
-    await expect(this.page.getByText("Connection error", { exact: true })).toHaveCount(0);
-    await expect(this.page.getByText("Offline", { exact: true })).toHaveCount(0);
+  async expectsSavedHostStatus(input: { label: string }): Promise<this> {
+    const card = this.page.getByTestId("welcome-saved-host");
+    await expect(card).toContainText(input.label);
+    await expect(card).toContainText("Direct");
+    await expect(card).toContainText("Offline", {timeout: 15_000});
+    await card.getByTestId("welcome-retry").click();
+    await expect(card).toContainText("Offline", {timeout: 15_000});
     return this;
   }
 

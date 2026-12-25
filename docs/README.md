@@ -2,7 +2,7 @@
 
 > **Purpose**: Persistent context base for Solo development, CI/CD, and architecture decisions.
 > **Organizing principle**: PADD (Product & Architecture Driven Development) — all context as code, co-located with the repo.
-> **Last updated**: 2026-10-12
+> **Last updated**: 2026-12-25
 
 ---
 
@@ -31,7 +31,7 @@ docs/
 │   ├── components.md                      # Component contracts (App·Bridge·Daemon·Relay·CLI·Protocol)
 │   ├── data-flow.md                       # Network topology, WS message flow, E2EE, session lifecycle
 │   ├── deployment.md                      # How to deploy (commands, configs, troubleshooting)
-│   ├── push-notifications.md              # Expo push token chain
+│   ├── push-notifications.md              # Expo delivery, Android channels and approval recovery
 │   ├── schedule-assistant.md              # Chat-based NL schedule assistant
 │   ├── session-memory-persistence.md      # Turn recording & memory layer
 │   ├── agent-stall-detection.md           # Stuck-loop detection & grace fix
@@ -63,6 +63,7 @@ docs/
 │   ├── test-strategy.md                   # TDD rules, pyramid, commands, coverage goals
 │   └── reports/                           # Audit & coverage reports
 │       ├── test-coverage.md
+│       ├── web-android-2026-12-25.md      # Web regression and Android device verification
 │       └── test-quality-audit-2026-07.md
 │
 ├── process/                               ← ── Process facts (PADD §3-4) ──
@@ -126,8 +127,8 @@ System design, component contracts, and runtime behaviour.
 | [Session Memory Persistence](architecture/session-memory-persistence.md) | Design | TurnRecorder, `~/.solo/memory/` layout |
 | [Agent Stall Detection](architecture/agent-stall-detection.md) | Design | Inactivity & repetition detection, grace-period |
 | [Deployment](architecture/deployment.md) | Runbook | Systemd, Docker, Nginx, ports, troubleshooting |
-| [Push Notifications](architecture/push-notifications.md) | Design | Expo push token chain |
-| [Tmux Pane Content Loading](architecture/tmux-pane-content-loading.md) | Design | Agent detection, ANSI capture, push refresh, snapshot diffing |
+| [Push Notifications](architecture/push-notifications.md) | Reference | Presence policy, preview privacy, Android channels and cross-device approvals |
+| [Tmux Pane Content Loading](architecture/tmux-pane-content-loading.md) | Reference | Pane discovery, capture, refresh, draft recovery and delivery receipts |
 | [Schedule Assistant](architecture/schedule-assistant.md) | Design | NL schedule parse, proposal-only safety, `schedule/assist` RPC |
 | [Daemon Supervision](architecture/daemon-supervision.md) | Design | `solo-supervisor` process, exit-code contract, restart/shutdown flow, respawn policy |
 
@@ -157,7 +158,7 @@ Roadmap, feature inventory, and per-feature PRD/specs.
 | Document | Type | Summary |
 |----------|------|---------|
 | [2026 Roadmap](product/roadmap-2026.md) | Roadmap | v3.0 Task-delivery edition: Product/Task domain model, Delivery Loop, three pillars, quarterly plan, KPIs, risks |
-| [Features](product/features.md) | Analysis | Full feature tree + UI component catalogue |
+| [Features](product/features.md) | Reference | Web and Android workflows, Inbox, Markdown, automation and UI components |
 | [Loop Schedule Spec](product/prd/loop-schedule-spec.md) | PRD/Spec | Loop-as-Schedule unification: protocol, daemon, executors, migration |
 | [Provider Hub Design](product/prd/provider-hub-design.md) | PRD/Design | Provider Hub, Local API Proxy, MCP/Skills/Prompts, config exporter |
 | [Product Layer Evolution](product/prd/product-layer-evolution.md) | PRD | Absorb Multica abstractions: Skills, Profiles, unified Task, Board, Inbox, Triggers |
@@ -174,6 +175,7 @@ Six-layer verification strategy and reports (PADD §6).
 |----------|---------|
 | [Verification Strategy](verification/README.md) | Six-layer mapping to Solo tooling |
 | [Test Strategy](verification/test-strategy.md) | TDD rules, pyramid, commands, coverage goals |
+| [Web and Android verification](verification/reports/web-android-2026-12-25.md) | 2026-12-25 regression coverage, APK digest, device results and outstanding checks |
 | [Test Coverage Report](verification/reports/test-coverage.md) | Unified coverage: Go + App + E2E |
 | [Test Quality Audit](verification/reports/test-quality-audit-2026-07.md) | Unit-test quality issues + fix tracking |
 
@@ -234,7 +236,7 @@ How to cut a release — build and deploy per module.
 | [Relay](release/relay.md) | Build + scp/restart, verify, rollback |
 | [Daemon](release/daemon.md) | Build + user-systemd deploy |
 | [CLI](release/cli.md) | Build + binary distribution |
-| [Mobile App](release/mobile-app.md) | EAS profiles, cloud build, store submit |
+| [Mobile App](release/mobile-app.md) | EAS builds, timestamped local Android APK, in-place install and device checks |
 
 ---
 

@@ -125,5 +125,11 @@ setInterval(() => {}, 60_000);
       distanceFromBottom,
       `after clicking ⤓ the view should be at the bottom (scrollTop=${after.scrollTop}, scrollHeight=${after.scrollHeight}, clientHeight=${after.clientHeight})`,
     ).toBeLessThan(50);
+
+    const input = page.getByPlaceholder("Type a command...");
+    await input.fill("unsent text after reload");
+    await page.reload();
+    await expect(input).toHaveValue("unsent text after reload", { timeout: 15000 });
+    await expect(page.getByText("BOTTOM-MARKER")).toBeVisible();
   });
 });

@@ -376,7 +376,8 @@ describe("ScheduleCreateModal", () => {
     ) as HTMLInputElement | null;
     expect(cwdInput?.value).toBe("/work/backend");
 
-    // Cron expression appears in the local/UTC preview row
+    expect(container?.textContent).toContain("Upcoming runs");
+    act(() => { container?.querySelector<HTMLButtonElement>('[data-testid="schedule-utc"]')?.click(); });
     expect(container?.textContent).toContain("30 7 * * *");
 
     // Provider target preselected

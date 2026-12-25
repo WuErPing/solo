@@ -501,6 +501,7 @@ export function WorkspaceDesktopTabsRow({
       actionsReservedWidth: Math.max(0, tabsActionsWidth),
       rowPaddingHorizontal: 0,
       tabGap: 0,
+      minTabWidth: 144,
       maxTabWidth: 200,
       tabIconWidth: 14,
       tabHorizontalPadding: 12,

@@ -263,7 +263,7 @@ export const LoopTemplateGetResponseSchema = z.object({
   payload: z.object({
     requestId: z.string(),
     template: LoopTemplateSummarySchema.nullable(),
-    instances: z.array(LoopListItemSchema),
+    instances: z.array(LoopListItemSchema).nullable().transform((items) => items ?? []),
     latestRecord: LoopRecordSchema.nullable().optional(),
     error: z.string().nullable(),
   }),

@@ -664,6 +664,12 @@ export class HostRuntimeController {
     await this.switchToConnection(input);
   }
 
+  retryConnection(): Promise<void> {
+    // A user request should bypass the automatic probe backoff.
+    this.connectionLastProbedAt.clear();
+    return this.runProbeCycleNow();
+  }
+
   async runProbeCycleNow(): Promise<void> {
     if (this.probeCycleInFlight) {
       return this.probeCycleInFlight;
@@ -777,6 +783,12 @@ export class HostRuntimeController {
             connectionId: nextConnectionId,
             expectedProbeVersion: requestVersion,
           });
+        } else if (
+          this.host.connections.every((c) => probeByConnectionId.get(c.id)?.status === "unavailable")
+        ) {
+          // Boot is over. Keep probing in the background without showing "connecting" forever.
+          this.applyConnectionEvent({ type: "no_connections" });
+          this.updateSnapshot(toSnapshotConnectionPatch(this.connectionMachineState));
         }
         return;
       }
@@ -1479,6 +1491,7 @@ export class HostRuntimeStore {
     this.setHostsAndSync(remaining);
     await this.persistHosts();
     clearHostVersionSnapshot(serverId);
+    void AsyncStorage.removeItem(`solo:last-online:${serverId}`).catch(() => undefined);
   }
 
   async removeConnection(serverId: string, connectionId: string): Promise<void> {
@@ -1731,6 +1744,12 @@ export class HostRuntimeStore {
     this.lastConnectionStatusByServer.set(serverId, snapshot.connectionStatus);
     const didTransitionOnline =
       snapshot.connectionStatus === "online" && previousStatus !== "online";
+    const didDisconnect = previousStatus === "online" && snapshot.connectionStatus !== "online";
+    if (didTransitionOnline || didDisconnect) {
+      void AsyncStorage.setItem(`solo:last-online:${serverId}`, new Date().toISOString()).catch(
+        () => undefined,
+      );
+    }
     if (didTransitionOnline) {
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
     }
@@ -1923,6 +1942,10 @@ export class HostRuntimeStore {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected();
     }
+  }
+
+  retryConnection(serverId: string): Promise<void> {
+    return this.controllers.get(serverId)?.retryConnection() ?? Promise.resolve();
   }
 
   runProbeCycleNow(serverId?: string): Promise<void> {
@@ -2181,4 +2204,8 @@ export function useHostMutations(): HostMutations {
     }),
     [store],
   );
+}
+
+export function readLastOnline(serverId: string): Promise<string | null> {
+  return AsyncStorage.getItem(`solo:last-online:${serverId}`).catch(() => null);
 }

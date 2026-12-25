@@ -8,6 +8,7 @@ export interface WorkspaceTabLayoutInput {
     actionsReservedWidth: number;
     rowPaddingHorizontal: number;
     tabGap: number;
+    minTabWidth?: number;
     maxTabWidth: number;
     tabIconWidth: number;
     tabHorizontalPadding: number;
@@ -61,11 +62,12 @@ export function computeWorkspaceTabLayout(
     input.metrics.tabIconWidth +
     input.metrics.tabHorizontalPadding * 2 +
     input.metrics.closeButtonWidth;
-  const iconOnlyTotalTabsWidth = iconOnlyTabWidth * tabCount;
-  const requiresHorizontalScrollFallback = availableTabsWidth < iconOnlyTotalTabsWidth;
+  const minWidth = Math.max(iconOnlyTabWidth, input.metrics.minTabWidth ?? 0);
+  const minimumTotal = minWidth * tabCount;
+  const requiresHorizontalScrollFallback = availableTabsWidth < minimumTotal;
   const resolvedWidth = requiresHorizontalScrollFallback
-    ? iconOnlyTabWidth
-    : clamp(availableTabsWidth / tabCount, iconOnlyTabWidth, input.metrics.maxTabWidth);
+    ? minWidth
+    : clamp(availableTabsWidth / tabCount, minWidth, input.metrics.maxTabWidth);
   const resolvedWidths = Array.from({ length: tabCount }, () => resolvedWidth);
 
   const roundedWidths = resolvedWidths.map((width) =>

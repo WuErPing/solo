@@ -110,7 +110,7 @@ describe("useTmuxAgentLaunch", () => {
       serverLabel: "Host 1",
     });
     expect(mockRouter.push).toHaveBeenCalledWith("/tmux-pane");
-    expect(useTmuxAgentStore.getState().paneInputSeed).toBe("docs/guide.md");
+    expect(useTmuxAgentStore.getState().paneInputSeed).toBeNull();
     expect(result.current.isLaunching).toBe(false);
   });
 

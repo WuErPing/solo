@@ -20,6 +20,8 @@ export interface TmuxAgentLaunchInput {
   launchCmd: string;
   filePath: string;
   workspaceRoot: string;
+  prompt?: string | null;
+  draft?: string;
 }
 
 export type TmuxAgentLaunchResult = { ok: true } | { ok: false; error: string };
@@ -76,12 +78,15 @@ export function useTmuxAgentLaunch(): {
         const command = buildAgentLaunchCommand({
           launchCmd: input.launchCmd,
           filePath: input.filePath,
+          prompt: input.prompt,
         });
 
         let sessionName: string;
         try {
-          const result = await withLiveTmuxClient(input.serverId, (client) =>
-            client.tmuxNewSession(name, { workingDir: input.workspaceRoot, command }),
+          const result = await withLiveTmuxClient(
+            input.serverId,
+            (client) => client.tmuxNewSession(name, { workingDir: input.workspaceRoot, command }),
+            { retry: false },
           );
           if (result.error || !result.sessionName) {
             return { ok: false, error: result.error ?? "Failed to create tmux session" };
@@ -108,7 +113,9 @@ export function useTmuxAgentLaunch(): {
         }
 
         useTmuxAgentStore.getState().setSelectedAgent(pane);
-        useTmuxAgentStore.getState().setPaneInputSeed(input.filePath);
+        useTmuxAgentStore
+          .getState()
+          .setPaneInputSeed(command === input.launchCmd ? (input.draft ?? input.filePath) : null);
         void queryClient.invalidateQueries({ queryKey: tmuxAgentsQueryKey(input.serverId) });
         router.push("/tmux-pane");
         return { ok: true };

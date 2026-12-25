@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Alert, Linking, Pressable, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -14,6 +14,7 @@ import {
   isPairWebRequestExpired,
   type PairWebRequest,
 } from "@server/shared/pair-web-offer";
+import { PairLinkModal } from "@/components/pair-link-modal";
 import { PairWebConfirmPanel } from "@/components/pair-web-confirm-panel";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { isWeb } from "@/constants/platform";
@@ -142,6 +143,7 @@ export default function PairScanScreen() {
   const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
 
   const [permission, requestPermission] = useCameraPermissions();
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [isPairing, setIsPairing] = useState(false);
   const [pairWebRequest, setPairWebRequest] = useState<PairWebRequest | null>(null);
   const lastScannedRef = useRef<string | null>(null);
@@ -167,7 +169,7 @@ export default function PairScanScreen() {
 
   useEffect(() => {
     if (isWeb) return;
-    if (permission && permission.granted) return;
+    if (permission?.status !== "undetermined") return;
     void requestPermission().catch(() => undefined);
   }, [permission, requestPermission]);
 
@@ -246,8 +248,24 @@ export default function PairScanScreen() {
 
   const handleRouterBack = useCallback(() => router.back(), [router]);
   const handleRequestPermission = useCallback(() => {
-    void requestPermission();
-  }, [requestPermission]);
+    if (permission && !permission.canAskAgain) {
+      void Linking.openSettings().catch(() =>
+        Alert.alert("Open system settings to grant camera access."),
+      );
+      return;
+    }
+    void requestPermission().catch(() => setPasteOpen(true));
+  }, [permission, requestPermission]);
+
+  const openPaste = useCallback(() => setPasteOpen(true), []);
+  const closePaste = useCallback(() => setPasteOpen(false), []);
+  const handleLinkSaved = useCallback(
+    ({ serverId }: { serverId: string }) => {
+      setPasteOpen(false);
+      navigateToPairedHost(serverId);
+    },
+    [navigateToPairedHost],
+  );
 
   const bodyStyle = useMemo(
     () => [styles.body, { paddingBottom: insets.bottom + theme.spacing[6] }],
@@ -297,11 +315,23 @@ export default function PairScanScreen() {
           <View style={styles.permissionCard}>
             <Text style={styles.permissionTitle}>Camera permission</Text>
             <Text style={styles.permissionBody}>
-              Allow camera access to scan the pairing QR code from your daemon.
+              Run solo-cli daemon pair on your computer. Scan the QR code or paste the pairing link
+              below.
             </Text>
             <Pressable style={styles.permissionButton} onPress={handleRequestPermission}>
-              <Text style={styles.permissionButtonText}>Grant permission</Text>
+              <Text style={styles.permissionButtonText}>
+                {permission && !permission.canAskAgain ? "Open settings" : "Grant permission"}
+              </Text>
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.permissionButton}
+              onPress={openPaste}
+              testID="scan-paste-link"
+            >
+              <Text style={styles.permissionButtonText}>Paste pairing link</Text>
+            </Pressable>
+            <PairLinkModal visible={pasteOpen} onClose={closePaste} onSaved={handleLinkSaved} />
           </View>
         ) : (
           <View style={styles.cameraWrap}>
@@ -318,7 +348,13 @@ export default function PairScanScreen() {
                 <View style={CORNER_BL_STYLE} />
                 <View style={CORNER_BR_STYLE} />
               </View>
-              {isPairing ? <Text style={helperTextStyle}>Pairing…</Text> : null}
+              <Text style={helperTextStyle}>
+                {isPairing
+                  ? "Pairing…"
+                  : source === "onboarding"
+                    ? "Scan the QR code from solo-cli daemon pair"
+                    : "Scan a Solo pairing or browser sign-in code"}
+              </Text>
             </View>
           </View>
         )}
