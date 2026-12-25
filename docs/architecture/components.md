@@ -432,8 +432,8 @@ usage/
 └── provider/            # Provider interface, registry, and implementations
     ├── kimi/            # API key — weekly usage, per-window limits
     ├── deepseek/        # API key — remaining balance
-    ├── qoder/           # Org OpenAPI (apiKey) or personal cookie
-    └── xiaomimimo/      # Session cookie — Token Plan usage
+    ├── qoder/           # Local CLI via optional Node SDK, org OpenAPI or personal cookie
+    └── xiaomimimo/      # Token Plan key, MiMo Code or legacy console cookie
 ```
 
 **Config**: `~/.solo/usage.json` (created via `solo-usage init`, mode `0600`). Values support `${VAR}` env and `${file:/path}` file placeholders for rotating secrets. See [Configuration](../configuration.md#usagejson--usagequota-providers).

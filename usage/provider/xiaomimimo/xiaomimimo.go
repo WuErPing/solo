@@ -1,3 +1,4 @@
+// Package xiaomimimo reports Xiaomi MiMo Token Plan usage.
 package xiaomimimo
 
 import (
@@ -24,18 +25,47 @@ func init() {
 }
 
 type Client struct {
+	apiKey   string
 	cookie   string
 	endpoint string
 	http     *http.Client
 }
 
-// New requires the Xiaomi account session cookie (api-platform_ph,
-// api-platform_serviceToken, api-platform_slh, userId) in cfg.Extra["cookie"].
-// Token Plan API keys (tp-xxx) are NOT accepted by these console endpoints.
+// New uses the official Token Plan API for tp- keys and keeps console
+// cookies on their separate legacy endpoints.
 func New(cfg provider.Config) (*Client, error) {
 	cookie := strings.TrimSpace(cfg.Extra["cookie"])
+	key := strings.TrimSpace(cfg.APIKey)
+	switch cfg.Extra["auth"] {
+	case "mimocode":
+		var err error
+		key, err = mimoCodeKey()
+		if err != nil {
+			return nil, err
+		}
+	case "":
+		// Legacy cookie configurations ignored unrelated API keys and
+		// unexpanded environment placeholders.
+		if cookie != "" && !strings.HasPrefix(key, "tp-") {
+			key = ""
+		}
+	default:
+		return nil, fmt.Errorf("xiaomimimo: unknown extra.auth")
+	}
+	if key != "" {
+		if !strings.HasPrefix(key, "tp-") || len(key) == 3 {
+			return nil, fmt.Errorf("xiaomimimo: a Token Plan key (tp-) is required")
+		}
+		if cfg.Endpoint != "" {
+			return nil, fmt.Errorf("xiaomimimo: remove the endpoint override for Token Plan authentication")
+		}
+		return &Client{apiKey: key, http: &http.Client{
+			Timeout:       httpTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}}, nil
+	}
 	if cookie == "" {
-		return nil, fmt.Errorf("xiaomimimo: extra.cookie is required (browser session cookie from platform.xiaomimimo.com; tp- API keys are not supported)")
+		return nil, fmt.Errorf("xiaomimimo: set apiKey (tp-), extra.auth=mimocode, or extra.cookie")
 	}
 	ep := cfg.Endpoint
 	if ep == "" {
@@ -51,6 +81,9 @@ func New(cfg provider.Config) (*Client, error) {
 func (c *Client) Name() string { return "xiaomimimo" }
 
 func (c *Client) Fetch(ctx context.Context) (*provider.Snapshot, error) {
+	if c.apiKey != "" {
+		return c.fetchTokenPlan(ctx)
+	}
 	body, err := c.get(ctx, c.endpoint+"/tokenPlan/usage")
 	if err != nil {
 		return nil, err
@@ -73,14 +106,18 @@ func (c *Client) get(ctx context.Context, url string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Cookie", c.cookie)
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	} else {
+		req.Header.Set("Cookie", c.cookie)
+	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("xiaomimimo: request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -90,8 +127,11 @@ func (c *Client) get(ctx context.Context, url string) (json.RawMessage, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return data, nil
-	case http.StatusUnauthorized:
-		return nil, fmt.Errorf("xiaomimimo: unauthorized (401) — session cookie expired, re-copy it from the browser")
+	case http.StatusUnauthorized, http.StatusForbidden:
+		if c.apiKey != "" {
+			return nil, fmt.Errorf("xiaomimimo: Token Plan access denied (%d), check the tp- key and subscription", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("xiaomimimo: access denied (%d), check the browser session cookie", resp.StatusCode)
 	case http.StatusTooManyRequests:
 		return nil, fmt.Errorf("xiaomimimo: rate limited (429) — retry later")
 	default:

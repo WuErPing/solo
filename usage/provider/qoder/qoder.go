@@ -1,3 +1,4 @@
+// Package qoder reports personal credits and organization resource packages.
 package qoder
 
 import (
@@ -26,6 +27,7 @@ func init() {
 }
 
 type Client struct {
+	localCLI       bool
 	apiKey         string
 	endpoint       string
 	cookie         string
@@ -36,10 +38,18 @@ type Client struct {
 // personalEndpoint is the web console origin used in cookie mode.
 const personalEndpoint = "https://qoder.com"
 
-// New supports two auth modes:
+// New supports three auth modes:
+//   - local CLI mode: extra.auth=qodercli (explicit opt-in)
 //   - personal mode: extra.cookie set (browser session cookie from qoder.com)
 //   - org mode: apiKey + extra.organizationId (teams OpenAPI, org admin only)
 func New(cfg provider.Config) (*Client, error) {
+	switch cfg.Extra["auth"] {
+	case "qodercli":
+		return &Client{localCLI: true}, nil
+	case "":
+	default:
+		return nil, fmt.Errorf("qoder: unknown extra.auth")
+	}
 	c := &Client{http: &http.Client{Timeout: httpTimeout}}
 
 	if cookie := strings.TrimSpace(cfg.Extra["cookie"]); cookie != "" {
@@ -52,7 +62,7 @@ func New(cfg provider.Config) (*Client, error) {
 	}
 
 	if cfg.APIKey == "" {
-		return nil, fmt.Errorf("qoder: apiKey is required (see https://docs.qoder.com/zh/account/teams/openapi/usage), or set extra.cookie for personal accounts")
+		return nil, fmt.Errorf("qoder: set extra.auth=qodercli or extra.cookie for personal accounts, or apiKey and extra.organizationId for teams")
 	}
 	orgID := cfg.Extra["organizationId"]
 	if orgID == "" {
@@ -70,6 +80,9 @@ func New(cfg provider.Config) (*Client, error) {
 func (c *Client) Name() string { return "qoder" }
 
 func (c *Client) Fetch(ctx context.Context) (*provider.Snapshot, error) {
+	if c.localCLI {
+		return fetchCLI(ctx)
+	}
 	if c.cookie != "" {
 		return c.fetchPersonal(ctx)
 	}
@@ -259,7 +272,7 @@ func (c *Client) get(ctx context.Context, url string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qoder: request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {

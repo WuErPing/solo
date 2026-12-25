@@ -130,8 +130,7 @@ func TestFetchExpiredFiltered(t *testing.T) {
 }
 
 func TestFetchPagination(t *testing.T) {
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("nextToken") == "" {
 			w.Write([]byte(`{
 				"resourcePackages": [

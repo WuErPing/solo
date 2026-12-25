@@ -107,7 +107,9 @@ func (u *usageQuotaService) fetch(ctx context.Context) usageQuotaResult {
 		}
 		p, err := usageprovider.Create(name, pcfg)
 		if err != nil {
+			mu.Lock()
 			errs[name] = err.Error()
+			mu.Unlock()
 			continue
 		}
 

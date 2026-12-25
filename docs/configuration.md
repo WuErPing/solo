@@ -105,13 +105,56 @@ Common fields per entry: `enabled` (bool), `apiKey` (string),
 | `kimi` | API key | `apiKey` (`sk-kimi-xxx`), `endpoint` | `endpoint` defaults to `https://api.kimi.com/coding/v1` |
 | `deepseek` | API key | `apiKey` | Platform API key from platform.deepseek.com |
 | `qoder` (org mode) | API key | `apiKey` + `extra.organizationId` | Teams OpenAPI, org admin only — see https://docs.qoder.com/zh/account/teams/openapi/usage |
-| `qoder` (personal mode) | cookie | `extra.cookie` | Browser session cookie from qoder.com; takes precedence over org mode when set |
-| `xiaomimimo` | cookie | `extra.cookie` | Browser session cookie from platform.xiaomimimo.com (`api-platform_ph`, `api-platform_serviceToken`, `api-platform_slh`, `userId`); `tp-` API keys are not supported |
+| `qoder` (personal) | local CLI | `extra.auth` set to `qodercli` | Reads the signed-in CLI account's plan and add-on credits through the Qoder SDK |
+| `qoder` (legacy) | cookie | `extra.cookie` | Browser session from qoder.com, takes precedence over org mode |
+| `xiaomimimo` | Token Plan | `apiKey` | A `tp-` key for the mainland China Token Plan API, e.g. `${MIMO_TOKEN_PLAN_KEY}` |
+| `xiaomimimo` | MiMo Code | `extra.auth` set to `mimocode` | Reuses MiMo Code's Xiaomi Token Plan key |
+| `xiaomimimo` (legacy) | cookie | `extra.cookie` | Browser session from platform.xiaomimimo.com |
 
-Only one `qoder` entry is possible, so the generated template shows the org
-mode; for a personal account replace it with `"extra": {"cookie": "${file:~/.solo/qoder.cookie}"}`.
+### Use local accounts for Usage
 
-### Cookie refresh workflow
+Configure these entries on the **daemon host**. Web and Android receive the
+quota snapshots. Neither client needs a copy of the credentials.
+
+For Qoder, install Node.js 18+ and sign in to `qodercli` as the OS user running
+Solo. Make `node` available on the daemon's PATH. Solo looks for `qodercli` on
+PATH and then in `~/.local/bin`. Install the optional SDK once on macOS or Linux.
+
+```sh
+qodercli status
+npm install --prefix "$HOME/.solo/qoder-sdk" --ignore-scripts --no-save @qoder-ai/qoder-agent-sdk@1.0.63
+```
+
+Replace the two corresponding entries in `~/.solo/usage.json`, keeping any
+other providers. The defaults from `solo-usage init` remain available.
+
+```json
+{
+  "providers": {
+    "qoder": { "enabled": true, "extra": { "auth": "qodercli" } },
+    "xiaomimimo": { "enabled": true, "extra": { "auth": "mimocode" } }
+  }
+}
+```
+
+Verify with `solo-usage fetch --provider qoder,xiaomimimo` or refresh Usage.
+Solo reloads the config on forced refresh and when the 60-second cache expires
+on the next request. An explicit `extra.auth` selects only that source. A login
+failure never silently switches the displayed account.
+
+- Qoder uses the [SDK account quota API](https://docs.qoder.com/zh/cli/sdk/cost-usage)
+  with the local CLI login. It sends no prompt. If the CLI session expires,
+  sign in again. A slow first query can exceed the daemon's 15-second deadline.
+  Retry the refresh after checking `qodercli status`. The standalone CLI allows 30 seconds.
+- Solo reads `xiaomi.key` from MiMo Code's `${XDG_DATA_HOME}/mimocode/auth.json`
+  (default `~/.local/share/mimocode/auth.json`). The next lookup picks up key
+  rotation. To share a key from another client, set `apiKey` to
+  `${MIMO_TOKEN_PLAN_KEY}` or `${file:~/.solo/mimo.key}` and remove `extra.auth`.
+  The [official Token Plan endpoint](https://mimo.mi.com/docs/zh-CN/api/asset/credits-get)
+  requires a `tp-` key. Solo sends it only to `token-plan-cn.xiaomimimo.com`,
+  rejects endpoint overrides and redirects, and uses the API's UTC billing period.
+
+### Legacy cookie refresh workflow
 
 Browser session cookies expire. Keep them in files and reference them with
 `${file:...}` so refreshing is a single command — the new value is picked up on

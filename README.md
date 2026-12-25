@@ -341,7 +341,7 @@ Solo tracks plan usage, quota, and credit balance across your AI coding platform
   - `solo-usage init` — write a starter `~/.solo/usage.json` (mode `0600`; `--print` to preview, `--force` to overwrite)
   - `solo-usage fetch` — query all enabled providers concurrently (`--provider` to filter, `--json` for machine output)
   - `solo-usage providers` — list registered providers
-- **Supported providers** — Kimi (API key), DeepSeek (balance), Qoder (org OpenAPI or personal cookie), Xiaomi MiMo (session cookie)
+- **Supported providers** — Kimi, DeepSeek, Qoder and Xiaomi MiMo. [Reuse a local Qoder login and MiMo Code key](docs/configuration.md#use-local-accounts-for-usage) to check quotas without browser cookies.
 - **In-app dashboards** — the daemon serves cached snapshots (`usage/quota/list`, 60s TTL) to the app's Usage screen, showing per-provider quota, used %, and reset countdown
 - **Rotating secrets** — config values support `${VAR}` env placeholders and `${file:/path}` file placeholders, so expiring session cookies can be refreshed by overwriting a file (`pbpaste > ~/.solo/xiaomimimo.cookie`) with no config edit or daemon restart
 

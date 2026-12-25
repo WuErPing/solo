@@ -277,8 +277,8 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 |--------|------|------|
 | `kimi` | API key | 周用量、各窗口限额、并发上限；会员等级 → Plan |
 | `deepseek` | API key | 报告剩余余额（非用量/上限） |
-| `qoder` | API key（组织）/ cookie（个人） | 组织模式用 Teams OpenAPI（仅组织管理员）；个人模式用浏览器会话 cookie，设置后优先于组织模式 |
-| `xiaomimimo` | cookie | 平台会话 cookie（不支持 `tp-` API key） |
+| `qoder` | 本机 CLI、组织 API key 或个人 Cookie | `extra.auth=qodercli` 通过官方 SDK 读取个人套餐及加量包，需要在主机安装 Node.js 和 SDK。组织模式使用 Teams OpenAPI |
+| `xiaomimimo` | Token Plan 密钥、MiMo Code 或旧版 Cookie | `extra.auth=mimocode` 复用本机小米密钥，也可直接配置 `tp-` 密钥。中国区官方接口提供用量、总额和计费周期 |
 
 #### 9.3 配置与占位符
 - 配置文件 `~/.solo/usage.json`，每个提供商条目含 `enabled` / `apiKey` / `endpoint` / `extra`

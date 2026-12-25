@@ -80,6 +80,14 @@ func TestUsageQuotaServiceList(t *testing.T) {
 			wantErrKeys:   []string{"stub-fail"},
 		},
 		{
+			name: "fetch and configuration errors are both reported",
+			config: `{"providers":{
+				"stub-fail":{"enabled":true},
+				"xiaomimimo":{"enabled":true,"apiKey":"sk-not-a-plan-key"}
+			}}`,
+			wantErrKeys: []string{"stub-fail", "xiaomimimo"},
+		},
+		{
 			name:          "all providers fail still returns a result",
 			config:        `{"providers":{"stub-fail":{"enabled":true,"apiKey":"x"}}}`,
 			wantSnapshots: 0,
