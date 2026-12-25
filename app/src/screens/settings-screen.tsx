@@ -46,6 +46,7 @@ import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { useWindowControlsPadding } from "@/utils/desktop-window";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { HomeButton } from "@/components/headers/home-button";
 import { BackHeader } from "@/components/headers/back-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { AddHostMethodModal } from "@/components/add-host-method-modal";
@@ -800,7 +801,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     ({ serverId }: { serverId: string }) => {
       const target = buildSettingsHostRoute(serverId);
       if (isCompactLayout) {
-        router.push(target);
+        router.navigate(target);
       } else {
         router.replace(target);
       }
@@ -812,7 +813,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     (section: SettingsSectionSlug) => {
       const target = buildSettingsSectionRoute(section);
       if (isCompactLayout) {
-        router.push(target);
+        router.navigate(target);
       } else {
         router.replace(target);
       }
@@ -824,7 +825,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     (serverId: string) => {
       const target = buildSettingsHostRoute(serverId);
       if (isCompactLayout) {
-        router.push(target);
+        router.navigate(target);
       } else {
         router.replace(target);
       }
@@ -835,7 +836,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
   const handleSelectProjects = useCallback(() => {
     const target = buildProjectsSettingsRoute();
     if (isCompactLayout) {
-      router.push(target);
+      router.navigate(target);
     } else {
       router.replace(target);
     }
@@ -867,6 +868,10 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
   }, [router]);
 
   const handleBackToWorkspace = useCallback(() => {
+    if (isCompactLayout && view.kind === "root" && router.canGoBack()) {
+      router.back();
+      return;
+    }
     const lastWorkspaceRoute = getLastNavigationWorkspaceRouteSelection();
     if (lastWorkspaceRoute) {
       router.replace(
@@ -879,7 +884,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
       return;
     }
     router.replace("/");
-  }, [anyOnlineServerId, router]);
+  }, [anyOnlineServerId, isCompactLayout, router, view.kind]);
 
   const detailHeader = ((): {
     title: string;
@@ -1010,7 +1015,6 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
         <ScrollView style={styles.scrollView} contentContainerStyle={insetBottomStyle}>
           <View style={styles.content}>{content}</View>
         </ScrollView>
-        {addHostModals}
       </View>
     );
   }
@@ -1050,6 +1054,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
                 </>
               ) : null
             }
+            right={<HomeButton />}
             leftStyle={desktopStyles.detailLeft}
           />
           <ScrollView style={styles.scrollView} contentContainerStyle={insetBottomStyle}>

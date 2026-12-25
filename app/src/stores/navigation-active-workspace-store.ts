@@ -384,6 +384,14 @@ export function useNavigationActiveWorkspaceSelection(): ActiveWorkspaceSelectio
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+export function useLastNavigationWorkspaceRouteSelection(): ActiveWorkspaceSelection | null {
+  return useSyncExternalStore(
+    subscribe,
+    getLastNavigationWorkspaceRouteSelection,
+    getLastNavigationWorkspaceRouteSelection,
+  );
+}
+
 export function useIsLastNavigationWorkspaceRouteSelectionLoaded(): boolean {
   return useSyncExternalStore(
     subscribe,

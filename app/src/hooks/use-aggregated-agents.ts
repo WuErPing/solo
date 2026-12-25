@@ -24,10 +24,18 @@ export function useAggregatedAgents(options?: {
   const daemons = useHosts();
   const runtime = getHostRuntimeStore();
   const includeArchived = options?.includeArchived ?? false;
-  const runtimeVersion = useSyncExternalStore(
+  const readLoading = useCallback(
+    () =>
+      daemons.some(({ serverId }) => {
+        const status = runtime.getSnapshot(serverId)?.agentDirectoryStatus ?? "initial_loading";
+        return status === "initial_loading" || status === "revalidating";
+      }),
+    [daemons, runtime],
+  );
+  const isLoading = useSyncExternalStore(
     (onStoreChange) => runtime.subscribeAll(onStoreChange),
-    () => runtime.getVersion(),
-    () => runtime.getVersion(),
+    readLoading,
+    readLoading,
   );
 
   const sessionAgents = useSessionStore(
@@ -44,9 +52,7 @@ export function useAggregatedAgents(options?: {
     runtime.refreshAllAgentDirectories();
   }, [runtime]);
 
-  const result = useMemo(() => {
-    // runtimeVersion is referenced so the memo recomputes when runtime state changes.
-    void runtimeVersion;
+  const agents = useMemo(() => {
     const allAgents: AggregatedAgent[] = [];
     const serverLabelById = new Map(
       daemons.map((daemon) => [daemon.serverId, daemon.label] as const),
@@ -57,7 +63,7 @@ export function useAggregatedAgents(options?: {
       if (!agents || agents.size === 0) {
         continue;
       }
-      const serverLabel = serverLabelById.get(serverId) ?? serverId;
+      const serverLabel = serverLabelById.get(serverId) ?? "Host";
       for (const agent of agents.values()) {
         if (!includeArchived && agent.archivedAt) {
           continue;
@@ -98,28 +104,14 @@ export function useAggregatedAgents(options?: {
       return rightTime - leftTime;
     });
 
-    // Check if we have any cached data
-    const hasAnyData = allAgents.length > 0;
-
-    // Align list loading with the runtime directory-sync machine.
-    const isLoading = daemons.some((daemon) => {
-      const status =
-        runtime.getSnapshot(daemon.serverId)?.agentDirectoryStatus ?? "initial_loading";
-      return status === "initial_loading" || status === "revalidating";
-    });
-    const isInitialLoad = isLoading && !hasAnyData;
-    const isRevalidating = isLoading && hasAnyData;
-
-    return {
-      agents: allAgents,
-      isLoading,
-      isInitialLoad,
-      isRevalidating,
-    };
-  }, [daemons, includeArchived, runtime, runtimeVersion, sessionAgents]);
+    return allAgents;
+  }, [daemons, includeArchived, sessionAgents]);
 
   return {
-    ...result,
+    agents,
+    isLoading,
+    isInitialLoad: isLoading && agents.length === 0,
+    isRevalidating: isLoading && agents.length > 0,
     refreshAll,
   };
 }

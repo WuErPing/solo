@@ -100,7 +100,7 @@ export function useTmuxAgentLaunch(): {
         }
 
         const serverLabel =
-          hosts.find((host) => host.serverId === input.serverId)?.label ?? input.serverId;
+          hosts.find((host) => host.serverId === input.serverId)?.label ?? "Host";
         const pane = await lookupSessionPane(input.serverId, serverLabel, sessionName);
         if (!pane) {
           // tmux kills the session when its launch command exits, so a missing

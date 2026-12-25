@@ -1,3 +1,4 @@
+import { useHostLabel } from "@/runtime/host-runtime";
 import { useCallback, useMemo, useState, useEffect } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -25,6 +26,7 @@ export function LoopCreateScreen({ serverId }: { serverId: string }) {
 }
 
 function LoopEditor({serverId}: {serverId: string}) {
+  const hostLabel = useHostLabel(serverId);
   const [saved] = useState(() => drafts.get(serverId) ?? {
     name: "", prompt: "", cwd: "", verifyCheck: "", maxIterations: "10",
     selectedProvider: null, model: "", systemPrompt: "",
@@ -351,7 +353,7 @@ function LoopEditor({serverId}: {serverId: string}) {
 
         <View style={styles.section}>
           <Text style={styles.label}>Run summary</Text>
-          <Text style={styles.helperText}>{serverId} · {cwd.trim() || "Choose a directory"}</Text>
+          <Text style={styles.helperText}>{hostLabel} · {cwd.trim() || "Choose a directory"}</Text>
           <Text style={styles.helperText}>
             {selectedProviderEntry?.label ?? selectedProvider ?? "Host default agent"} · {modeLabel ?? (modeOptions.length ? "Choose permissions" : "Unattended access")}
           </Text>

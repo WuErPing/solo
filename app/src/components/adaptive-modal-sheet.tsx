@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useMemo } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -177,7 +177,18 @@ export interface AdaptiveModalSheetProps {
   scrollable?: boolean;
 }
 
-export function AdaptiveModalSheet({
+export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
+  // Skip setup for unopened sheets. Once shown, keep the native ref alive for
+  // the closing animation and subsequent opens.
+  const [hasOpened, setHasOpened] = useState(props.visible);
+  if (!hasOpened) {
+    if (!props.visible) return null;
+    setHasOpened(true);
+  }
+  return <MountedAdaptiveModalSheet {...props} />;
+}
+
+function MountedAdaptiveModalSheet({
   title,
   subtitle,
   visible,

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Linking, Pressable, Text, View } from "react-native";
+import {
+  Alert,
+  Linking,
+  Pressable,
+  Text,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+} from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -27,10 +35,21 @@ const styles = StyleSheet.create((theme) => ({
   },
   body: {
     flex: 1,
-    paddingHorizontal: theme.spacing[6],
+  },
+  scanner: {
+    flex: 1,
+    flexDirection: "column",
+    marginTop: theme.spacing[3],
+    gap: theme.spacing[4],
+  },
+  wideScanner: {
+    flexDirection: "row",
+    marginBottom: theme.spacing[3],
   },
   cameraWrap: {
     flex: 1,
+    minHeight: 0,
+    minWidth: 0,
     overflow: "hidden" as const,
     borderRadius: theme.borderRadius.xl,
     backgroundColor: theme.colors.surface2,
@@ -43,14 +62,10 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     alignItems: "center",
   },
-  scanFrame: {
-    width: 260,
-    height: 260,
-  },
   corner: {
     position: "absolute" as const,
-    width: 36,
-    height: 36,
+    width: "14%",
+    height: "14%",
     borderColor: theme.colors.accent,
   },
   cornerTL: {
@@ -81,9 +96,13 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomWidth: 4,
     borderBottomRightRadius: 12,
   },
+  wideHint: {
+    width: "32%",
+    maxWidth: 280,
+    alignSelf: "center",
+  },
   helperText: {
-    marginTop: theme.spacing[6],
-    color: theme.colors.foregroundMuted,
+    color: theme.colors.foreground,
     textAlign: "center" as const,
     fontSize: theme.fontSize.base,
   },
@@ -135,6 +154,8 @@ function extractPairingTargetFromScan(result: BarcodeScanningResult): ScannedPai
 export default function PairScanScreen() {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const landscape = width > height;
   const router = useRouter();
   const params = useLocalSearchParams<{
     source?: string;
@@ -145,6 +166,7 @@ export default function PairScanScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [isPairing, setIsPairing] = useState(false);
+  const [frameSize, setFrameSize] = useState(0);
   const [pairWebRequest, setPairWebRequest] = useState<PairWebRequest | null>(null);
   const lastScannedRef = useRef<string | null>(null);
 
@@ -267,13 +289,21 @@ export default function PairScanScreen() {
     [navigateToPairedHost],
   );
 
+  const handlePreviewLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    // The shorter axis changes on rotation and when the instructions wrap.
+    setFrameSize(Math.min(320, Math.floor(Math.min(layout.width, layout.height) * 0.84)));
+  }, []);
+  const frameStyle = useMemo(() => ({ width: frameSize, height: frameSize }), [frameSize]);
   const bodyStyle = useMemo(
-    () => [styles.body, { paddingBottom: insets.bottom + theme.spacing[6] }],
-    [insets.bottom, theme.spacing],
-  );
-  const helperTextStyle = useMemo(
-    () => [styles.helperText, { color: theme.colors.foreground }],
-    [theme.colors.foreground],
+    () => [
+      styles.body,
+      {
+        paddingLeft: Math.max(insets.left, theme.spacing[6]),
+        paddingRight: Math.max(insets.right, theme.spacing[6]),
+        paddingBottom: insets.bottom + theme.spacing[6],
+      },
+    ],
+    [insets.bottom, insets.left, insets.right, theme.spacing],
   );
 
   if (isWeb) {
@@ -334,28 +364,40 @@ export default function PairScanScreen() {
             <PairLinkModal visible={pasteOpen} onClose={closePaste} onSaved={handleLinkSaved} />
           </View>
         ) : (
-          <View style={styles.cameraWrap}>
-            <CameraView
-              style={styles.camera}
-              facing="back"
-              barcodeScannerSettings={BARCODE_SCANNER_SETTINGS}
-              onBarcodeScanned={handleScan}
-            />
-            <View style={styles.overlay} pointerEvents="none">
-              <View style={styles.scanFrame}>
-                <View style={CORNER_TL_STYLE} />
-                <View style={CORNER_TR_STYLE} />
-                <View style={CORNER_BL_STYLE} />
-                <View style={CORNER_BR_STYLE} />
+          <View style={landscape ? WIDE_SCANNER_STYLE : styles.scanner}>
+            <View
+              style={styles.cameraWrap}
+              onLayout={handlePreviewLayout}
+              testID="pair-scan-preview"
+            >
+              <CameraView
+                style={styles.camera}
+                facing="back"
+                barcodeScannerSettings={BARCODE_SCANNER_SETTINGS}
+                onBarcodeScanned={handleScan}
+              />
+              <View style={styles.overlay} pointerEvents="none">
+                {frameSize > 0 && (
+                  <View style={frameStyle} testID="pair-scan-frame">
+                    <View style={CORNER_TL_STYLE} />
+                    <View style={CORNER_TR_STYLE} />
+                    <View style={CORNER_BL_STYLE} />
+                    <View style={CORNER_BR_STYLE} />
+                  </View>
+                )}
               </View>
-              <Text style={helperTextStyle}>
-                {isPairing
-                  ? "Pairing…"
-                  : source === "onboarding"
-                    ? "Scan the QR code from solo-cli daemon pair"
-                    : "Scan a Solo pairing or browser sign-in code"}
-              </Text>
             </View>
+            <Text
+              style={landscape ? WIDE_HINT_STYLE : styles.helperText}
+              accessibilityLiveRegion="polite"
+              testID="pair-scan-hint"
+            >
+              {isPairing
+                ? "Pairing…"
+                : source === "onboarding"
+                  ? "Scan the QR code from solo-cli daemon pair"
+                  : "Scan a Solo pairing or browser sign-in code"}
+            </Text>
           </View>
         )}
       </View>
@@ -364,6 +406,8 @@ export default function PairScanScreen() {
 }
 
 const BARCODE_SCANNER_SETTINGS: BarcodeSettings = { barcodeTypes: ["qr"] };
+const WIDE_SCANNER_STYLE = [styles.scanner, styles.wideScanner];
+const WIDE_HINT_STYLE = [styles.helperText, styles.wideHint];
 const CORNER_TL_STYLE = [styles.corner, styles.cornerTL];
 const CORNER_TR_STYLE = [styles.corner, styles.cornerTR];
 const CORNER_BL_STYLE = [styles.corner, styles.cornerBL];

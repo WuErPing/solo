@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ScrollView, Text, View, type ViewStyle } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withDelay,
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
-import MaskedView from "@react-native-masked-view/masked-view";
-import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { BookOpen, Copy, RotateCw, TriangleAlert } from "lucide-react-native";
@@ -37,13 +37,10 @@ const LOGO_SIZE = 96;
 const SHIMMER_PEAK_WIDTH = 120;
 const SHIMMER_DURATION_MS = 1800;
 
-// Plain style object — must NOT be a Unistyles style: on web those carry
-// metadata that Reanimated's style validator rejects on Animated.View.
-const NATIVE_SHIMMER_PEAK_BASE_STYLE: ViewStyle = {
-  position: "absolute",
-  top: 0,
-  bottom: 0,
-};
+// The native splash uses 200 dp of artwork with the mark occupying its central 40%.
+const NATIVE_LOGO_SIZE = 80;
+const PULSE_DELAY_MS = 600;
+const PULSE_DURATION_MS = 950;
 
 function openGithubIssue(): void {
   void openExternalUrl(GITHUB_ISSUE_URL);
@@ -88,14 +85,14 @@ function ensureWebSplashShimmerKeyframes() {
   webSplashShimmerRegistered = true;
 }
 
-function LogoShimmer() {
+function StartupLogo() {
   const { theme } = useUnistyles();
 
   if (isWeb) {
     return <WebLogoShimmer color={theme.colors.foreground} />;
   }
 
-  return <NativeLogoShimmer color={theme.colors.foreground} />;
+  return <NativeStartupLogo />;
 }
 
 function WebLogoShimmer({ color }: { color: string }) {
@@ -124,71 +121,34 @@ function WebLogoShimmer({ color }: { color: string }) {
   return <View style={shimmerStyle as never} />;
 }
 
-function NativeLogoShimmer({ color }: { color: string }) {
-  const shimmerTranslateX = useSharedValue(-SHIMMER_PEAK_WIDTH);
+function NativeStartupLogo() {
+  const opacity = useSharedValue(1);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
-    shimmerTranslateX.value = -SHIMMER_PEAK_WIDTH;
-    shimmerTranslateX.value = withRepeat(
-      withTiming(LOGO_SIZE + SHIMMER_PEAK_WIDTH, {
-        duration: SHIMMER_DURATION_MS,
-        easing: Easing.linear,
-      }),
-      -1,
-      false,
+    if (reduceMotion) return;
+    // A fast launch should hand off the system logo without a second fade.
+    opacity.value = withDelay(
+      PULSE_DELAY_MS,
+      withRepeat(
+        withTiming(0.8, { duration: PULSE_DURATION_MS, easing: Easing.inOut(Easing.sin) }),
+        -1,
+        true,
+      ),
     );
-    return () => {
-      cancelAnimation(shimmerTranslateX);
-    };
-  }, [shimmerTranslateX]);
+    return () => cancelAnimation(opacity);
+  }, [opacity, reduceMotion]);
 
-  const peakStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: shimmerTranslateX.value }],
-  }));
+  const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
-  const trackStyle = useMemo(
-    () => [styles.nativeShimmerTrack, { width: LOGO_SIZE, height: LOGO_SIZE }],
-    [],
-  );
-
-  const peakCombinedStyle = useMemo(
-    () => [
-      NATIVE_SHIMMER_PEAK_BASE_STYLE,
-      peakStyle,
-      { width: SHIMMER_PEAK_WIDTH, height: LOGO_SIZE },
-    ],
-    [peakStyle],
-  );
-
-  const maskElement = useMemo(
-    () => (
-      <View style={styles.shimmerMask}>
-        <SoloLogo size={LOGO_SIZE} color="#000000" />
-      </View>
-    ),
-    [],
-  );
-
+  // The logo has an opaque white background. Tinting or masking the whole
+  // bitmap would turn it into a solid square, including the whitespace.
   return (
-    <MaskedView style={trackStyle} maskElement={maskElement}>
-      <View style={trackStyle}>
-        <View style={styles.nativeShimmerBase}>
-          <SoloLogo size={LOGO_SIZE} color={color} />
-        </View>
-        <Animated.View style={peakCombinedStyle}>
-          <Svg width="100%" height="100%" preserveAspectRatio="none">
-            <Defs>
-              <SvgLinearGradient id="splashShimmer" x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
-                <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity="0.4" />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
-              </SvgLinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#splashShimmer)" />
-          </Svg>
-        </Animated.View>
+    <Animated.View style={pulse}>
+      <View style={styles.nativeLogo}>
+        <SoloLogo size={NATIVE_LOGO_SIZE} fadeDuration={0} />
       </View>
-    </MaskedView>
+    </Animated.View>
   );
 }
 
@@ -286,21 +246,9 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[3],
     flexWrap: "wrap",
   },
-  shimmerMask: {
-    width: LOGO_SIZE,
-    height: LOGO_SIZE,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  nativeShimmerTrack: {
+  nativeLogo: {
+    borderRadius: NATIVE_LOGO_SIZE / 2,
     overflow: "hidden",
-  },
-  nativeShimmerBase: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
   },
 }));
 
@@ -402,7 +350,7 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
     return (
       <View style={styles.container} testID="startup-splash-container">
         <TitlebarDragRegion />
-        <LogoShimmer />
+        <StartupLogo />
       </View>
     );
   }

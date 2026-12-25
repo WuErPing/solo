@@ -92,6 +92,7 @@ vi.mock("lucide-react-native", () => {
   const createIcon = (name: string) => (props: Record<string, unknown>) =>
     React.createElement("span", { ...props, "data-icon": name });
   return {
+    House: createIcon("House"),
     Calendar: createIcon("Calendar"),
     FolderPlus: createIcon("FolderPlus"),
     Gauge: createIcon("Gauge"),
@@ -109,7 +110,7 @@ vi.mock("lucide-react-native", () => {
 });
 
 vi.mock("expo-router", () => ({
-  router: { push: vi.fn() },
+  router: { navigate: vi.fn(), dismissTo: vi.fn() },
   usePathname: () => "/hosts/srv",
 }));
 
@@ -135,7 +136,7 @@ vi.mock("@/stores/panel-store", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "srv", label: "Local" }],
-  useHostRuntimeSnapshot: () => ({ connectionStatus: "online" }),
+  useHostRuntimeConnectionStatus: () => "online",
 }));
 
 vi.mock("@/hooks/use-sidebar-workspaces-list", () => ({
@@ -294,6 +295,17 @@ describe("LeftSidebar", () => {
     });
   });
 
+  it("closes the drawer and returns to the existing home screen", async () => {
+    await act(async () => {
+      root?.render(<LeftSidebar />);
+    });
+    const home = container?.querySelector<HTMLElement>('[data-testid="sidebar-home"]');
+    expect(home).toBeTruthy();
+    await act(async () => home?.click());
+    expect(panelState.showMobileAgent).toHaveBeenCalledTimes(1);
+    expect(router.dismissTo).toHaveBeenCalledWith("/home");
+  });
+
   it("groups automation tools and keeps the inbox and recent sessions visible", async () => {
     await act(async () => {
       root?.render(<LeftSidebar />);
@@ -304,7 +316,7 @@ describe("LeftSidebar", () => {
     const projects = container?.querySelector<HTMLElement>('[data-testid="sidebar-projects"]');
     expect(projects).toBeTruthy();
     await act(async () => projects?.click());
-    expect(router.push).toHaveBeenCalledWith("/hosts/srv/open-project");
+    expect(router.navigate).toHaveBeenCalledWith("/hosts/srv/open-project");
   });
 
   it("renders the Usage entry and navigates to the active host's usage route", async () => {
@@ -320,7 +332,7 @@ describe("LeftSidebar", () => {
       (usageEntry as HTMLElement).click();
     });
 
-    expect(router.push).toHaveBeenCalledWith("/hosts/srv/usage");
+    expect(router.navigate).toHaveBeenCalledWith("/hosts/srv/usage");
   });
 
   it("starts a new agent from the sidebar and closes the mobile drawer", async () => {

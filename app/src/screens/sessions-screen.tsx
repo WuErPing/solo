@@ -1,3 +1,4 @@
+import { useHostLabel } from "@/runtime/host-runtime";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useMemo, useState, useCallback } from "react";
 import { View, Text } from "react-native";
@@ -23,6 +24,7 @@ export function SessionsScreen({ serverId }: { serverId: string }) {
 }
 
 function SessionsScreenContent({ serverId }: { serverId: string }) {
+  const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
   const { agents, hasMore, isInitialLoad, isLoadingMore, isRevalidating, loadMore, refreshAll } =
     useAgentHistory({
@@ -72,7 +74,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
         title="Recent sessions"
         rightContent={
           <Text numberOfLines={1} style={styles.hostLabel}>
-            {sortedAgents[0]?.serverLabel ?? serverId}
+            {hostLabel}
           </Text>
         }
       />

@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import { startupScenario } from "./helpers/startup-dsl";
 
@@ -28,9 +29,29 @@ test.describe("Startup loading presentation", () => {
       })
       .openRoot();
 
-    await startup.expectsReconnectWelcome();
+    await startup.expectsHome();
     await startup.expectsSavedHostStatus({ label: "Dev" });
     await startup.expectsNoLocalServerStartupCopy();
+  });
+
+  test("Home returns from tools, the project workbench and the desktop sidebar", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto("/");
+    const home = page.getByTestId("home-screen");
+    await expect(home).toBeVisible();
+    for (const tool of ["inbox", "usage", "schedules", "settings"]) {
+      await page.getByTestId(`home-${tool}`).click();
+      await page.getByTestId("header-home").click();
+      await expect(home).toBeVisible();
+    }
+    const projects = page.getByTestId(`home-projects-${getE2EServerId()}`);
+    await projects.click();
+    await page.getByTestId("workbench-home").click();
+    await expect(home).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await projects.click();
+    await page.getByTestId("sidebar-home").click();
+    await expect(home).toBeVisible();
   });
 
   test("desktop daemon bootstrap keeps the local server startup copy desktop-only", async ({

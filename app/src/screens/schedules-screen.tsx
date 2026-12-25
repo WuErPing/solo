@@ -293,7 +293,6 @@ function SchedulesScreenContent({
     <View style={styles.container}>
       <BackHeader
         title="Schedules"
-        onBack={() => router.navigate("/")}
         rightContent={
           <View style={styles.headerRight}>
             <Button

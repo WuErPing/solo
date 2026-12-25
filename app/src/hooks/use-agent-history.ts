@@ -83,7 +83,7 @@ export function useAgentHistory(options: {
   const client = useHostRuntimeClient(serverId ?? "");
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const queryKey = useMemo(() => agentHistoryQueryKey(serverId), [serverId]);
-  const serverLabel = daemons.find((daemon) => daemon.serverId === serverId)?.label ?? serverId;
+  const serverLabel = daemons.find((daemon) => daemon.serverId === serverId)?.label ?? "Host";
 
   const historyQuery = useInfiniteQuery<
     AgentHistoryPage,

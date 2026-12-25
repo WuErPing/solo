@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { goHome } from "@/utils/home-navigation";
 import { Button } from "@/components/ui/button";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
@@ -8,7 +9,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useResolveWorkspaceIdByCwd } from "@/stores/session-store-hooks";
 import {
   getHostRuntimeStore,
-  useHosts,
+  useHostLabel,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
@@ -35,7 +36,7 @@ function HostAgentReadyRouteContent() {
   const agentId = typeof params.agentId === "string" ? params.agentId : "";
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const hostLabel = useHosts().find((host) => host.serverId === serverId)?.label || serverId;
+  const hostLabel = useHostLabel(serverId);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const openInbox = useCallback(() => router.replace("/dashboard"), [router]);
@@ -145,6 +146,7 @@ function HostAgentReadyRouteContent() {
       <Button variant="outline" onPress={openInbox}>
         Go to Inbox
       </Button>
+      <Button variant="ghost" onPress={goHome}>Home</Button>
     </View>
   );
 }

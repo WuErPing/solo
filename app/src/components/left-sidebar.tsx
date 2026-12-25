@@ -5,6 +5,7 @@ import {
   Calendar,
   FolderPlus,
   Gauge,
+  House,
   LayoutDashboard,
   MessagesSquare,
   Pin,
@@ -68,13 +69,14 @@ import { useSoloAgentCounts } from "@/hooks/use-solo-agent-counts";
 import { useLoopProjectCounts } from "@/hooks/use-loop-project-counts";
 import { useScheduleProjectCounts } from "@/hooks/use-schedule-project-counts";
 import type { ProjectPaneCounts } from "@/utils/tmux-project-matcher";
-import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
+import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
 import {
   MAX_SIDEBAR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   selectIsAgentListOpen,
   usePanelStore,
 } from "@/stores/panel-store";
+import { goHome } from "@/utils/home-navigation";
 import { resolveActiveHost } from "@/utils/active-host";
 import { formatConnectionStatus } from "@/utils/daemons";
 import { useWindowControlsPadding } from "@/utils/desktop-window";
@@ -178,15 +180,9 @@ export const LeftSidebar = memo(function LeftSidebar({
     [daemons, pathname],
   );
   const activeServerId = activeDaemon?.serverId ?? null;
-  const activeHostLabel = useMemo(() => {
-    if (!activeDaemon) return "No host";
-    const trimmed = activeDaemon.label?.trim();
-    return trimmed && trimmed.length > 0 ? trimmed : activeDaemon.serverId;
-  }, [activeDaemon]);
-  const activeHostSnapshot = useHostRuntimeSnapshot(activeServerId ?? "");
-  const activeHostStatus = activeServerId
-    ? (activeHostSnapshot?.connectionStatus ?? "connecting")
-    : "idle";
+  const activeHostLabel = activeDaemon?.label || "No host";
+  const status = useHostRuntimeConnectionStatus(activeServerId ?? "");
+  const activeHostStatus = activeServerId ? status : "idle";
   let activeHostStatusColor: string;
   if (activeHostStatus === "online") activeHostStatusColor = theme.colors.palette.green[400];
   else if (activeHostStatus === "connecting")
@@ -196,7 +192,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     () =>
       daemons.map((daemon) => ({
         id: daemon.serverId,
-        label: daemon.label?.trim() || daemon.serverId,
+        label: daemon.label?.trim() || "Host",
       })),
     [daemons],
   );
@@ -298,82 +294,63 @@ export const LeftSidebar = memo(function LeftSidebar({
 
   const handleSettingsMobile = useCallback(() => {
     showMobileAgent();
-    router.push(buildSettingsRoute());
+    router.navigate(buildSettingsRoute());
   }, [showMobileAgent]);
 
   const handleSettingsDesktop = useCallback(() => {
-    router.push(buildSettingsRoute());
+    router.navigate(buildSettingsRoute());
   }, []);
 
   const handleViewMoreNavigate = useCallback(() => {
     if (!activeServerId) {
       return;
     }
-    router.push(buildHostSessionsRoute(activeServerId));
+    router.navigate(buildHostSessionsRoute(activeServerId));
   }, [activeServerId]);
 
   const handleSchedulesNavigate = useCallback(() => {
-    const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-    if (serverId) {
-      router.push(buildHostSchedulesRoute(serverId));
+    if (activeServerId) {
+      router.navigate(buildHostSchedulesRoute(activeServerId));
     }
-  }, [daemons, pathname]);
+  }, [activeServerId]);
 
   const handleLoopsNavigate = useCallback(() => {
-    const activeServerId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
     if (activeServerId) {
-      router.push(buildHostLoopsRoute(activeServerId));
+      router.navigate(buildHostLoopsRoute(activeServerId));
     }
-  }, [daemons, pathname]);
+  }, [activeServerId]);
 
   const handleUsageNavigate = useCallback(() => {
-    const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-    if (serverId) {
-      router.push(buildHostUsageRoute(serverId));
+    if (activeServerId) {
+      router.navigate(buildHostUsageRoute(activeServerId));
     }
-  }, [daemons, pathname]);
+  }, [activeServerId]);
 
   const handleDashboardNavigate = useCallback(() => {
-    const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-    if (serverId) {
-      router.push(buildHostDashboardRoute(serverId));
+    if (activeServerId) {
+      router.navigate(buildHostDashboardRoute(activeServerId));
     }
-  }, [daemons, pathname]);
+  }, [activeServerId]);
 
   const handleTmuxDashboardNavigate = useCallback(() => {
-    const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-    if (serverId) {
-      router.push(buildHostTmuxDashboardRoute(serverId));
+    if (activeServerId) {
+      router.navigate(buildHostTmuxDashboardRoute(activeServerId));
     }
-  }, [daemons, pathname]);
+  }, [activeServerId]);
 
   const handlePaneBadgePress = useCallback(
     (projectRootPath: string) => {
-      const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-      if (!serverId) {
+      if (!activeServerId) {
         return;
       }
-      router.push(
-        (buildHostTmuxDashboardRoute(serverId) +
+      router.navigate(
+        (buildHostTmuxDashboardRoute(activeServerId) +
           "?dir=" +
           encodeURIComponent(projectRootPath)) as never,
       );
     },
-    [daemons, pathname],
+    [activeServerId],
   );
-
-  const handleLoopBadgePress = useCallback(() => {
-    if (activeServerId) {
-      router.push(buildHostLoopsRoute(activeServerId));
-    }
-  }, [activeServerId]);
-
-  const handleScheduleBadgePress = useCallback(() => {
-    const serverId = resolveActiveHost({ hosts: daemons, pathname })?.serverId;
-    if (serverId) {
-      router.push(buildHostSchedulesRoute(serverId));
-    }
-  }, [daemons, pathname]);
 
   const handleHostSelect = useCallback(
     (nextServerId: string) => {
@@ -382,7 +359,7 @@ export const LeftSidebar = memo(function LeftSidebar({
       }
       const nextPath = mapPathnameToServer(pathname, nextServerId);
       setIsHostPickerOpen(false);
-      router.push(nextPath);
+      router.navigate(nextPath);
     },
     [pathname],
   );
@@ -405,8 +382,8 @@ export const LeftSidebar = memo(function LeftSidebar({
     toggleProjectCollapsed,
     paneCountMap,
     onPaneBadgePress: handlePaneBadgePress,
-    onLoopBadgePress: handleLoopBadgePress,
-    onScheduleBadgePress: handleScheduleBadgePress,
+    onLoopBadgePress: handleLoopsNavigate,
+    onScheduleBadgePress: handleSchedulesNavigate,
     handleRefresh,
     handleNewAgent: handleNewAgentDesktop,
     handleHostSelect,
@@ -502,8 +479,7 @@ function HostSwitchOption({
   active: boolean;
   onPress: () => void;
 }) {
-  const snapshot = useHostRuntimeSnapshot(serverId);
-  const connectionStatus = snapshot?.connectionStatus ?? "connecting";
+  const connectionStatus = useHostRuntimeConnectionStatus(serverId);
 
   return (
     <ComboboxItem
@@ -887,7 +863,12 @@ function MobileSidebar({
   );
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents={overlayPointerEvents}>
+    <View
+      style={StyleSheet.absoluteFill}
+      pointerEvents={overlayPointerEvents}
+      accessibilityElementsHidden={!isOpen}
+      importantForAccessibility={isOpen ? "auto" : "no-hide-descendants"}
+    >
       <Animated.View style={backdropStyle} />
 
       <GestureDetector gesture={closeGesture} touchAction="pan-y">
@@ -1161,10 +1142,14 @@ function SidebarDestinations({
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
   const pinned = usePanelStore((state) => state.tmuxPinned);
   const togglePin = usePanelStore((state) => state.toggleTmuxPinned);
+  const openHome = useCallback(() => {
+    if (isCompact) showMobileAgent();
+    goHome();
+  }, [isCompact, showMobileAgent]);
   const openProjects = useCallback(() => {
     if (!activeServerId) return;
     if (isCompact) showMobileAgent();
-    router.push(buildHostOpenProjectRoute(activeServerId));
+    router.navigate(buildHostOpenProjectRoute(activeServerId));
   }, [activeServerId, isCompact, showMobileAgent]);
   const isDashboardActive = pathname === "/dashboard" || /^\/h\/[^/]+\/dashboard$/.test(pathname);
   const isTmuxDashboardActive =
@@ -1218,6 +1203,14 @@ function SidebarDestinations({
   );
   const destinations = (
     <View style={styles.navigation}>
+      <SidebarHeaderRow
+        compact
+        icon={House}
+        iconColor={theme.colors.foregroundMuted}
+        label="Home"
+        onPress={openHome}
+        testID="sidebar-home"
+      />
       <SidebarHeaderRow
         compact
         icon={Plus}
@@ -1288,7 +1281,7 @@ function SidebarDestinations({
       {!pinned ? terminal : null}
     </View>
   );
-  if (height < 620) return <ScrollView style={styles.shortNav}>{destinations}</ScrollView>;
+  if (height < 680) return <ScrollView style={styles.shortNav}>{destinations}</ScrollView>;
   return destinations;
 }
 

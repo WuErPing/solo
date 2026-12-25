@@ -24,6 +24,7 @@ function createDeferred<T>() {
 
 function createStore(overrides: Partial<BootstrapStore> = {}): BootstrapStore {
   return {
+    getHosts: () => [],
     loadFromStorage: vi.fn(async () => {}),
     bootstrap: vi.fn(async () => {}),
     bootstrapDesktop: vi.fn(async () => ({
@@ -64,6 +65,31 @@ describe("initializeHostRuntime", () => {
     expect(setError).toHaveBeenLastCalledWith(null);
   });
 
+  it("makes Home available on mobile and web while saved hosts are still connecting", async () => {
+    const discovery = createDeferred<void>();
+    const store = createStore({
+      getHosts: () => [{ serverId: "saved" }],
+      bootstrap: vi.fn(() => discovery.promise),
+    });
+    const setPhase = vi.fn();
+    const target = await initializeHostRuntime({
+      shouldManageDesktop: false,
+      loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
+      loadStartupNavigationContext: async () => ({ lastRoute: null, preferredServerId: null }),
+      store,
+      setPhase,
+      setError: vi.fn(),
+      isCancelled: () => false,
+    });
+
+    discovery.resolve();
+    expect(store.loadFromStorage).toHaveBeenCalledOnce();
+    expect(store.bootstrap).toHaveBeenCalledOnce();
+    expect(store.waitForAnyConnectionOnline).not.toHaveBeenCalled();
+    expect(target).toBeNull();
+    expect(setPhase).toHaveBeenLastCalledWith("online");
+  });
+
   it("waits for any saved host after non-managed connection setup before setting online", async () => {
     const events: string[] = [];
     const wait = createDeferred<{ serverId: string } | null>();
@@ -82,7 +108,7 @@ describe("initializeHostRuntime", () => {
     const setPhase = vi.fn((phase: string) => events.push(`phase:${phase}`));
 
     const initPromise = initializeHostRuntime({
-      shouldManageDesktop: false,
+      shouldManageDesktop: true,
       loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
       loadStartupNavigationContext: async () => {
         events.push("read-navigation-context");
@@ -108,7 +134,7 @@ describe("initializeHostRuntime", () => {
     const store = createStore();
 
     await initializeHostRuntime({
-      shouldManageDesktop: false,
+      shouldManageDesktop: true,
       loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
       loadStartupNavigationContext: async () => ({
         lastRoute: "/h/srv_workspace/dashboard",
@@ -129,7 +155,7 @@ describe("initializeHostRuntime", () => {
     const store = createStore();
 
     await initializeHostRuntime({
-      shouldManageDesktop: false,
+      shouldManageDesktop: true,
       loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
       loadStartupNavigationContext: async () => ({ lastRoute: null, preferredServerId: null }),
       store,
@@ -201,7 +227,7 @@ describe("initializeHostRuntime", () => {
     });
 
     const target = await initializeHostRuntime({
-      shouldManageDesktop: false,
+      shouldManageDesktop: true,
       loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
       loadStartupNavigationContext: async () => ({ lastRoute: null, preferredServerId: null }),
       store,
@@ -227,7 +253,7 @@ describe("initializeHostRuntime", () => {
     const setPhase = vi.fn();
 
     const initPromise = initializeHostRuntime({
-      shouldManageDesktop: false,
+      shouldManageDesktop: true,
       loadSettings: async () => createSettings({ manageBuiltInDaemon: false }),
       loadStartupNavigationContext: async () => ({ lastRoute: null, preferredServerId: null }),
       store,

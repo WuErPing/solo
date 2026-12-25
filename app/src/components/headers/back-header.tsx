@@ -3,6 +3,7 @@ import { Pressable } from "react-native";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ArrowLeft } from "lucide-react-native";
+import { HomeButton } from "./home-button";
 import { ScreenHeader } from "./screen-header";
 import { ScreenTitle } from "./screen-title";
 
@@ -47,7 +48,12 @@ export function BackHeader({ title, titleAccessory, rightContent, onBack }: Back
           {titleAccessory}
         </>
       }
-      right={rightContent}
+      right={
+        <>
+          {rightContent}
+          <HomeButton />
+        </>
+      }
       leftStyle={styles.left}
     />
   );

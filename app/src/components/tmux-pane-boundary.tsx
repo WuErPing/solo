@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
+import { goHome } from "@/utils/home-navigation";
 import { router } from "expo-router";
 import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
@@ -32,7 +33,7 @@ function useVerifiedPane() {
   const serverId = target?.serverId ?? "";
   const key = target ? paneKey(target) : "";
   const host = useHosts().find((profile) => profile.serverId === serverId);
-  const label = host?.label ?? serverId;
+  const label = host?.label ?? "Host";
   const connected = useHostRuntimeIsConnected(serverId);
   const client = useHostRuntimeClient(serverId);
   const visible = useAppVisible();
@@ -98,6 +99,7 @@ export function TmuxPaneBoundary({ children }: { children: ReactNode }) {
           <Text style={{ color: theme.colors.foregroundMuted }}>Checking pane…</Text>
         </>
       )}
+      <PaneAction label="Home" onPress={goHome} />
     </View>
   );
 }

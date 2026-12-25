@@ -154,7 +154,6 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
     <View style={styles.container}>
       <BackHeader
         title="Loops"
-        onBack={() => router.navigate("/")}
         rightContent={
           <Button variant="ghost" size="sm" leftIcon={Plus} onPress={handleCreate}>
             New Loop

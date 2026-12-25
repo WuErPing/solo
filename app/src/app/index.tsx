@@ -51,15 +51,15 @@ function resolveStartupRedirectRoute(input: {
 
   const { target, lastRoute } = bootstrapState.startupNavigation;
 
-  if (!target) {
+  if (!target && !bootstrapState.startupNavigation.hasHosts) {
     return WELCOME_ROUTE;
   }
 
-  if (lastRoute) {
+  if (isDesktop && target && lastRoute) {
     return resolveLastRouteHref(lastRoute, target.serverId);
   }
 
-  return buildHostRootRoute(target.serverId);
+  return "/home";
 }
 
 function resolveLastRouteHref(lastRoute: string, onlineServerId: string): Href {

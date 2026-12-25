@@ -52,7 +52,6 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
     <View style={styles.container}>
       <BackHeader
         title="Usage"
-        onBack={() => router.navigate("/")}
         rightContent={
           <View style={styles.headerRight}>
             <Button

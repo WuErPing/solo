@@ -122,6 +122,7 @@ const HostRuntimeBootstrapContext = createContext<HostRuntimeBootstrapState>({
 export interface HostRuntimeStartupNavigation {
   target: StartupNavigationTarget;
   lastRoute: string | null;
+  hasHosts?: boolean;
 }
 
 function PushNotificationRouter() {
@@ -360,6 +361,7 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
         setStartupNavigation({
           target,
           lastRoute: startupLastRoute,
+          hasHosts: store.getHosts().length > 0,
         });
         return undefined;
       })
@@ -380,6 +382,7 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
         setStartupNavigation({
           target: null,
           lastRoute: startupLastRoute,
+          hasHosts: store.getHosts().length > 0,
         });
       });
 
@@ -871,6 +874,7 @@ function RootStack() {
   const stackScreenOptions = useMemo(
     () => ({
       headerShown: false,
+      freezeOnBlur: isNative,
       animation: "none" as const,
       contentStyle: {
         backgroundColor: theme.colors.surface0,
@@ -882,6 +886,7 @@ function RootStack() {
     <Stack screenOptions={stackScreenOptions}>
       <Stack.Screen name="index" />
       <Stack.Protected guard={storeReady}>
+        <Stack.Screen name="home" />
         <Stack.Screen name="welcome" />
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/[section]" />

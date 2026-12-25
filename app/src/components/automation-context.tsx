@@ -1,3 +1,4 @@
+import { useHostLabel } from "@/runtime/host-runtime";
 import { recentWorkspaces } from "@/utils/workbench";
 import { useMemo, useState } from "react";
 import { Text, View, Pressable } from "react-native";
@@ -59,6 +60,7 @@ export function SchedulePreview({
   maxRuns?: number;
   expiresAt?: string;
 }) {
+  const hostLabel = useHostLabel(serverId);
   const [expanded, setExpanded] = useState(false);
   const times = useMemo(() => {
     const runs = nextRuns(
@@ -98,7 +100,7 @@ export function SchedulePreview({
         <Text style={styles.value}>No upcoming runs. Check the schedule and expiration.</Text>
       )}
       <Text style={styles.value}>
-        {serverId} · {provider ?? "Select agent"} · {cwd.trim() || "Default directory"}
+        {hostLabel} · {provider ?? "Select agent"} · {cwd.trim() || "Default directory"}
       </Text>
       <Text style={styles.value}>Provider default permissions. The host may need approval.</Text>
       <Text style={styles.value}>

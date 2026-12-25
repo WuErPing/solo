@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,6 +151,21 @@ func TestWebSocketHello(t *testing.T) {
 	}
 	if resp.Type != "session" {
 		t.Fatalf("expected session message, got %q", resp.Type)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info struct {
+		Message struct {
+			Payload protocol.ServerInfoPayload `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(msg, &info); err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Message.Payload.Hostname; got == nil || *got != hostname {
+		t.Error("server_info must advertise the system hostname")
 	}
 }
 

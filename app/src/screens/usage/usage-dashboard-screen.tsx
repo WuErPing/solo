@@ -2,7 +2,6 @@ import { useCallback, useEffect } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { router } from "expo-router";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { Gauge, LayoutDashboard, RefreshCw } from "lucide-react-native";
 import { BackHeader } from "@/components/headers/back-header";
@@ -42,7 +41,6 @@ export function UsageDashboardScreen() {
     <View style={styles.container}>
       <BackHeader
         title="Usage"
-        onBack={() => router.navigate("/")}
         rightContent={
           <View style={styles.headerRight}>
             <Button

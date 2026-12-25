@@ -90,7 +90,7 @@ export function ScheduleAssistantPanel({
     if (fromAvailable) {
       return fromAvailable.label;
     }
-    return hosts.find((host) => host.serverId === effectiveServerId)?.label ?? effectiveServerId;
+    return hosts.find((host) => host.serverId === effectiveServerId)?.label ?? "Host";
   }, [availableHosts, effectiveServerId, hosts]);
 
   // Setup card only when config is loaded and no enabled provider has a model;

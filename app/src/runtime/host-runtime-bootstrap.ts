@@ -16,6 +16,7 @@ export interface StartupNavigationContext {
 }
 
 interface HostRuntimeBootstrapStore {
+  getHosts: () => readonly { serverId: string }[];
   loadFromStorage: () => Promise<void>;
   bootstrap: (options?: { manageBuiltInDaemon?: boolean }) => Promise<void>;
   bootstrapDesktop: () => Promise<HostRuntimeBootstrapResult>;
@@ -58,7 +59,13 @@ export async function initializeHostRuntime(args: {
   if (!isDesktopManaged) {
     setPhase("connecting");
     setError(null);
-    await store.bootstrap({ manageBuiltInDaemon: settings.manageBuiltInDaemon });
+    const hasSavedHosts = store.getHosts().length > 0;
+    const discovery = store.bootstrap({ manageBuiltInDaemon: settings.manageBuiltInDaemon });
+    if (!shouldManageDesktop && hasSavedHosts) {
+      void discovery.catch((error) => console.warn("[HostRuntime] Discovery failed", error));
+    } else {
+      await discovery;
+    }
   } else {
     const setupResult = await setupDesktopManagedConnection({
       store,
@@ -69,6 +76,13 @@ export async function initializeHostRuntime(args: {
     if (setupResult.type === "error") {
       return null;
     }
+  }
+
+  // Home uses the saved host list and observes connection changes directly.
+  // Only desktop route restoration needs to choose an online host first.
+  if (!shouldManageDesktop) {
+    if (!isCancelled()) setPhase("online");
+    return null;
   }
 
   const startupNavigationContext = await loadStartupNavigationContext();

@@ -539,7 +539,7 @@ function TmuxDashboardScreenInner({ serverId }: { serverId?: string }) {
       <BackHeader
         title="Tmux"
         titleAccessory={<Text style={styles.serverLabel} numberOfLines={1}>
-          {serverId ? currentHost?.label ?? serverId : "All hosts"}
+          {serverId ? currentHost?.label ?? "Host" : "All hosts"}
         </Text>}
         rightContent={
           <View style={styles.headerRightRow}>
@@ -552,7 +552,7 @@ function TmuxDashboardScreenInner({ serverId }: { serverId?: string }) {
                 <Text style={[styles.headerButtonText, { color: theme.colors.background }]}>New</Text>
               </Pressable>
             ) : null}
-            {hasData ? (
+            {hasData && !isCompact ? (
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{badgeText}</Text>
               </View>
@@ -985,6 +985,8 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: "600",
   },
   serverLabel: {
+    flexShrink: 1,
+    minWidth: 0,
     color: theme.colors.foregroundMuted,
     fontSize: 11,
   },

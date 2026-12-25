@@ -96,7 +96,7 @@ export function useAllAgentsList(options?: {
     if (!serverId || !liveAgents) {
       return [];
     }
-    const serverLabel = daemons.find((daemon) => daemon.serverId === serverId)?.label ?? serverId;
+    const serverLabel = daemons.find((daemon) => daemon.serverId === serverId)?.label ?? "Host";
     return buildAllAgentsList({
       agents: liveAgents.values(),
       serverId,

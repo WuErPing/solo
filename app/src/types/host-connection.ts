@@ -36,6 +36,8 @@ export type HostLifecycle = Record<string, never>;
 export interface HostProfile {
   serverId: string;
   label: string;
+  /** Last hostname from a verified connection. A different label is a user alias. */
+  hostname?: string;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
   preferredConnectionId: string | null;
@@ -91,6 +93,20 @@ function dedupeHostConnections(connections: HostConnection[]): HostConnection[] 
   return next;
 }
 
+// Pairing and subsequent handshakes both update the advertised hostname.
+// Keep an explicit user alias even if the computer itself has been renamed.
+export function resolveHostName(
+  serverId: string,
+  advertisedName?: string,
+  previous?: HostProfile,
+): Pick<HostProfile, "label" | "hostname"> {
+  const hostname = advertisedName?.trim() || previous?.hostname;
+  const hasAlias = previous?.label &&
+    previous.label !== previous.serverId && previous.label !== previous.hostname;
+  const label = hasAlias ? previous.label : hostname || serverId;
+  return hostname ? { label, hostname } : { label };
+}
+
 export function upsertHostConnectionInProfiles(input: {
   profiles: HostProfile[];
   serverId: string;
@@ -104,8 +120,6 @@ export function upsertHostConnectionInProfiles(input: {
   }
 
   const now = input.now ?? new Date().toISOString();
-  const labelTrimmed = input.label?.trim() ?? "";
-  const derivedLabel = labelTrimmed || serverId;
   const existing = input.profiles;
   const matchingIndexes = existing.reduce<number[]>((matches, daemon, index) => {
     if (
@@ -120,7 +134,7 @@ export function upsertHostConnectionInProfiles(input: {
   if (matchingIndexes.length === 0) {
     const profile: HostProfile = {
       serverId,
-      label: derivedLabel,
+      ...resolveHostName(serverId, input.label),
       lifecycle: defaultLifecycle(),
       connections: [input.connection],
       preferredConnectionId: input.connection.id,
@@ -138,7 +152,7 @@ export function upsertHostConnectionInProfiles(input: {
     input.connection,
   ]);
   const nextLifecycle = prev.lifecycle;
-  const nextLabel = labelTrimmed || (prev.label === prev.serverId ? derivedLabel : prev.label);
+  const name = resolveHostName(serverId, input.label, prev);
   const nextPreferredConnectionId =
     prev.preferredConnectionId &&
     nextConnections.some((connection) => connection.id === prev.preferredConnectionId)
@@ -152,7 +166,8 @@ export function upsertHostConnectionInProfiles(input: {
     matchingIndexes.length > 1 ||
     prev.serverId !== serverId ||
     nextCreatedAt !== prev.createdAt ||
-    nextLabel !== prev.label ||
+    name.hostname !== prev.hostname ||
+    name.label !== prev.label ||
     nextPreferredConnectionId !== prev.preferredConnectionId ||
     !hostLifecycleEquals(prev.lifecycle, nextLifecycle) ||
     nextConnections.length !== prev.connections.length ||
@@ -168,7 +183,7 @@ export function upsertHostConnectionInProfiles(input: {
   const nextProfile: HostProfile = {
     ...prev,
     serverId,
-    label: nextLabel,
+    ...name,
     lifecycle: nextLifecycle,
     connections: nextConnections,
     preferredConnectionId: nextPreferredConnectionId,
@@ -302,6 +317,9 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
   return {
     serverId,
     label,
+    ...(typeof record.hostname === "string" && record.hostname.trim()
+      ? { hostname: record.hostname.trim() }
+      : {}),
     lifecycle: defaultLifecycle(),
     connections,
     preferredConnectionId,

@@ -66,6 +66,7 @@ test("phone drawer aligns navigation labels and keeps the Tmux pin independent",
   await expect(pin).toBeInViewport();
   const checkRows = async () => {
     const rows = [
+      ["home", "Home"],
       ["new-agent", "New agent"],
       ["dashboard", "Inbox"],
       ["sessions", "Recent sessions"],
@@ -89,5 +90,6 @@ test("phone drawer aligns navigation labels and keeps the Tmux pin independent",
   const before = await pin.getAttribute("aria-label");
   await pin.click();
   await expect(pin).toHaveAttribute("aria-label", before === "Pin Tmux" ? "Unpin Tmux" : "Pin Tmux");
-  await checkRows();
+  // Pinning moves the row. Wait for its post-layout bounds before comparing both controls.
+  await expect(checkRows).toPass({ timeout: 3000 });
 });

@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { describe, expect, it, vi } from "vitest";
 import type {
   DaemonClient,
@@ -1359,6 +1360,40 @@ describe("HostRuntimeController", () => {
 });
 
 describe("HostRuntimeStore", () => {
+  it("learns hostnames for saved ID labels, follows renames and keeps custom names", async ({ onTestFinished }) => {
+    const save = vi.spyOn(AsyncStorage, "setItem").mockResolvedValue(undefined);
+    onTestFinished(() => { save.mockRestore(); });
+    const store = createOfflineOnlyStore();
+    const host = { ...makeSingleConnectionHost("srv"), label: "srv" };
+    setStoreHosts(store, [host]);
+    const controller = (store as unknown as { controllers: Map<string, HostRuntimeController> })
+      .controllers.get("srv")!;
+    const report = (hostname: string, serverId = "srv") => {
+      updateControllerSnapshot(controller, {
+        connectionStatus: "online",
+        hasEverLoadedAgentDirectory: true,
+        client: { getLastServerInfoMessage: () => ({ serverId, hostname }) } as unknown as DaemonClient,
+      });
+    };
+    report("wrong", "other");
+    expect(store.getHosts()[0]?.label).toBe("srv");
+    report("office.local");
+    expect(store.getHosts()[0]?.label).toBe("office.local");
+    expect(save).toHaveBeenCalledWith(
+      "@solo:daemon-registry",
+      expect.stringContaining('"hostname":"office.local"'),
+    );
+    const learned = store.getHosts();
+    report("office.local");
+    expect(store.getHosts()).toBe(learned);
+    report("studio.local");
+    expect(store.getHosts()[0]?.label).toBe("studio.local");
+    await store.renameHost("srv", "My Mac");
+    report("new.local");
+    expect(store.getHosts()[0]?.label).toBe("My Mac");
+    setStoreHosts(store, []);
+  });
+
   it("resolves startup host immediately when the preferred host is first online", async () => {
     const store = createOfflineOnlyStore();
     setStoreHosts(store, [
@@ -1915,6 +1950,9 @@ describe("HostRuntimeStore", () => {
     const pairedHost = store.getHosts().find((host) => host.serverId === "srv_offer");
     expect(pairedHost?.label).toBe("mbp");
 
+    await store.renameHost("srv_offer", "Office Mac");
+    await store.upsertConnectionFromOffer(makeOffer(), "mbp-renamed");
+    expect(store.getHosts()[0]?.label).toBe("Office Mac");
     store.syncHosts([]);
   });
 });

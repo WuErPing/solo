@@ -42,6 +42,10 @@ const { mutationsResult, providersResult, theme } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostLabel: () => "Studio.local",
+}));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({

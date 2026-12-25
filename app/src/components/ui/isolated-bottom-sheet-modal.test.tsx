@@ -127,6 +127,27 @@ describe("IsolatedBottomSheetModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("presents after the portal attaches and a cancelled first open", () => {
+    function DelayedSheet({ mount, visible }: { mount: boolean; visible: boolean }) {
+      const { sheetRef } = useIsolatedBottomSheetVisibility({ visible, onClose: noop });
+      return mount ? (
+        <IsolatedBottomSheetModal ref={sheetRef} snapPoints={SNAP_POINTS_50}>
+          <div>Sheet content</div>
+        </IsolatedBottomSheetModal>
+      ) : null;
+    }
+    const { rerender } = render(<DelayedSheet mount visible />);
+    rerender(<DelayedSheet mount={false} visible={false} />);
+    vi.runAllTimers();
+    expect(modalMethods.present).not.toHaveBeenCalled();
+    rerender(<DelayedSheet mount={false} visible />);
+    vi.runAllTimers();
+    rerender(<DelayedSheet mount visible />);
+    vi.runAllTimers();
+    expect(modalMethods.present).toHaveBeenCalledTimes(1);
+    expect(modalMethods.snapToIndex).not.toHaveBeenCalled();
+  });
+
   it("cancels deferred present when unmounted before frame fires", () => {
     const onClose = vi.fn();
     const { unmount } = render(<Harness visible onClose={onClose} />);

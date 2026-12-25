@@ -15,6 +15,7 @@ const { throwFlag, mockTheme, mockStore, mockPanelState } = vi.hoisted(() => ({
     },
   },
   mockStore: {
+    getHosts: () => [],
     getEarliestOnlineHostServerId: () => null,
   },
   mockPanelState: {

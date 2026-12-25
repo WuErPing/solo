@@ -4,7 +4,7 @@ import {
   type BottomSheetModalProps,
 } from "@gorhom/bottom-sheet";
 import { Portal } from "@gorhom/portal";
-import React, { createContext, useContext , forwardRef, useCallback, useEffect, useRef } from "react";
+import React, { createContext, useContext, forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import type { ElementRef } from "react";
 
 type GorhomBottomSheetModalMethods = ElementRef<typeof GorhomBottomSheetModal>;
@@ -67,31 +67,36 @@ export function useIsolatedBottomSheetVisibility({
   isEnabled?: boolean;
   onClose: () => void;
 }) {
-  const sheetRef = useRef<IsolatedBottomSheetModalRef>(null);
+  const modal = useRef<IsolatedBottomSheetModalRef>(null);
   const hasPresentedRef = useRef(false);
+  const [attached, setAttached] = useState(false);
+  const sheetRef = useCallback((instance: IsolatedBottomSheetModalRef | null) => {
+    modal.current = instance;
+    setAttached(instance !== null);
+  }, []);
 
   useEffect(() => {
-    if (isEnabled === false) return;
-
-    if (visible) {
-      if (hasPresentedRef.current) {
-        sheetRef.current?.snapToIndex(0);
-        return;
-      }
-
-      hasPresentedRef.current = true;
-      // Defer present() to the next macrotask so @gorhom/bottom-sheet's native
-      // view has time to complete layout on mobile before the imperative call.
-      const timerId = setTimeout(() => {
-        sheetRef.current?.present();
-      }, 0);
-      return () => clearTimeout(timerId);
+    if (!attached || isEnabled === false) {
+      hasPresentedRef.current = false;
+      return;
     }
-
+    if (!visible) {
+      if (hasPresentedRef.current) modal.current?.close();
+      return;
+    }
     if (hasPresentedRef.current) {
-      sheetRef.current?.close();
+      modal.current?.snapToIndex(0);
+      return;
     }
-  }, [isEnabled, visible]);
+    // The portal can attach after the first visible render. Wait for that ref
+    // and for native layout before presenting, including after a cancelled open.
+    const timerId = setTimeout(() => {
+      if (!modal.current) return;
+      modal.current.present();
+      hasPresentedRef.current = true;
+    }, 0);
+    return () => clearTimeout(timerId);
+  }, [attached, isEnabled, visible]);
 
   const handleSheetChange = useCallback(
     (index: number) => {

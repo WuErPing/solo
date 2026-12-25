@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { View, Text, Pressable, ScrollView } from "react-native";
 import { router } from "expo-router";
 import { WorkbenchNav } from "@/components/workbench-nav";
@@ -47,13 +47,15 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
     void hydrateLastNavigationWorkspaceRouteSelection();
   }, []);
   const last = loaded ? getLastNavigationWorkspaceRouteSelection() : null;
-  const local = agents.filter((agent) => agent.serverId === serverId);
-  const groups = groupWorkbench(local, serverId);
-  const [first, ...recent] = recentWorkspaces(
-    Array.from(workspaces?.values() ?? []),
-    local,
-    last?.serverId === serverId ? last.workspaceId : undefined,
-  );
+  const { groups, first, recent } = useMemo(() => {
+    const local = agents.filter((agent) => agent.serverId === serverId);
+    const [first, ...recent] = recentWorkspaces(
+      Array.from(workspaces?.values() ?? []),
+      local,
+      last?.serverId === serverId ? last.workspaceId : undefined,
+    );
+    return { groups: groupWorkbench(local, serverId), first, recent };
+  }, [agents, last, serverId, workspaces]);
   const openInbox = useCallback(
     () => router.navigate(buildHostDashboardRoute(serverId)),
     [serverId],
@@ -62,7 +64,7 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
   return (
     <View style={styles.workbench}>
       <Text style={styles.subtitle}>
-        {host?.label ?? serverId} · {online ? "Online" : "Offline snapshot"}
+        {host?.label ?? "Host"} · {online ? "Online" : "Offline snapshot"}
       </Text>
       <Pressable
         accessibilityRole="button"

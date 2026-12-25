@@ -22,7 +22,7 @@ import {
 } from "react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor, MAX_CONTENT_WIDTH } from "@/constants/layout";
-import { useHosts } from "@/runtime/host-runtime";
+import { useHostLabel } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import { usePermissionTarget } from "@/stores/permission-target-store";
 import {
@@ -1030,7 +1030,7 @@ function PermissionHeader({
   status: DecisionStatus;
   checkStatus: () => void;
 }) {
-  const host = useHosts().find((item) => item.serverId === serverId)?.label || serverId;
+  const host = useHostLabel(serverId);
   const workspace = useSessionStore((state) =>
     workspaceId ? state.sessions[serverId]?.workspaces.get(workspaceId) : null,
   );

@@ -10,6 +10,7 @@ import type { HostRuntimeBootstrapState } from "./_layout";
 const { redirectMock, runtimeStoreAccessMock, workspaceStoreAccessMock, state } = vi.hoisted(() => {
   const hoistedState = {
     pathname: "/",
+    desktop: true,
     storeReady: true,
     bootstrapState: {
       phase: "online",
@@ -51,7 +52,7 @@ vi.mock("@/runtime/host-runtime", () => ({
 }));
 
 vi.mock("@/desktop/daemon/desktop-daemon", () => ({
-  shouldUseDesktopDaemon: () => false,
+  shouldUseDesktopDaemon: () => state.desktop,
 }));
 
 vi.mock("@/screens/startup-splash-screen", () => ({
@@ -70,6 +71,7 @@ describe("Index route startup navigation", () => {
   beforeEach(() => {
     vi.resetModules();
     state.pathname = "/";
+    state.desktop = true;
     state.storeReady = true;
     state.bootstrapState = {
       phase: "online",
@@ -166,7 +168,7 @@ describe("Index route startup navigation", () => {
     expect(redirectMock).toHaveBeenCalledWith("/h/server-2/sessions");
   });
 
-  it("navigates to the startup host root when no last route is persisted", async () => {
+  it("opens Home when no last route is persisted", async () => {
     state.bootstrapState.startupNavigation = {
       target: { serverId: "server-2" },
       lastRoute: null,
@@ -174,7 +176,23 @@ describe("Index route startup navigation", () => {
 
     await renderIndex();
 
-    expect(redirectMock).toHaveBeenCalledWith("/h/server-2");
+    expect(redirectMock).toHaveBeenCalledWith("/home");
+  });
+
+  it("opens Home instead of a stale route on mobile launch", async () => {
+    state.desktop = false;
+    state.bootstrapState.startupNavigation = {
+      target: { serverId: "server-1" },
+      lastRoute: "/h/server-1/sessions",
+    };
+    await renderIndex();
+    expect(redirectMock).toHaveBeenCalledWith("/home");
+  });
+
+  it("still opens Home with saved offline hosts", async () => {
+    state.bootstrapState.startupNavigation = { target: null, lastRoute: null, hasHosts: true };
+    await renderIndex();
+    expect(redirectMock).toHaveBeenCalledWith("/home");
   });
 
   it("falls back to welcome when bootstrap resolves no startup target", async () => {

@@ -10,6 +10,7 @@ import {
 import {
   connectionFromListen,
   normalizeStoredHostProfile,
+  resolveHostName,
   upsertHostConnectionInProfiles,
   registryHasConnection,
   type HostConnection,
@@ -607,7 +608,11 @@ export class HostRuntimeController {
   }
 
   async updateHost(host: HostProfile): Promise<void> {
+    const connectionsChanged =
+      this.host.preferredConnectionId !== host.preferredConnectionId ||
+      !equal(this.host.connections, host.connections);
     this.host = host;
+    if (!connectionsChanged) return;
     this.trackConnectionFirstSeen();
     await this.runProbeCycleNow();
   }
@@ -1732,6 +1737,23 @@ export class HostRuntimeStore {
     });
   }
 
+  private syncHostname(snapshot: HostRuntimeSnapshot): void {
+    const info = snapshot.client?.getLastServerInfoMessage?.();
+    const hostname = info?.hostname?.trim();
+    if (!hostname || info?.serverId !== snapshot.serverId) return;
+    const host = this.hosts.find((item) => item.serverId === snapshot.serverId);
+    if (!host || host.hostname === hostname) return;
+    const updated = {
+      ...host,
+      ...resolveHostName(host.serverId, hostname, host),
+      updatedAt: new Date().toISOString(),
+    };
+    // Metadata alone must not trigger a new transport probe.
+    this.hosts = this.hosts.map((item) => item === host ? updated : item);
+    this.emitHostList();
+    void this.persistHosts();
+  }
+
   private maybeAutoBootstrapAgentDirectory(serverId: string): void {
     const controller = this.controllers.get(serverId);
     if (!controller) {
@@ -1759,6 +1781,7 @@ export class HostRuntimeStore {
     if (snapshot.connectionStatus !== "online") {
       return;
     }
+    this.syncHostname(snapshot);
     if (!didTransitionOnline && snapshot.hasEverLoadedAgentDirectory) {
       return;
     }
@@ -2161,11 +2184,25 @@ export function useHostRuntimeIsDirectoryLoading(serverId: string): boolean {
 
 export function useHosts(): HostProfile[] {
   const store = getHostRuntimeStore();
-  return useSyncExternalStore(
+  const hosts = useSyncExternalStore(
     (onStoreChange) => store.subscribeHostList(onStoreChange),
     () => store.getHosts(),
     () => store.getHosts(),
   );
+  // A legacy or not-yet-connected daemon may have supplied only a routing ID.
+  return useMemo(
+    () =>
+      hosts.map((host, index) =>
+        host.label && host.label !== host.serverId
+          ? host
+          : { ...host, label: host.hostname || `Host ${index + 1}` },
+      ),
+    [hosts],
+  );
+}
+
+export function useHostLabel(serverId: string): string {
+  return useHosts().find((host) => host.serverId === serverId)?.label || "Host";
 }
 
 export interface HostMutations {

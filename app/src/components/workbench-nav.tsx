@@ -1,8 +1,9 @@
 import { router } from "expo-router";
-import { FolderOpen, Inbox, History, Terminal } from "lucide-react-native";
+import { FolderOpen, House, Inbox, History, Terminal } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { goHome } from "@/utils/home-navigation";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   buildHostOpenProjectRoute,
@@ -12,6 +13,7 @@ import {
 } from "@/utils/host-routes";
 
 const tabs = [
+  { label: "Home", icon: House, route: () => "/home" as const },
   { label: "Projects", icon: FolderOpen, route: buildHostOpenProjectRoute },
   { label: "Inbox", icon: Inbox, route: buildHostDashboardRoute },
   { label: "Recent", icon: History, route: buildHostSessionsRoute },
@@ -40,9 +42,11 @@ export function WorkbenchNav({
             testID={`workbench-${label.toLowerCase()}`}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            style={styles.tab}
+            style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             onPress={() => {
-              if (!selected) router.navigate(route(serverId));
+              if (selected) return;
+              if (label === "Home") goHome();
+              else router.navigate(route(serverId));
             }}
           >
             <Icon size={19} color={color} />
@@ -68,5 +72,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     gap: theme.spacing[1],
   },
+  pressed: { backgroundColor: theme.colors.surface2 },
   label: { fontSize: theme.fontSize.xs, fontWeight: theme.fontWeight.medium },
 }));

@@ -25,6 +25,8 @@ type LeftIcon =
   | ((color: string) => ReactElement)
   | null;
 
+const BUTTON_RIPPLE = { color: "rgba(128, 128, 128, 0.22)", foreground: true };
+
 const ICON_SIZE: Record<ButtonSize, number> = { sm: 14, md: 16, lg: 20 };
 
 const styles = StyleSheet.create((theme) => ({
@@ -225,12 +227,13 @@ export function Button({
 
   return (
     <Pressable
+      android_ripple={BUTTON_RIPPLE}
       {...props}
       accessibilityRole={accessibilityRole ?? "button"}
       accessibilityState={accessibilityState}
       disabled={isDisabled}
-      onHoverIn={handleHoverIn}
-      onHoverOut={handleHoverOut}
+      onHoverIn={variant === "ghost" ? handleHoverIn : undefined}
+      onHoverOut={variant === "ghost" ? handleHoverOut : undefined}
       style={pressableStyle}
     >
       {renderIcon()}

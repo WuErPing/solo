@@ -14,6 +14,10 @@ const { historyResult, navigate } = vi.hoisted(() => ({
   navigate: vi.fn(),
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostLabel: () => "Studio.local",
+}));
+
 vi.mock("react-native", () => ({
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("div", props, children),
@@ -54,8 +58,8 @@ vi.mock("lucide-react-native", () => ({
 }));
 
 vi.mock("@/components/headers/menu-header", () => ({
-  MenuHeader: ({ title }: { title: string }) =>
-    React.createElement("header", { "data-testid": "menu-header" }, title),
+  MenuHeader: ({ title, rightContent }: { title: string; rightContent: React.ReactNode }) =>
+    React.createElement("header", { "data-testid": "menu-header" }, title, rightContent),
 }));
 
 vi.mock("@/components/ui/button", () => ({
@@ -172,6 +176,8 @@ describe("SessionsScreen", () => {
     });
 
     expect(container?.querySelector('[data-testid="sessions-loading-spinner"]')).toBeNull();
+    expect(container?.textContent).toContain("Studio.local");
+    expect(container?.textContent).not.toContain("server-1");
     expect(container?.textContent).toContain("No sessions yet");
     expect(container?.textContent).toContain("Back");
   });

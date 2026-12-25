@@ -740,11 +740,16 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 	clientID := hello.ClientID
 	clientType := hello.ClientType
 
+	var hostname *string
+	if name, err := os.Hostname(); err == nil && name != "" {
+		hostname = &name
+	}
 	serverInfo := protocol.NewSessionMessage(&protocol.StatusMessage{
 		Type: "status",
 		Payload: protocol.ServerInfoPayload{
 			Status:   "server_info",
 			ServerID: s.cfg.ServerID,
+			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
 				Voice: &protocol.VoiceCapabilities{
@@ -769,7 +774,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 		_ = conn.Close()
 		return
 	}
-	s.logger.Info("server_info sent", "clientId", clientID, "bytes", len(data), "json", string(data))
+	s.logger.Info("server_info sent", "clientId", clientID, "bytes", len(data))
 
 	// Signal that the hello handshake completed successfully.
 	// This allows the relay client to cancel the openTimer guard,

@@ -57,7 +57,6 @@ test.describe("Settings host page", () => {
 
     await expect(page.getByTestId("settings-operations-restart-card")).toBeVisible();
     await expect(page.getByTestId("settings-operations-restart-button")).toBeVisible();
-    await expect(page.getByTestId("host-page-providers-card")).toBeVisible();
     await expect(page.getByTestId("host-page-remove-host-card")).toBeVisible();
     await expect(page.getByTestId("host-page-remove-host-button")).toBeVisible();
 
@@ -116,8 +115,9 @@ test.describe("Settings host page", () => {
     await expect(sidebar.getByRole("button", { name: "Daemon", exact: true })).toHaveCount(0);
 
     await expect(sidebar.getByRole("button", { name: "General", exact: true })).toBeVisible();
-    await expect(sidebar.getByRole("button", { name: "Diagnostics", exact: true })).toBeVisible();
-    await expect(sidebar.getByRole("button", { name: "About", exact: true })).toBeVisible();
+    await expect(page.getByTestId("host-page-providers-card")).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "Projects", exact: true })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "About Solo", exact: true })).toBeVisible();
   });
 
   test("navigating to /settings/hosts/[serverId] directly renders the host page", async ({
@@ -136,22 +136,16 @@ test.describe("Settings host page", () => {
   test("sidebar pins the local daemon host first with a Local marker", async ({ page }) => {
     const serverId = getSeededServerId();
 
-    // Simulate the Electron desktop bridge so `useIsLocalDaemon` resolves the
-    // seeded host to the local daemon. `manageBuiltInDaemon: false` bypasses
-    // the desktop bootstrap flow so only the sidebar's status query runs.
-    await page.addInitScript((localServerId) => {
-      localStorage.setItem(
-        "@solo:app-settings",
-        JSON.stringify({ theme: "auto", manageBuiltInDaemon: false, sendBehavior: "interrupt" }),
-      );
+    // Both startup and local-host detection use the isolated test daemon.
+    await page.addInitScript(({ localServerId, port }) => {
       (window as unknown as { soloDesktop: unknown }).soloDesktop = {
         platform: "darwin",
         invoke: async (command: string) => {
-          if (command === "desktop_daemon_status") {
+          if (command === "desktop_daemon_status" || command === "start_desktop_daemon") {
             return {
               serverId: localServerId,
               status: "running",
-              listen: null,
+              listen: `127.0.0.1:${port}`,
               hostname: null,
               pid: null,
               home: "",
@@ -165,7 +159,7 @@ test.describe("Settings host page", () => {
         getPendingOpenProject: async () => null,
         events: { on: async () => () => undefined },
       };
-    }, serverId);
+    }, { localServerId: serverId, port: getSeededDaemonPort() });
 
     await gotoAppShell(page);
     await openSettings(page);

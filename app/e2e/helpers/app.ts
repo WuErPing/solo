@@ -178,6 +178,8 @@ async function assertE2EUsesSeededTestDaemon(page: Page): Promise<void> {
 export const gotoAppShell = async (page: Page) => {
   await page.goto("/");
   await ensureE2EStorageSeeded(page);
+  // Shell scenarios need the seeded host's sidebar, which lives under Projects.
+  await page.getByTestId(`home-projects-${process.env.E2E_SERVER_ID}`).click();
 };
 
 export const gotoHome = async (page: Page) => {

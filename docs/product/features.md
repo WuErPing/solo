@@ -1,6 +1,6 @@
 # Solo - Product Feature Detailed Analysis
 
-> 2026-12-25 更新 Web、Android 及配套守护进程的行为。基础版本为 v0.19.0，新增功能见 [Unreleased](../../CHANGELOG.md#unreleased)。
+> 2026-12-26 更新 Web、Android 及配套守护进程的行为。基础版本为 v0.19.0，新增功能见 [Unreleased](../../CHANGELOG.md#unreleased)。
 > [Web 与 Android 验证记录](../verification/reports/web-android-2026-12-25.md)列出了自动化覆盖范围和真机检查结果。
 
 ## Product Overview
@@ -14,6 +14,13 @@
 - **Protocol** (Go): Communication protocol definitions
 - **Supervisor** (Go): Daemon watchdog — spawn/respawn daemon, crash-breaker fallback (see [`docs/architecture/daemon-supervision.md`](../architecture/daemon-supervision.md))
 - **Usage** (Go): Quota/usage tracking module + `solo-usage` CLI
+
+## 首页与主机
+
+- 已配对的 Android 和 Web 从根路径进入 **Home**。即使主机离线，也可以查看已保存的主机和连接状态。首次使用仍显示配对引导，直接打开的页面链接保留原目标。
+- **Continue** 在上次工作区仍可用时显示。**Inbox、Usage、Schedules** 汇总多台主机。多台主机在线时，从全局 **Schedules** 点 **New** 会先选择目标主机。从单台主机卡片可进入 **Projects、Recent、Tmux、Loops**，点主机名称打开连接设置。离线的主机可以直接点 **Retry** 重连。
+- 在工作台底栏、侧栏或详情页顶栏点 **Home** 返回首页。桌面客户端保留启动时恢复上次页面的行为。
+- 主机连接后自动同步并保存 hostname。手动设置的别名在重连时保留。尚未提供名称的旧主机暂时显示为 **Host 1** 等，路由和配对仍使用原有 ID。
 
 ## Core Feature Modules
 

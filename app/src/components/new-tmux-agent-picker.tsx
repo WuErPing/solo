@@ -1,3 +1,4 @@
+import { useHostLabel } from "@/runtime/host-runtime";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useRef, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
@@ -34,6 +35,7 @@ export function NewTmuxAgentPicker({
   visible,
   onClose,
 }: NewTmuxAgentPickerProps) {
+  const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
   const { commandHistory, isLoading } = useAggregatedTmuxAgents({ enabled: visible });
   const { config } = useDaemonConfig(serverId);
@@ -132,7 +134,7 @@ export function NewTmuxAgentPicker({
         </Text>
       ) : null}
       <Text style={styles.optionCmd}>
-        {serverId} · {workspaceRoot}
+        {hostLabel} · {workspaceRoot}
       </Text>
       {selected ? (
         <View testID="tmux-launch-preview" style={styles.preview}>

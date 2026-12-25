@@ -21,6 +21,7 @@ import {
   Server,
   Sparkles,
 } from "lucide-react-native";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule-assistant-panel";
@@ -166,6 +167,7 @@ export function SchedulesDashboardScreen() {
 
   const [selectedStatus, setSelectedStatus] = useState<ScheduleStatus | null>(null);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [choosingHost, setChoosingHost] = useState(false);
 
   useEffect(() => {
     if (isFocused) {
@@ -216,11 +218,11 @@ export function SchedulesDashboardScreen() {
   }, [refreshAll]);
 
   const handleNewSchedule = useCallback(() => {
-    const firstHost = connectedHosts[0];
-    if (!firstHost) {
-      return;
+    if (connectedHosts.length > 1) {
+      setChoosingHost(true);
+    } else if (connectedHosts[0]) {
+      router.navigate(buildHostScheduleCreateRoute(connectedHosts[0].serverId));
     }
-    router.push(buildHostScheduleCreateRoute(firstHost.serverId));
   }, [connectedHosts]);
 
   const handleOpenAssistant = useCallback(() => {
@@ -235,7 +237,6 @@ export function SchedulesDashboardScreen() {
     <View style={styles.container}>
       <BackHeader
         title="Schedules"
-        onBack={() => router.navigate("/")}
         rightContent={
           <View style={styles.headerRight}>
             {connectedHosts.length > 0 ? (
@@ -243,7 +244,7 @@ export function SchedulesDashboardScreen() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  leftIcon={Sparkles}
+                  leftIcon={isCompact ? undefined : Sparkles}
                   onPress={handleOpenAssistant}
                   testID="schedule-assistant-fab"
                 >
@@ -260,11 +261,13 @@ export function SchedulesDashboardScreen() {
                 </Button>
               </>
             ) : null}
-            <View style={styles.headerBadge}>
-              <Text style={styles.headerBadgeText}>
-                {activeCount}/{totalCount} active
-              </Text>
-            </View>
+            {!isCompact ? (
+              <View style={styles.headerBadge}>
+                <Text style={styles.headerBadgeText}>
+                  {activeCount}/{totalCount} active
+                </Text>
+              </View>
+            ) : null}
           </View>
         }
       />
@@ -361,6 +364,25 @@ export function SchedulesDashboardScreen() {
           </View>
         )}
       </ScrollView>
+      <AdaptiveModalSheet
+        title="Schedule on which host?"
+        visible={choosingHost}
+        onClose={() => setChoosingHost(false)}
+      >
+        {connectedHosts.length === 0 ? <Text style={styles.emptySubtitle}>No hosts online</Text> : null}
+        {connectedHosts.map(({ serverId, serverLabel }) => (
+          <Button
+            key={serverId}
+            testID={`schedule-host-${serverId}`}
+            onPress={() => {
+              setChoosingHost(false);
+              router.navigate(buildHostScheduleCreateRoute(serverId));
+            }}
+          >
+            {serverLabel}
+          </Button>
+        ))}
+      </AdaptiveModalSheet>
       {connectedHosts.length > 0 ? (
         <ScheduleAssistantPanel
           visible={isAssistantOpen}

@@ -1,3 +1,4 @@
+import { useHostLabel } from "@/runtime/host-runtime";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -69,6 +70,7 @@ function LoopStatusBadge({ status }: { status: string }) {
 }
 
 function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopId: string }) {
+  const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
   const toast = useToast();
   const { template, instances, latestRecord, isLoading, error } = useLoopTemplateDetail({ serverId, templateId: loopId });
@@ -709,7 +711,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
 
       <AdaptiveModalSheet title="Review re-run" visible={confirmRetry} onClose={() => setConfirmRetry(false)}>
         <View style={styles.modalContent}>
-          <Text style={styles.confirmText}>{serverId} · {loop?.cwd}</Text>
+          <Text style={styles.confirmText}>{hostLabel} · {loop?.cwd}</Text>
           <Text style={styles.confirmText}>{access}</Text>
           <Text style={styles.confirmText}>{loop?.prompt}</Text>
           <Text style={styles.confirmText}>{loop?.verifyChecks?.join("\n") || "No verification command"} · {loop?.maxIterations ?? "Host default"} iterations</Text>

@@ -46,6 +46,10 @@ const { createLoopResult, providersResult, theme } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostLabel: () => "Studio.local",
+}));
+
 vi.mock("react-native", () => ({
   View: ({ children, testID }: React.PropsWithChildren<{ testID?: string }>) =>
     React.createElement("div", { "data-testid": testID }, children),
