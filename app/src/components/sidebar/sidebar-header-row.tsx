@@ -17,12 +17,8 @@ interface SidebarHeaderRowProps {
   accessibilityLabel?: string;
 }
 
-/**
- * Top-of-sidebar header row: a sidebar-height pressable with an icon + label
- * and a full-width border separator beneath. Used as the first element of a
- * sidebar (workspace "Sessions", settings "Back to workspace"). Owns its own
- * separator line so both sidebars converge on the same edge and padding.
- */
+// Standalone headers own their separator. Compact rows share a section
+// divider so trailing actions never interrupt the line.
 export function SidebarHeaderRow({
   icon: Icon,
   iconColor,
@@ -38,10 +34,10 @@ export function SidebarHeaderRow({
   const { theme } = useUnistyles();
 
   const buttonStyle = useCallback(
-    ({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
+    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.button,
       compact && styles.compactButton,
-      (Boolean(hovered) || isActive) && styles.buttonHovered,
+      (pressed || Boolean(hovered) || isActive) && styles.buttonHovered,
     ],
     [isActive, compact],
   );
@@ -53,7 +49,7 @@ export function SidebarHeaderRow({
         iconColor ?? (isHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted);
       return (
         <>
-          <Icon size={theme.iconSize.md} color={resolvedIconColor} />
+          <Icon size={compact ? theme.iconSize.lg : theme.iconSize.md} color={resolvedIconColor} />
           <SidebarHeaderRowLabel label={label} isHighlighted={isHighlighted} compact={compact} />
           {badgeLabel ? <SidebarHeaderRowBadge label={badgeLabel} /> : null}
         </>
@@ -69,17 +65,19 @@ export function SidebarHeaderRow({
       theme.colors.foreground,
       theme.colors.foregroundMuted,
       theme.iconSize.md,
+      theme.iconSize.lg,
     ],
   );
 
   return (
-    <View style={compact ? styles.compactContainer : styles.container}>
+    <View style={compact ? undefined : styles.container}>
       <Pressable
         onPress={onPress}
         testID={testID}
         nativeID={nativeID}
         accessible
         accessibilityRole="button"
+        accessibilityState={{ selected: isActive }}
         accessibilityLabel={accessibilityLabel ?? label}
         style={buttonStyle}
       >
@@ -125,18 +123,14 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomColor: theme.colors.border,
     userSelect: "none",
   },
-  compactContainer: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-  },
   compactButton: {
-    minHeight: { xs: 48, md: 40 },
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[1],
-    justifyContent: "center",
+    minHeight: { xs: 48, md: 38 },
+    paddingHorizontal: theme.spacing[2],
+    justifyContent: "flex-start",
   },
   compactLabel: {
-    fontSize: theme.fontSize.sm,
+    fontSize: { xs: theme.fontSize.base, md: theme.fontSize.sm },
+    color: theme.colors.foreground,
     flexShrink: 1,
   },
   button: {

@@ -1189,7 +1189,7 @@ function SidebarDestinations({
     return count;
   }, [agents]);
   const terminal = (
-    <View style={styles.navGroup}>
+    <View style={styles.terminalRow}>
       <View style={styles.navItem}>
         <SidebarHeaderRow
           compact
@@ -1209,16 +1209,17 @@ function SidebarDestinations({
         onPress={togglePin}
       >
         {pinned ? (
-          <PinOff size={16} color={theme.colors.foregroundMuted} />
+          <PinOff size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
         ) : (
-          <Pin size={16} color={theme.colors.foregroundMuted} />
+          <Pin size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
         )}
       </Pressable>
     </View>
   );
   const destinations = (
-    <>
+    <View style={styles.navigation}>
       <SidebarHeaderRow
+        compact
         icon={Plus}
         iconColor={theme.colors.accent}
         label="New agent"
@@ -1226,6 +1227,7 @@ function SidebarDestinations({
         testID="sidebar-new-agent"
       />
       <SidebarHeaderRow
+        compact
         icon={LayoutDashboard}
         iconColor={theme.colors.palette.amber[500]}
         label="Inbox"
@@ -1236,6 +1238,7 @@ function SidebarDestinations({
         testID="sidebar-dashboard"
       />
       <SidebarHeaderRow
+        compact
         icon={MessagesSquare}
         iconColor={theme.colors.palette.green[500]}
         label="Recent sessions"
@@ -1246,16 +1249,20 @@ function SidebarDestinations({
       <SidebarHeaderRow
         compact
         icon={FolderPlus}
-        iconColor={theme.colors.palette.teal[200]}
+        iconColor={
+          theme.colorScheme === "light" ? theme.colors.accent : theme.colors.palette.teal[200]
+        }
         label="Projects"
         onPress={openProjects}
         isActive={pathname.endsWith("/open-project")}
         testID="sidebar-projects"
       />
       {pinned ? terminal : null}
-      <Text style={styles.navHeading}>Automation</Text>
-      <View style={styles.navGroup}>
-        <View style={styles.navItem}>
+      <Text accessibilityRole="header" style={styles.navHeading}>
+        Automation
+      </Text>
+      <View style={styles.automationRow}>
+        <View style={styles.automationItem}>
           <SidebarHeaderRow
             compact
             icon={Calendar}
@@ -1266,7 +1273,7 @@ function SidebarDestinations({
             testID="sidebar-schedules"
           />
         </View>
-        <View style={styles.navItem}>
+        <View style={styles.automationItem}>
           <SidebarHeaderRow
             compact
             icon={Repeat}
@@ -1279,24 +1286,40 @@ function SidebarDestinations({
         </View>
       </View>
       {!pinned ? terminal : null}
-    </>
+    </View>
   );
   if (height < 620) return <ScrollView style={styles.shortNav}>{destinations}</ScrollView>;
   return destinations;
 }
 
 const styles = StyleSheet.create((theme) => ({
-  pin: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  navigation: {
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[1],
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  terminalRow: { flexDirection: "row", alignItems: "center" },
+  pin: {
+    width: { xs: 48, md: 38 },
+    minHeight: { xs: 48, md: 38 },
+    alignItems: "center",
+    justifyContent: "center",
+  },
   shortNav: { maxHeight: "48%" },
   navHeading: {
-    paddingHorizontal: theme.spacing[4],
+    marginHorizontal: theme.spacing[2],
+    marginTop: theme.spacing[1],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
     paddingTop: theme.spacing[2],
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.xs,
     fontWeight: theme.fontWeight.medium,
   },
-  navGroup: { flexDirection: "row" },
   navItem: { flex: 1 },
+  automationRow: { flexDirection: "row", flexWrap: "wrap" },
+  automationItem: { flexBasis: 128, flexGrow: 1, flexShrink: 1 },
   sidebarContent: {
     flex: 1,
     minHeight: 0,

@@ -55,3 +55,39 @@ test.describe("sidebar screen navigation", () => {
     });
   }
 });
+
+test("phone drawer aligns navigation labels and keeps the Tmux pin independent", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 785 });
+  await gotoAppShell(page);
+  await expect(page).toHaveURL(/\/h\//);
+  await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
+  const item = (id: string) => page.getByTestId(`sidebar-${id}`).first();
+  const pin = item("toggle-tmux-pin");
+  await expect(pin).toBeInViewport();
+  const checkRows = async () => {
+    const rows = [
+      ["new-agent", "New agent"],
+      ["dashboard", "Inbox"],
+      ["sessions", "Recent sessions"],
+      ["projects", "Projects"],
+      ["tmux-dashboard", "Tmux"],
+      ["schedules", "Schedules"],
+    ];
+    const boxes = await Promise.all(
+      rows.map(([id, label]) => item(id).getByText(label, { exact: true }).boundingBox()),
+    );
+    const left = boxes.map((box) => Math.round(box!.x));
+    expect(Math.max(...left) - Math.min(...left)).toBeLessThanOrEqual(1);
+    const tmux = await item("tmux-dashboard").boundingBox();
+    const toggle = await pin.boundingBox();
+    expect(tmux!.x + tmux!.width).toBeLessThanOrEqual(toggle!.x + 1);
+    expect(toggle!.height).toBeGreaterThanOrEqual(48);
+    expect(toggle!.width).toBeGreaterThanOrEqual(48);
+    expect(Math.abs(tmux!.y + tmux!.height / 2 - toggle!.y - toggle!.height / 2)).toBeLessThan(1);
+  };
+  await expect(async () => checkRows()).toPass({ timeout: 3000 });
+  const before = await pin.getAttribute("aria-label");
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-label", before === "Pin Tmux" ? "Unpin Tmux" : "Pin Tmux");
+  await checkRows();
+});

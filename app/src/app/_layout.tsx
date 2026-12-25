@@ -20,7 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { View } from "react-native";
+import { StatusBar, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView as _GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { Extrapolation, interpolate, runOnJS, useSharedValue } from "react-native-reanimated";
@@ -990,6 +990,9 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={gestureRootStyle}>
+      {isNative ? (
+        <StatusBar barStyle={theme.colorScheme === "light" ? "dark-content" : "light-content"} />
+      ) : null}
       <NavigationActiveWorkspaceObserver />
       <RootProviders>
         <RuntimeProviders>
