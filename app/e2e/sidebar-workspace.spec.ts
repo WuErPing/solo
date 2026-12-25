@@ -6,7 +6,7 @@ import { test, expect } from "./fixtures";
 import { gotoAppShell } from "./helpers/app";
 import { createTempGitRepo } from "./helpers/workspace";
 import { expectWorkspaceHeader } from "./helpers/workspace-ui";
-import { connectWorkspaceSetupClient } from "./helpers/workspace-setup";
+import { connectWorkspaceSetupClient, getCurrentWorkspaceIdFromRoute } from "./helpers/workspace-setup";
 
 function getServerId(): string {
   const serverId = process.env.E2E_SERVER_ID;
@@ -85,6 +85,41 @@ async function waitForSidebarWorkspace(page: import("@playwright/test").Page, wo
 }
 
 test.describe("Sidebar workspace list", () => {
+  test("Projects and the phone drawer list the same projects in the same order", async ({ page }) => {
+    const client = await connectWorkspaceSetupClient();
+    const directories = [];
+    const ids: string[] = [];
+    try {
+      for (let index = 0; index < 6; index++) {
+        const directory = await createTempDirectory(`000-projects-${index}-`);
+        directories.push(directory);
+        ids.push((await openProjectViaDaemon(client, directory.path)).id);
+      }
+      await page.setViewportSize({ width: 360, height: 785 });
+      await gotoAppShell(page);
+      const list = page.getByTestId(/^open-project-row-/);
+      const drawer = page.getByTestId(/^sidebar-project-row-/);
+      const names = directories.map(({ path: dir }) => path.basename(dir));
+      const labels = (texts: string[]) => texts.flatMap((text) => names.filter((name) => text.includes(name)));
+      await expect.poll(async () => labels(await list.allTextContents())).toEqual(names);
+      const title = await page.getByText(/^Projects \(\d+\)$/).first().innerText();
+      await page.getByRole("button", { name: "Open menu", exact: true }).click();
+      await expect(page.getByTestId("sidebar-projects")).toHaveAccessibleName(title);
+      await expect.poll(async () => labels(await drawer.allTextContents())).toEqual(names);
+      await page.getByTestId("sidebar-projects").click();
+      await list.filter({ hasText: names[5] }).click();
+      await expect(page).toHaveURL(/\/workspace\//);
+      expect(await getCurrentWorkspaceIdFromRoute(page)).toBe(ids[5]);
+    } finally {
+      try {
+        for (const id of ids) await client.removeProject([id]);
+      } finally {
+        await client.close();
+        await Promise.all(directories.map((directory) => directory.cleanup()));
+      }
+    }
+  });
+
   test("project with GitHub remote shows owner/repo name in sidebar", async ({ page }) => {
     const client = await connectWorkspaceSetupClient();
     const repo = await createTempGitRepo("sidebar-remote-", { withRemote: true });

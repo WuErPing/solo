@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, Pressable, ScrollView } from "react-native";
+import { View, Text, Pressable, FlatList } from "react-native";
 import { router } from "expo-router";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import {
-  getLastNavigationWorkspaceRouteSelection,
-  hydrateLastNavigationWorkspaceRouteSelection,
-  useIsLastNavigationWorkspaceRouteSelectionLoaded,
-} from "@/stores/navigation-active-workspace-store";
+import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
+import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { groupWorkbench, recentWorkspaces } from "@/utils/workbench";
 import { formatTimeAgo } from "@/utils/time";
 import { shortenPath } from "@/utils/shorten-path";
@@ -17,21 +14,20 @@ import {
   buildHostDashboardRoute,
   buildHostWorkspaceRoute,
 } from "@/utils/host-routes";
-import { StyleSheet } from "react-native-unistyles";
-import { FolderOpen, Smartphone } from "lucide-react-native";
+import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { ChevronDown, ChevronRight, FolderOpen, Smartphone } from "lucide-react-native";
 import { SoloLogo } from "@/components/icons/solo-logo";
 import { Button } from "@/components/ui/button";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { useOpenProjectPicker } from "@/hooks/use-open-project-picker";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
-import { useHasWorkspaces } from "@/stores/session-store-hooks";
 import {
-  useIsCompactFormFactor,
-  HEADER_INNER_HEIGHT,
-  HEADER_INNER_HEIGHT_MOBILE,
-  HEADER_TOP_PADDING_MOBILE,
-} from "@/constants/layout";
+  useWorkspace,
+  useWorkspaceStructure,
+  type WorkspaceStructureProject,
+} from "@/stores/session-store-hooks";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
@@ -42,19 +38,15 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
   const host = hosts.find((h) => h.serverId === serverId);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
   const { agents } = useAggregatedAgents();
-  const loaded = useIsLastNavigationWorkspaceRouteSelectionLoaded();
-  useEffect(() => {
-    void hydrateLastNavigationWorkspaceRouteSelection();
-  }, []);
-  const last = loaded ? getLastNavigationWorkspaceRouteSelection() : null;
-  const { groups, first, recent } = useMemo(() => {
+  const last = useLastNavigationWorkspaceRouteSelection();
+  const { groups, first } = useMemo(() => {
     const local = agents.filter((agent) => agent.serverId === serverId);
-    const [first, ...recent] = recentWorkspaces(
+    const [first] = recentWorkspaces(
       Array.from(workspaces?.values() ?? []),
       local,
       last?.serverId === serverId ? last.workspaceId : undefined,
     );
-    return { groups: groupWorkbench(local, serverId), first, recent };
+    return { groups: groupWorkbench(local, serverId), first };
   }, [agents, last, serverId, workspaces]);
   const openInbox = useCallback(
     () => router.navigate(buildHostDashboardRoute(serverId)),
@@ -104,22 +96,86 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
           </Text>
         </Pressable>
       ))}
-      {recent.length > 0 ? <Text style={styles.section}>Recent projects</Text> : null}
-      {recent.slice(0, 3).map((workspace) => (
-        <Pressable
-          key={workspace.id}
-          accessibilityRole="button"
-          style={styles.item}
-          onPress={() => router.navigate(buildHostWorkspaceRoute(serverId, workspace.id))}
-        >
-          <Text style={styles.itemTitle} numberOfLines={1}>
-            {workspace.projectDisplayName} · {workspace.name}
-          </Text>
-          <Text style={styles.meta} numberOfLines={1} ellipsizeMode="middle">
-            {shortenPath(workspace.workspaceDirectory)}
-          </Text>
-        </Pressable>
-      ))}
+      <Text accessibilityRole="header" style={styles.section}>
+        All projects
+      </Text>
+    </View>
+  );
+}
+
+function WorkspaceLink({
+  serverId,
+  workspaceId,
+  project,
+}: {
+  serverId: string;
+  workspaceId: string;
+  project?: WorkspaceStructureProject;
+}) {
+  const workspace = useWorkspace(serverId, workspaceId);
+  if (!workspace) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      testID={
+        project ? `open-project-row-${project.projectKey}` : `open-project-workspace-${workspaceId}`
+      }
+      onPress={() => router.navigate(buildHostWorkspaceRoute(serverId, workspaceId))}
+      style={({ pressed }) => [styles.link, !project && styles.child, pressed && styles.pressed]}
+    >
+      <Text style={styles.itemTitle} numberOfLines={1}>
+        {project?.projectName ?? workspace.name}
+      </Text>
+      <Text style={styles.meta} numberOfLines={1} ellipsizeMode="middle">
+        {project?.projectKind === "git" ? workspace.name + " · " : ""}
+        {shortenPath(workspace.workspaceDirectory)}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ProjectRow({
+  serverId,
+  project,
+}: {
+  serverId: string;
+  project: WorkspaceStructureProject;
+}) {
+  const { theme } = useUnistyles();
+  const collapsed = useSidebarCollapsedSectionsStore((state) =>
+    state.collapsedProjectKeys.has(project.projectKey),
+  );
+  const toggle = useSidebarCollapsedSectionsStore((state) => state.toggleProjectCollapsed);
+  const Chevron = collapsed ? ChevronRight : ChevronDown;
+  return (
+    <View style={styles.project}>
+      {project.workspaceKeys.length === 1 ? (
+        <WorkspaceLink
+          serverId={serverId}
+          project={project}
+          workspaceId={project.workspaceKeys[0]!}
+        />
+      ) : (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: !collapsed }}
+            testID={`open-project-row-${project.projectKey}`}
+            style={({ pressed }) => [styles.projectHeader, pressed && styles.pressed]}
+            onPress={() => toggle(project.projectKey)}
+          >
+            <Text style={[styles.itemTitle, styles.flex]} numberOfLines={1}>
+              {project.projectName}
+            </Text>
+            <Text style={styles.meta}>{project.workspaceKeys.length} workspaces</Text>
+            <Chevron size={18} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          {!collapsed &&
+            project.workspaceKeys.map((id) => (
+              <WorkspaceLink key={id} serverId={serverId} workspaceId={id} />
+            ))}
+        </>
+      )}
     </View>
   );
 }
@@ -128,7 +184,14 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
   const openDesktopAgentList = usePanelStore((s) => s.openDesktopAgentList);
   const openProjectPicker = useOpenProjectPicker(serverId);
   const hasHydrated = useSessionStore((s) => s.sessions[serverId]?.hasHydratedWorkspaces ?? false);
-  const hasProjects = useHasWorkspaces(serverId);
+  const { projects } = useWorkspaceStructure(serverId);
+  const hasProjects = projects.length > 0;
+  const renderProject = useCallback(
+    ({ item }: { item: WorkspaceStructureProject }) => (
+      <ProjectRow serverId={serverId} project={item} />
+    ),
+    [serverId],
+  );
   const isLocalDaemon = useIsLocalDaemon(serverId);
   const [isPairDeviceOpen, setIsPairDeviceOpen] = useState(false);
 
@@ -147,49 +210,62 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
   const handleOpenPairDevice = useCallback(() => setIsPairDeviceOpen(true), []);
   const handleClosePairDevice = useCallback(() => setIsPairDeviceOpen(false), []);
 
+  const addProject = (
+    <Button
+      variant={hasProjects ? "outline" : "default"}
+      size={hasProjects ? "sm" : "md"}
+      leftIcon={FolderOpen}
+      onPress={handleOpenPicker}
+      testID="open-project-submit"
+    >
+      Add a project
+    </Button>
+  );
+
   return (
     <View style={styles.container}>
-      <MenuHeader borderless />
-      <ScrollView contentContainerStyle={styles.content}>
-        <TitlebarDragRegion />
-        {hasProjects ? (
-          <ProjectWorkbench serverId={serverId} />
-        ) : (
-          <>
+      <MenuHeader
+        title={hasProjects || hasHydrated ? `Projects (${projects.length})` : "Projects"}
+        rightContent={hasProjects ? addProject : undefined}
+      />
+      <FlatList
+        key={serverId}
+        testID="open-project-list"
+        contentContainerStyle={[styles.content, !hasProjects && styles.centered]}
+        data={projects}
+        keyExtractor={(project) => project.projectKey}
+        renderItem={renderProject}
+        ListHeaderComponent={hasProjects ? <ProjectWorkbench serverId={serverId} /> : null}
+        ListEmptyComponent={
+          <View style={styles.headingGroup}>
+            <TitlebarDragRegion />
             <View style={styles.logo}>
               <SoloLogo size={56} />
             </View>
-            <View style={styles.headingGroup}>
-              <Text style={styles.heading}>What shall we build today?</Text>
-              {hasHydrated && !hasProjects ? (
-                <Text style={styles.subtitle}>
-                  Add a project folder to start running agents on your codebase
-                </Text>
-              ) : null}
+            <Text style={styles.heading}>What shall we build today?</Text>
+            {hasHydrated ? (
+              <Text style={styles.subtitle}>
+                Add a project folder to start running agents on your codebase
+              </Text>
+            ) : null}
+            <View style={styles.cta}>{addProject}</View>
+          </View>
+        }
+        ListFooterComponent={
+          isLocalDaemon ? (
+            <View style={styles.cta}>
+              <Button
+                variant="outline"
+                leftIcon={Smartphone}
+                onPress={handleOpenPairDevice}
+                testID="open-project-pair-device"
+              >
+                Pair device
+              </Button>
             </View>
-          </>
-        )}
-        <View style={styles.cta}>
-          <Button
-            variant={hasProjects ? "outline" : "default"}
-            leftIcon={FolderOpen}
-            onPress={handleOpenPicker}
-            testID="open-project-submit"
-          >
-            Add a project
-          </Button>
-          {isLocalDaemon ? (
-            <Button
-              variant="outline"
-              leftIcon={Smartphone}
-              onPress={handleOpenPairDevice}
-              testID="open-project-pair-device"
-            >
-              Pair device
-            </Button>
-          ) : null}
-        </View>
-      </ScrollView>
+          ) : null
+        }
+      />
       <WorkbenchNav serverId={serverId} current="Projects" />
       <PairDeviceModal
         visible={isPairDeviceOpen}
@@ -207,18 +283,33 @@ const styles = StyleSheet.create((theme) => ({
     userSelect: "none",
   },
   content: {
-    position: "relative",
     flexGrow: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 0,
-    padding: theme.spacing[6],
-    paddingBottom: {
-      xs: HEADER_INNER_HEIGHT_MOBILE + HEADER_TOP_PADDING_MOBILE + theme.spacing[6],
-      md: HEADER_INNER_HEIGHT + theme.spacing[6],
-    },
+    padding: { xs: theme.spacing[4], md: theme.spacing[6] },
+    width: "100%",
+    maxWidth: 600,
+    alignSelf: "center",
   },
-  workbench: { width: "100%", maxWidth: 540, gap: theme.spacing[3] },
+  centered: { justifyContent: "center" },
+  workbench: { gap: theme.spacing[3] },
+  project: {
+    backgroundColor: theme.colors.surface1,
+    borderRadius: theme.borderRadius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    marginTop: theme.spacing[3],
+    overflow: "hidden",
+  },
+  projectHeader: {
+    padding: theme.spacing[3],
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    minHeight: 50,
+  },
+  flex: { flex: 1 },
+  link: { padding: theme.spacing[3], gap: theme.spacing[1] },
+  child: { borderTopWidth: 1, borderTopColor: theme.colors.border, paddingLeft: theme.spacing[6] },
+  pressed: { backgroundColor: theme.colors.surface2 },
   continue: {
     padding: theme.spacing[4],
     gap: theme.spacing[1],

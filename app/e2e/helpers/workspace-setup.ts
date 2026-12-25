@@ -11,6 +11,7 @@ import type { SessionOutboundMessage } from "@server/shared/messages";
 interface WorkspaceSetupDaemonClient {
   connect(): Promise<void>;
   close(): Promise<void>;
+  removeProject(workspaceIds: string[]): Promise<unknown>;
   openProject(cwd: string): Promise<{
     workspace: {
       id: string;

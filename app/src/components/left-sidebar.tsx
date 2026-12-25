@@ -840,13 +840,7 @@ function MobileSidebar({
 
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.value,
-    pointerEvents: backdropOpacity.value > 0.01 ? "auto" : "none",
   }));
-
-  let overlayPointerEvents: "auto" | "none" | "box-none";
-  if (!isWeb) overlayPointerEvents = "box-none";
-  else if (isOpen) overlayPointerEvents = "auto";
-  else overlayPointerEvents = "none";
 
   const backdropStyle = useMemo(
     () => [staticStyles.backdrop, backdropAnimatedStyle],
@@ -862,10 +856,12 @@ function MobileSidebar({
     [mobileSidebarInsetStyle, sidebarAnimatedStyle, theme.colors.surfaceSidebar],
   );
 
+  // Disable the entire closed drawer, including its transparent backdrop, even
+  // if the native animation is interrupted by navigation.
   return (
     <View
       style={StyleSheet.absoluteFill}
-      pointerEvents={overlayPointerEvents}
+      pointerEvents={isOpen ? "auto" : "none"}
       accessibilityElementsHidden={!isOpen}
       importantForAccessibility={isOpen ? "auto" : "no-hide-descendants"}
     >
@@ -876,6 +872,7 @@ function MobileSidebar({
           <View style={styles.sidebarContent} pointerEvents="auto">
             <SidebarDestinations
               activeServerId={activeServerId}
+              projectCount={isInitialLoad ? null : projects.length}
               theme={theme}
               handleNewAgent={handleNewAgent}
               handleViewMore={handleViewMore}
@@ -1034,6 +1031,7 @@ function DesktopSidebar({
           {padding.top > 0 ? <View style={paddingTopSpacerStyle} /> : null}
           <SidebarDestinations
             activeServerId={activeServerId}
+            projectCount={isInitialLoad ? null : projects.length}
             theme={theme}
             handleNewAgent={handleNewAgent}
             handleViewMore={handleViewMore}
@@ -1116,6 +1114,7 @@ const staticStyles = RNStyleSheet.create({
 
 function SidebarDestinations({
   activeServerId,
+  projectCount,
   theme,
   handleNewAgent,
   handleViewMore,
@@ -1125,6 +1124,7 @@ function SidebarDestinations({
   handleLoops,
 }: {
   activeServerId: string | null;
+  projectCount: number | null;
   theme: SidebarTheme;
   handleNewAgent: () => void;
   handleViewMore: () => void;
@@ -1246,6 +1246,8 @@ function SidebarDestinations({
           theme.colorScheme === "light" ? theme.colors.accent : theme.colors.palette.teal[200]
         }
         label="Projects"
+        badgeLabel={projectCount?.toString()}
+        accessibilityLabel={projectCount === null ? "Projects" : `Projects (${projectCount})`}
         onPress={openProjects}
         isActive={pathname.endsWith("/open-project")}
         testID="sidebar-projects"

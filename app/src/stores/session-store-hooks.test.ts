@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DaemonClient } from "@server/client/daemon-client";
 import {
@@ -170,6 +170,22 @@ describe("useWorkspaceFields", () => {
 });
 
 describe("useWorkspaceStructure", () => {
+  it("groups each workspace snapshot once across Projects and the sidebar", () => {
+    initializeWorkspaces([createWorkspace({ id: "workspace-a" })]);
+    const snapshot = useSessionStore.getState().sessions[SERVER_ID]!.workspaces;
+    const reads = vi.spyOn(snapshot, "values");
+    try {
+      renderHook(() => useWorkspaceStructure(SERVER_ID));
+      renderHook(() => useWorkspaceStructure(SERVER_ID));
+      act(() => {
+        useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
+      });
+      expect(reads).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it("changes for membership updates but not status-only updates", () => {
     const workspaceA = createWorkspace({ id: "workspace-a", name: "A" });
     const workspaceB = createWorkspace({ id: "workspace-b", name: "B" });

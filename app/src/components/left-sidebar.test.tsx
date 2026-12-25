@@ -123,8 +123,8 @@ vi.mock("@/constants/layout", () => ({
 }));
 
 vi.mock("@/constants/platform", () => ({
-  isWeb: true,
-  isNative: false,
+  isWeb: false,
+  isNative: true,
 }));
 
 vi.mock("@/stores/panel-store", () => ({
@@ -166,7 +166,8 @@ vi.mock("@/hooks/use-schedule-project-counts", () => ({
 vi.mock("@/contexts/sidebar-animation-context", () => ({
   useSidebarAnimation: () => ({
     translateX: { value: 0 },
-    backdropOpacity: { value: 0 },
+    // Keep the animation at its open value, even as navigation closes the drawer.
+    backdropOpacity: { value: 1 },
     windowWidth: 390,
     animateToOpen: vi.fn(),
     animateToClose: vi.fn(),
@@ -203,10 +204,12 @@ vi.mock("@/hooks/use-new-agent-action", () => ({
 
 vi.mock("@/components/sidebar/sidebar-header-row", () => ({
   SidebarHeaderRow: ({
+    badgeLabel,
     label,
     onPress,
     testID,
   }: {
+    badgeLabel?: string;
     label: string;
     onPress?: () => void;
     testID?: string;
@@ -215,6 +218,7 @@ vi.mock("@/components/sidebar/sidebar-header-row", () => ({
       "button",
       { type: "button", onClick: onPress, "data-testid": testID },
       label,
+      badgeLabel,
     ),
 }));
 
@@ -295,6 +299,26 @@ describe("LeftSidebar", () => {
     });
   });
 
+  it("releases taps on Projects even if the drawer animation has not finished", async () => {
+    panelState.isOpen = true;
+    await act(async () => {
+      root?.render(<LeftSidebar selectedAgentId="active" />);
+    });
+    const overlay = container!.firstElementChild!;
+    expect(getComputedStyle(overlay).pointerEvents).toBe("auto");
+    const projects = container!.querySelector<HTMLElement>('[data-testid="sidebar-projects"]')!;
+    await act(async () => projects.click());
+    expect(panelState.showMobileAgent).toHaveBeenCalledOnce();
+
+    panelState.isOpen = false;
+    await act(async () => {
+      root?.render(<LeftSidebar />);
+    });
+    expect(container!.firstElementChild).toBe(overlay);
+    expect(getComputedStyle(overlay).pointerEvents).toBe("none");
+    expect(getComputedStyle(overlay.firstElementChild!).pointerEvents).toBe("none");
+  });
+
   it("closes the drawer and returns to the existing home screen", async () => {
     await act(async () => {
       root?.render(<LeftSidebar />);
@@ -314,7 +338,7 @@ describe("LeftSidebar", () => {
     expect(container?.textContent).toContain("Recent sessions");
     expect(container?.textContent).toContain("Automation");
     const projects = container?.querySelector<HTMLElement>('[data-testid="sidebar-projects"]');
-    expect(projects).toBeTruthy();
+    expect(projects?.textContent).toBe("Projects1");
     await act(async () => projects?.click());
     expect(router.navigate).toHaveBeenCalledWith("/hosts/srv/open-project");
   });

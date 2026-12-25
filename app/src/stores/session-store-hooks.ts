@@ -174,6 +174,14 @@ export function useWorkspaceExecutionAuthority(
   );
 }
 
+// Projects and the sidebar can be mounted together. The session store replaces
+// the map on edits, so both views can share its grouping and alphabetical sort.
+// User-defined ordering is applied separately and can change without a new map.
+const projectsByWorkspaceMap = new WeakMap<
+  ReadonlyMap<string, WorkspaceDescriptor>,
+  WorkspaceStructureProject[]
+>();
+
 function selectWorkspaceStructureProjects(
   state: SessionStoreSnapshot,
   serverId: string | null,
@@ -187,10 +195,13 @@ function selectWorkspaceStructureProjects(
     return EMPTY_WORKSPACE_STRUCTURE.projects;
   }
 
+  const cached = projectsByWorkspaceMap.get(workspaces);
+  if (cached) return cached;
+
   const byProject = new Map<
     string,
     WorkspaceStructureProject & {
-      workspaces: { workspaceId: string; workspaceName: string; workspaceKey: string }[];
+      workspaces: { workspaceId: string; workspaceName: string }[];
     }
   >();
 
@@ -206,13 +217,12 @@ function selectWorkspaceStructureProjects(
         workspaceKeys: [],
         workspaces: [],
       } satisfies WorkspaceStructureProject & {
-        workspaces: { workspaceId: string; workspaceName: string; workspaceKey: string }[];
+        workspaces: { workspaceId: string; workspaceName: string }[];
       });
 
     project.workspaces.push({
       workspaceId: workspace.id,
       workspaceName: workspace.name,
-      workspaceKey: `${serverId}:${workspace.id}`,
     });
     byProject.set(workspace.projectId, project);
   }
@@ -228,6 +238,7 @@ function selectWorkspaceStructureProjects(
   );
 
   projects.sort(compareWorkspaceStructureProjects);
+  projectsByWorkspaceMap.set(workspaces, projects);
   return projects;
 }
 
