@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1353,5 +1354,27 @@ func TestFriendlyTmuxError(t *testing.T) {
 				t.Errorf("friendlyTmuxError(%v) = %q, want %q", tt.err, got.Error(), tt.want)
 			}
 		})
+	}
+}
+
+func TestTmuxHistorySurvivesScanError(t *testing.T) {
+	sess, conn := newAgentStreamTestSession(t)
+	NewAgentCommandStore(sess.cfg.SoloHome).Merge([]AgentCommandEntry{{AgentName: "pi", LaunchCmd: "pi --help"}})
+	t.Setenv("PATH", t.TempDir()) // No tmux executable, regardless of the developer's running sessions.
+	sess.handleTmuxListAgents(&protocol.TmuxListAgentsRequest{RequestID: "history"})
+	select {
+	case data := <-conn.written:
+		var envelope struct {
+			Message protocol.TmuxListAgentsResponse `json:"message"`
+		}
+		if err := json.Unmarshal(data, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		got := envelope.Message.Payload
+		if got.Error == nil || got.RequestID != "history" || len(got.CommandHistory) != 1 || got.CommandHistory[0].LaunchCmd != "pi --help" {
+			t.Fatalf("expected the saved command alongside the scan error, got %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing tmux list response")
 	}
 }

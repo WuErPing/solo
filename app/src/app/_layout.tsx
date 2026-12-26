@@ -524,11 +524,13 @@ function AppContainer({
     </View>
   );
 
-  if (!isCompactLayout) {
-    return content;
-  }
-
-  return <MobileGestureWrapper chromeEnabled={chromeEnabled}>{content}</MobileGestureWrapper>;
+  // Keep the navigation stack mounted across size changes. On wide screens the
+  // drawer gesture is disabled and the desktop sidebar handles navigation.
+  return (
+    <MobileGestureWrapper chromeEnabled={isCompactLayout && chromeEnabled}>
+      {content}
+    </MobileGestureWrapper>
+  );
 }
 
 function MobileGestureWrapper({

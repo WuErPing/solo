@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { filterSlashCommands, AGENT_COMMANDS } from "./agent-commands";
 
 describe("filterSlashCommands", () => {
+  it("recognizes the Qoder CLI name reported by tmux", () => {
+    expect(filterSlashCommands("qodercli", "/ver")).toEqual([{ label: "verify", command: "/verify" }]);
+  });
+
   it("returns empty when input does not start with /", () => {
     expect(filterSlashCommands("claude", "compact")).toEqual([]);
     expect(filterSlashCommands("claude", "")).toEqual([]);

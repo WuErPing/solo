@@ -98,6 +98,57 @@ describe("useTmuxCapturePane", () => {
     await waitFor(() => expect(result.current.error).toBe("pane gone"));
   });
 
+  it("keeps the last frame across a failed capture and recovers without a stale hash", async () => {
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "stable", contentHash: "one" });
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.content).toBe("stable"));
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "", error: "timeout" });
+    act(() => { result.current.refetch(); });
+    await waitFor(() => expect(result.current.error).toBe("timeout"));
+    expect(result.current.content).toBe("stable");
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "recovered", contentHash: "two" });
+    act(() => { result.current.refetch(); });
+    await waitFor(() => expect(result.current.content).toBe("recovered"));
+    expect(result.current.error).toBeNull();
+    expect(mockClient.tmuxCapturePane).toHaveBeenLastCalledWith("pane-1", -200, undefined, undefined);
+  });
+
+  it("keeps reading the shorter range if loading earlier history fails", async () => {
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.content).toBe("$ ls\nfile.txt"));
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "", error: "capture failed" });
+    act(() => { result.current.loadMoreHistory(); });
+    await waitFor(() => expect(result.current.error).toBe("capture failed"));
+    expect(result.current.content).toBe("$ ls\nfile.txt");
+    expect(result.current.isLoadingMore).toBe(false);
+  });
+
+  it("revalidates a cached history range before displaying it", async () => {
+    const cache = createQueryClient();
+    cache.setQueryData(["tmux-capture-pane", "host", "%1", 400, "auto"], { content: "obsolete" });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: cache }, children);
+    const { result } = renderHook(() => useTmuxCapturePane("host", "%1", true), { wrapper });
+    await waitFor(() => expect(result.current.content).toBe("$ ls\nfile.txt"));
+    let complete!: (value: object) => void;
+    mockClient.tmuxCapturePane.mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+    act(() => { result.current.loadMoreHistory(); });
+    expect(result.current.isLoadingMore).toBe(true);
+    expect(result.current.content).toBe("$ ls\nfile.txt");
+    complete({ content: "earlier\n$ ls\nfile.txt" });
+    await waitFor(() => expect(result.current.content).toContain("earlier"));
+  });
+
+  it("accepts a resized terminal even when its text is unchanged", async () => {
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "still", contentHash: "same", paneCols: 80 });
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.paneCols).toBe(80));
+    mockClient.tmuxCapturePane.mockResolvedValue({ changed: false, contentHash: "same", paneCols: 100 });
+    act(() => { result.current.refetch(); });
+    await waitFor(() => expect(result.current.paneCols).toBe(100));
+    expect(result.current.content).toBe("still");
+  });
+
   it("uses default scrollback of 200 lines", async () => {
     const { result } = renderCapturePaneHook();
 
@@ -388,7 +439,7 @@ describe("useTmuxCapturePane", () => {
   it("pauses polling when app is backgrounded", async () => {
     vi.useFakeTimers();
     try {
-      const { result } = renderCapturePaneHook();
+      const { result, rerender } = renderCapturePaneHook();
 
       await vi.waitFor(() => {
         expect(result.current.content).toBe("$ ls\nfile.txt");
@@ -401,13 +452,8 @@ describe("useTmuxCapturePane", () => {
       });
 
       // Simulate app going to background — refetchInterval returns false
-      act(() => {
-        mockAppVisible.value = false;
-      });
-      act(() => {
-        result.current.setAutoRefresh(false);
-        result.current.setAutoRefresh(true);
-      });
+      mockAppVisible.value = false;
+      rerender();
 
       // Drain any already-scheduled poll tick, then clear history.
       await act(async () => {
@@ -675,17 +721,15 @@ describe("useTmuxCapturePane", () => {
     const callsBeforeSwitch = mockClient.tmuxCapturePane.mock.calls.length;
     expect(callsBeforeSwitch).toBeGreaterThanOrEqual(1);
 
-    // Switch to pane-B; mock still returns the same content payload.
-    // If prevResultRef were NOT reset on paneId change, the hook might
-    // incorrectly dedup against pane-A's cached result. We verify reset
-    // by asserting the new pane triggers its own fresh fetch.
+    // Never expose the prior pane while a fresh request is in flight.
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "pane-B-only", error: null });
     paneId = "pane-B";
     rerender();
-
+    expect(result.current.content).not.toBe("same-content");
     await waitFor(() => {
       expect(mockClient.tmuxCapturePane.mock.calls.length).toBeGreaterThan(callsBeforeSwitch);
+      expect(result.current.content).toBe("pane-B-only");
     });
-    expect(result.current.content).toBe("same-content");
   });
 
   it("returns new result object when content changes across polls", async () => {

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
@@ -79,6 +79,22 @@ export function tmuxCapturePanePanePrefix(
   return ["tmux-capture-pane", serverId, paneId];
 }
 
+type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols"> & {
+  contentHash?: string;
+};
+
+// A larger cached range may belong to an earlier visit. Keep showing the
+// current snapshot until the request succeeds, even on a cache hit.
+function resolveRange(query: UseQueryResult<Capture>, fallback?: Capture) {
+  const isLoadingMore = Boolean(fallback && query.isFetching);
+  return {
+    data: fallback && (isLoadingMore || query.error || query.data?.error) ? fallback : query.data,
+    captureError: isLoadingMore ? null : query.data?.error,
+    isLoading: !fallback && query.isLoading,
+    isLoadingMore,
+  };
+}
+
 export function useTmuxCapturePane(
   serverId: string,
   paneId: string,
@@ -87,7 +103,8 @@ export function useTmuxCapturePane(
   paneIdentity?: string,
   initialScrollback = DEFAULT_SCROLLBACK_LINES,
 ): TmuxCapturePaneResult {
-  const [scrollbackLines, setScrollbackLines] = useState(initialScrollback);
+  const [range, setRange] = useState<{ lines: number; fallback?: Capture }>({ lines: initialScrollback });
+  const scrollbackLines = range.lines;
   const [autoRefresh, setAutoRefresh] = useState(true);
   const store = getHostRuntimeStore();
   const client = store.getClient(serverId);
@@ -95,86 +112,57 @@ export function useTmuxCapturePane(
   const isConnected = isHostRuntimeConnected(snapshot);
   const isAppVisible = useAppVisible();
 
-  const prevResultRef = useRef<{
-    content: string;
-    error: string | null;
-    defaultFg: string | null;
-    defaultBg: string | null;
-    paneCols: number | null;
-  } | null>(null);
-  const lastContentHashRef = useRef<string | null>(null);
-
-  // Reset scrollback, dedup cache, and hash when pane changes
-  const [prevPaneId, setPrevPaneId] = useState(paneId);
-  if (prevPaneId !== paneId) {
-    setPrevPaneId(paneId);
-    setScrollbackLines(DEFAULT_SCROLLBACK_LINES);
-    // eslint-disable-next-line react-hooks/refs -- cache invalidation: must reset synchronously with state reset above
-    prevResultRef.current = null;
-    // eslint-disable-next-line react-hooks/refs -- cache invalidation: must reset synchronously with state reset above
-    lastContentHashRef.current = null;
+  const identity = JSON.stringify([serverId, paneId, paneIdentity]);
+  const [previousIdentity, setPreviousIdentity] = useState(identity);
+  if (previousIdentity !== identity) {
+    setPreviousIdentity(identity);
+    setRange({ lines: initialScrollback });
   }
 
-  // Reset hash when scrollback depth or width changes (different range = different content)
-  useEffect(() => {
-    lastContentHashRef.current = null;
-  }, [scrollbackLines, cols]);
-
-  const { data, isLoading, isFetching, error, refetch } = useQuery({
+  // Keep hashes tied to the exact capture range in the query cache. A late
+  // reply for a different pane or history depth must never replace this one.
+  const query = useQuery<Capture>({
     queryKey: [...tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols), ...(paneIdentity ? [paneIdentity] : [])],
     enabled: enabled && Boolean(client) && isConnected,
-    staleTime: 5_000,
+    staleTime: range.fallback ? 0 : 5_000,
     refetchInterval:
       enabled && isAppVisible && autoRefresh
         ? (query) => computeAdaptiveQueryInterval(query, Date.now())
         : false,
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => {
+      const key = query?.queryKey;
+      return key && key[1] === serverId && key[2] === paneId && key[5] === paneIdentity
+        ? previous : undefined;
+    },
     retry: 1,
-    queryFn: async () => {
+    queryFn: async ({ client: cache, queryKey }) => {
+      const previous = cache.getQueryData<Capture>(queryKey);
       const payload = await withLiveTmuxClient(serverId, (c) =>
-        c.tmuxCapturePane(paneId, -scrollbackLines, lastContentHashRef.current ?? undefined, cols),
+        c.tmuxCapturePane(paneId, -scrollbackLines, previous?.contentHash, cols),
       );
-
-      // Daemon says content unchanged — return cached result (same object ref)
-      if (payload.changed === false && !payload.error) {
-        if (payload.contentHash) {
-          lastContentHashRef.current = payload.contentHash;
-        }
-        if (prevResultRef.current) return prevResultRef.current;
-        return { content: "", error: null, defaultFg: null, defaultBg: null, paneCols: null };
+      if (payload.error && previous) {
+        return { ...previous, contentHash: undefined, error: payload.error };
       }
-
-      // Update hash from daemon response
-      if (payload.contentHash) {
-        lastContentHashRef.current = payload.contentHash;
+      if (payload.changed === false && !payload.error && previous) {
+        return { ...previous, error: null, paneCols: payload.paneCols ?? previous.paneCols };
       }
-
-      const newContent = payload.content ?? "";
-      const payloadWithColors = payload as typeof payload & { defaultFg?: string | null; defaultBg?: string | null };
-      const newDefaultFg = payloadWithColors.defaultFg ?? null;
-      const newDefaultBg = payloadWithColors.defaultBg ?? null;
-      const newPaneCols = payload.paneCols ?? null;
-      if (
-        prevResultRef.current &&
-        prevResultRef.current.content === newContent &&
-        prevResultRef.current.error === (payload.error ?? null) &&
-        prevResultRef.current.defaultFg === newDefaultFg &&
-        prevResultRef.current.defaultBg === newDefaultBg &&
-        prevResultRef.current.paneCols === newPaneCols
-      ) {
-        return prevResultRef.current;
-      }
-      const result = {
-        content: newContent,
+      const colors = payload as typeof payload & { defaultFg?: string | null; defaultBg?: string | null };
+      return {
+        content: payload.content ?? "",
+        contentHash: payload.error ? undefined : payload.contentHash ?? undefined,
         error: payload.error ?? null,
-        defaultFg: newDefaultFg,
-        defaultBg: newDefaultBg,
-        paneCols: newPaneCols,
+        defaultFg: colors.defaultFg ?? null,
+        defaultBg: colors.defaultBg ?? null,
+        paneCols: payload.paneCols ?? null,
       };
-      prevResultRef.current = result;
-      return result;
     },
   });
+
+  const { error, refetch } = query;
+  const { data, captureError, isLoading, isLoadingMore } = resolveRange(query, range.fallback);
+  if (range.fallback && !isLoadingMore && !error && !captureError && query.data) {
+    setRange({ lines: scrollbackLines });
+  }
 
   // Foreground edge refetch: when the app transitions from hidden to visible
   // while autoRefresh is on, refetch immediately instead of waiting for the
@@ -192,41 +180,22 @@ export function useTmuxCapturePane(
   // detects pane activity, so we refetch immediately instead of waiting
   // for the next adaptive-poll tick.
   useEffect(() => {
-    if (!client || !isConnected || !enabled || !autoRefresh) return;
+    if (!client || !isConnected || !enabled || !autoRefresh || !isAppVisible) return;
     return client.on?.("tmux/pane_changed", (message) => {
       if (message.payload.paneIds.includes(paneId)) {
-        void refetch();
+        void refetch({ cancelRefetch: false });
       }
     });
-  }, [client, isConnected, enabled, autoRefresh, paneId, refetch]);
+  }, [client, isConnected, enabled, isAppVisible, autoRefresh, paneId, refetch]);
 
   const loadMoreHistory = useCallback(() => {
     if (scrollbackLines >= MAX_SCROLLBACK_LINES) return;
-    setScrollbackLines((prev) => Math.min(prev + SCROLLBACK_INCREMENT, MAX_SCROLLBACK_LINES));
-  }, [scrollbackLines]);
+    setRange((prev) => ({
+      lines: Math.min(prev.lines + SCROLLBACK_INCREMENT, MAX_SCROLLBACK_LINES),
+      fallback: data,
+    }));
+  }, [scrollbackLines, data]);
 
-  // Pagination-only loading flag: true between a loadMoreHistory() call and the
-  // completion of the resulting scrollback-driven fetch. Must NOT flicker on
-  // the 5s poll refetch — otherwise the "Loading more history..." row toggles
-  // in and out of the ScrollView, causing a content-height pulse every 5s.
-  const isPaginatingRef = useRef(false);
-  const prevScrollbackRef = useRef(scrollbackLines);
-  const [isPaginating, setIsPaginating] = useState(false);
-  /* eslint-disable react-hooks/refs -- previous-value pattern for detecting scrollback changes during render */
-  if (scrollbackLines !== prevScrollbackRef.current) {
-    prevScrollbackRef.current = scrollbackLines;
-    isPaginatingRef.current = true;
-    setIsPaginating(true);
-  }
-  /* eslint-enable react-hooks/refs */
-  useEffect(() => {
-    if (isPaginatingRef.current && !isFetching) {
-      isPaginatingRef.current = false;
-      setIsPaginating(false);
-    }
-  }, [isFetching]);
-
-  const isLoadingMore = isPaginating;
   const hasMoreHistory = scrollbackLines < MAX_SCROLLBACK_LINES;
 
   return useMemo(
@@ -235,7 +204,7 @@ export function useTmuxCapturePane(
       isLoading,
       isLoadingMore,
       error:
-        data?.error ??
+        captureError ??
         (error instanceof Error && error.message !== "Daemon client not available"
           ? error.message
           : null),
@@ -251,6 +220,6 @@ export function useTmuxCapturePane(
       defaultBg: data?.defaultBg ?? null,
       paneCols: data?.paneCols ?? null,
     }),
-    [data, isLoading, isLoadingMore, error, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
+    [data, captureError, isLoading, isLoadingMore, error, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
   );
 }

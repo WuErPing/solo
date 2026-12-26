@@ -59,7 +59,7 @@ export function filterSlashCommands(
 ): AgentCommand[] {
   if (!input.startsWith("/")) return [];
   const query = input.slice(1).toLowerCase();
-  const commands = AGENT_COMMANDS[agentName];
+  const commands = AGENT_COMMANDS[agentName === "qodercli" ? "qoder" : agentName];
   if (!commands) return [];
   if (!query) return commands;
   return commands.filter((c) => c.label.startsWith(query));

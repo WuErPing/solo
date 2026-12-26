@@ -54,9 +54,19 @@ const {
   },
 }));
 
+const { replace, mockRetry } = vi.hoisted(() => ({ replace: vi.fn(), mockRetry: vi.fn() }));
+const hosts = [{ serverId: "s1", label: "local" }, { serverId: "s2", label: "remote" }];
+let configured = hosts;
+let online = true;
+let focused = true;
+let projectDir: string | undefined;
+vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => focused }));
+vi.mock("@/hooks/use-connected-hosts", () => ({
+  useConnectedHostsSnapshot: () => online ? configured.map((h) => ({ serverId: h.serverId, serverLabel: h.label })) : [],
+}));
 vi.mock("expo-router", () => ({
-  router: { push: mockPush, back: vi.fn(), replace: vi.fn() },
-  useLocalSearchParams: () => ({}),
+  router: { push: mockPush, back: vi.fn(), replace },
+  useLocalSearchParams: () => ({ dir: projectDir }),
 }));
 
 vi.mock("react-native-unistyles", () => ({
@@ -79,8 +89,26 @@ vi.mock("lucide-react-native", () => {
     Component.displayName = `Icon(${name})`;
     return Component;
   };
-  return { Terminal: icon("Terminal"), Monitor: icon("Monitor"), RefreshCw: icon("RefreshCw"), SquareTerminal: icon("SquareTerminal"), Clock: icon("Clock"), ClipboardCopy: icon("ClipboardCopy"), Plus: icon("Plus"), Play: icon("Play"), X: icon("X") };
+  return { Search: icon("Search"), Folder: icon("Folder"), ChevronDown: icon("ChevronDown"), Trash2: icon("Trash2"), Terminal: icon("Terminal"), Monitor: icon("Monitor"), RefreshCw: icon("RefreshCw"), SquareTerminal: icon("SquareTerminal"), Clock: icon("Clock"), ClipboardCopy: icon("ClipboardCopy"), Plus: icon("Plus"), Play: icon("Play"), X: icon("X") };
 });
+
+const { copy, statusQueries } = vi.hoisted(() => ({
+  copy: vi.fn().mockResolvedValue(true),
+  statusQueries: vi.fn(),
+}));
+vi.mock("expo-clipboard", () => ({ setStringAsync: copy }));
+vi.mock("@/contexts/toast-context", () => ({
+  useToast: () => ({ copied: vi.fn(), error: vi.fn(), show: vi.fn() }),
+}));
+vi.mock("@/components/ui/combobox", () => ({
+  Combobox: ({ options, onSelect, open }: {
+    options: { id: string; label: string }[];
+    onSelect: (value: string) => void;
+    open: boolean;
+  }) => open ? options.map(({ id, label }) => (
+    <button key={id} onClick={() => onSelect(id)}>{label}</button>
+  )) : null,
+}));
 
 vi.mock("@/components/workbench-nav", () => ({
   WorkbenchNav: ({serverId}: {serverId: string}) => React.createElement("span", null, `Workbench ${serverId}`),
@@ -177,7 +205,7 @@ vi.mock("@/hooks/use-tmux-agents", () => ({
 }));
 
 vi.mock("@/hooks/use-tmux-status-lines", () => ({
-  useTmuxStatusLines: () => mockStatusLines,
+  useTmuxStatusLines: (items: MockAgent[]) => { statusQueries(items); return mockStatusLines; },
   tmuxStatusLineQueryKey: (serverId: string, sessionName: string) => [
     "tmux-status-line",
     serverId,
@@ -218,7 +246,8 @@ vi.mock("@/hooks/use-tmux-delete-command-history", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHosts: () => [{ serverId: "s1", label: "local" }, {serverId: "s2", label: "remote"}],
+  useHosts: () => configured,
+  getHostRuntimeStore: () => ({ retryConnection: mockRetry }),
 }));
 
 vi.mock("@/utils/confirm-dialog", () => ({
@@ -248,6 +277,10 @@ describe("TmuxDashboardScreen", () => {
     isInitialLoadOverride = false;
     isLoadingOverride = false;
     errorOverride = null;
+    configured = hosts;
+    projectDir = undefined;
+    online = true;
+    focused = true;
   });
 
   it("keeps workbench navigation and session creation scoped to the route host", async () => {
@@ -373,8 +406,7 @@ describe("TmuxDashboardScreen", () => {
   it("renders mix of active and exited agents with correct count", () => {
     agentsOverride = [...mockAgents, mockExitedAgent];
     renderScreen();
-    // Badge should show "3 agent(s), 1 exited"
-    expect(screen.getByText("3 agent(s), 1 exited")).toBeDefined();
+    expect(screen.getByRole("tab", { name: "Agents (3)" })).toBeDefined();
     // Only one "exited" badge (the exited agent card)
     expect(screen.getAllByText("exited").length).toBe(1);
   });
@@ -542,12 +574,112 @@ describe("TmuxDashboardScreen", () => {
     mockConfirmDialog.mockResolvedValueOnce(true);
     renderScreen();
     fireEvent.click(screen.getByText(/History/));
-    fireEvent.click(screen.getByText("claude --remote-work"));
+    fireEvent.click(screen.getByLabelText("Run command"));
     await waitFor(() => {
       expect(mockCreateSession).toHaveBeenCalledWith(
         "s2",
         expect.objectContaining({ command: "claude --remote-work" }),
       );
     });
+  });
+
+  it("keeps search and folder counts scoped to the selected tab", () => {
+    agentsOverride = mockAgents;
+    otherPanesOverride = [{ ...mockOtherPanes[0], workingDir: "/a" }, mockOtherPanes[1]];
+    renderScreen();
+    fireEvent.click(screen.getByLabelText("Filter by folder"));
+    expect(screen.getByText("/a (1)")).toBeTruthy();
+    expect(screen.queryByText("/code (1)")).toBeNull();
+    fireEvent.click(screen.getByText("/a (1)"));
+    expect(screen.queryByText("PID:200")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Other Panes (2)" }));
+    expect(screen.getByText("PID:500")).toBeTruthy();
+    expect(statusQueries).toHaveBeenLastCalledWith([]);
+    fireEvent.change(screen.getByLabelText("Search Other Panes"), { target: { value: "TOOLS" } });
+    expect(screen.queryByText("PID:400")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Agents (2)" }));
+    expect(screen.queryByText("PID:200")).toBeNull();
+    expect(statusQueries).toHaveBeenLastCalledWith([mockAgents[0]]);
+    fireEvent.click(screen.getByLabelText("Clear filters"));
+    expect(screen.getByText("PID:200")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Other Panes (2)" }));
+    expect((screen.getByLabelText("Search Other Panes") as HTMLInputElement).value).toBe("TOOLS");
+  });
+
+  it("recovers from an empty search and opens the first populated tab", () => {
+    otherPanesOverride = mockOtherPanes;
+    renderScreen();
+    expect(screen.getByRole("tab", { name: "Other Panes (2)" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.change(screen.getByLabelText("Search Other Panes"), { target: { value: "absent" } });
+    expect(screen.getByText("No matching panes")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Clear filters"));
+    expect(screen.getByText("PID:400")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Agents (0)" }));
+    expect(screen.getByText("No agents detected")).toBeTruthy();
+  });
+
+  it("can inspect and copy saved launches without running them when scanning fails", async () => {
+    errorOverride = "tmux server is not running";
+    const cmd = "pi --review " + "long-argument ".repeat(10);
+    commandHistoryOverride = [{ agentName: "pi", launchCmd: cmd, lastSeen: "2026-12-15T10:00:00Z", serverId: "s2", serverLabel: "remote" }];
+    renderScreen();
+    expect(screen.getByRole("tab", { name: "History (1)" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("remote")).toBeTruthy();
+    fireEvent.click(screen.getByText(cmd.trim()));
+    expect(screen.getByLabelText("Show less").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByLabelText("Copy command"));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(cmd));
+    expect(mockConfirmDialog).not.toHaveBeenCalled();
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("Run command"));
+    expect(mockConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("remote") }));
+    expect(mockCreateSession).not.toHaveBeenCalled();
+  });
+
+  it("creates a shell in the scoped project even if its path includes %", async () => {
+    projectDir = "/work/100%";
+    renderScreen("s2");
+    fireEvent.click(screen.getByText("New"));
+    fireEvent.change(screen.getByPlaceholderText("session name"), { target: { value: "review" } });
+    fireEvent.click(screen.getByText("Create"));
+    await waitFor(() => expect(mockCreateSession).toHaveBeenCalledWith("s2", { name: "review", workingDir: projectDir }));
+  });
+
+  it("keeps history host-wide and clears a project scope after a confirmed launch", async () => {
+    projectDir = "/a";
+    commandHistoryOverride = [{ agentName: "pi", launchCmd: "pi", lastSeen: "2026-10-01T00:00:00Z", serverId: "s1", serverLabel: "local" }];
+    mockConfirmDialog.mockResolvedValueOnce(true);
+    renderScreen("s1");
+    fireEvent.click(screen.getByText(/History/));
+    fireEvent.click(screen.getByLabelText("Run command"));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/h/s1/tmux-dashboard"));
+    expect(mockCreateSession.mock.calls[0][1].workingDir).toBeUndefined();
+  });
+
+  it("offers reconnection instead of an indefinite scan when the host is offline", () => {
+    online = false;
+    isInitialLoadOverride = true;
+    renderScreen("s1");
+    expect(screen.queryByText(/Scanning/)).toBeNull();
+    fireEvent.click(screen.getByText("Retry"));
+    expect(mockRetry).toHaveBeenCalledWith("s1");
+  });
+
+  it("does not redirect a new session if the selected host disappears", () => {
+    const view = renderScreen();
+    fireEvent.click(screen.getByText("New"));
+    fireEvent.click(screen.getByText("remote"));
+    fireEvent.change(screen.getByPlaceholderText("session name"), { target: { value: "review" } });
+    configured = [hosts[0]];
+    view.rerender(<QueryClientProvider client={testQueryClient}><TmuxDashboardScreen /></QueryClientProvider>);
+    fireEvent.click(screen.getByText("Create"));
+    expect(mockCreateSession).not.toHaveBeenCalled();
+  });
+
+  it("stops asking for status lines after leaving the dashboard", () => {
+    agentsOverride = mockAgents;
+    focused = false;
+    renderScreen();
+    expect(statusQueries).toHaveBeenLastCalledWith([]);
   });
 });

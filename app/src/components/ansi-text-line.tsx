@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { Text, type TextStyle } from "react-native";
-import type { AnsiSegment } from "@/utils/ansi-parser";
+import { stylesEqual, type AnsiSegment } from "@/utils/ansi-parser";
 import { ansiStyleToRN } from "@/utils/ansi-style-to-rn";
 
 interface AnsiTextLineProps {
@@ -28,4 +28,13 @@ export const AnsiTextLine = React.memo(function AnsiTextLine({
   }, [segments, terminalColors]);
 
   return <Text style={style} selectable={selectable}>{children}</Text>;
-});
+}, (prev, next) =>
+  prev.style === next.style &&
+  prev.terminalColors === next.terminalColors &&
+  prev.selectable === next.selectable &&
+  prev.segments.length === next.segments.length &&
+  prev.segments.every((segment, index) => {
+    const other = next.segments[index];
+    return other && segment.text === other.text && stylesEqual(segment.style, other.style);
+  }),
+);

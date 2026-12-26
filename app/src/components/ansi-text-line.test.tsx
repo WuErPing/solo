@@ -37,6 +37,16 @@ describe("AnsiTextLine", () => {
     expect(container.textContent).toBe("hello world");
   });
 
+  it("skips identical parsed rows but repaints changed ANSI colors", () => {
+    const { compare } = AnsiTextLine as typeof AnsiTextLine & { compare: (a: React.ComponentProps<typeof AnsiTextLine>, b: React.ComponentProps<typeof AnsiTextLine>) => boolean };
+    const before = { segments: [{ text: "ok", style: defaultStyle }], terminalColors };
+    const same = { ...before, segments: [{ text: "ok", style: { ...defaultStyle } }] };
+    expect(compare(before, same)).toBe(true);
+    same.segments[0]!.style.fg = { type: "basic", index: 2 };
+    expect(compare(before, same)).toBe(false);
+    expect(compare(before, { ...before, selectable: true })).toBe(false);
+  });
+
   it("is wrapped in React.memo", () => {
     expect(AnsiTextLine.$$typeof).toBe(Symbol.for("react.memo"));
   });

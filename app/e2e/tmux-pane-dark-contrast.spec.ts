@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -66,9 +66,9 @@ setInterval(() => {}, 60_000);
 
     // Start a detached tmux session running our fake qodercli.
     // The process name remains "qodercli" so the daemon's agent scanner picks it up.
-    spawn("tmux", ["new-session", "-d", "-s", sessionName, "-n", "main", "qodercli"], {
+    execFileSync("tmux", ["new-session", "-d", "-s", sessionName, "-n", "main", process.execPath, fakeQodercli], {
       env,
-      detached: false,
+      timeout: 5000,
     });
 
     // Force the pane title so the daemon's title-based agent detection finds
@@ -114,7 +114,7 @@ setInterval(() => {}, 60_000);
     await page.goto("/tmux-dashboard");
 
     // Find and open the fake qodercli agent card.
-    const agentCard = page.getByText(new RegExp(`S:${sessionName}`));
+    const agentCard = page.getByText(sessionName!, { exact: true }).first();
     await expect(agentCard).toBeVisible({ timeout: 15_000 });
     await agentCard.click();
 

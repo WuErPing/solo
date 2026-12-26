@@ -21,7 +21,8 @@ func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
 	if err != nil {
 		errMsg := err.Error()
 		s.logger.Error("tmux list agents failed", "error", errMsg)
-		s.sendTmuxListAgentsResponse(m.RequestID, nil, nil, nil, nil, &errMsg)
+		// Saved launch commands remain useful after the last tmux session closes.
+		s.sendTmuxListAgentsResponse(m.RequestID, nil, nil, s.tmuxCommandHistory(nil), nil, &errMsg)
 		return
 	}
 
@@ -56,40 +57,9 @@ func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
 	// Drop activity state for panes that vanished (e.g. killed sessions).
 	s.prunePaneActivityState(agents, otherPanes)
 
-	// Persist command history and include it in the response.
-	var history []protocol.AgentCommandEntry
+	history := s.tmuxCommandHistory(agents)
 	var inputHistory []protocol.TmuxInputEntry
 	if s.cfg.SoloHome != "" {
-		store := NewAgentCommandStore(s.cfg.SoloHome)
-		var newEntries []AgentCommandEntry
-		for _, a := range agents {
-			if a.LaunchCmd != "" {
-				newEntries = append(newEntries, AgentCommandEntry{
-					AgentName: a.AgentName,
-					LaunchCmd: a.LaunchCmd,
-				})
-			} else {
-				s.logger.Debug("tmux agent skipped due to empty launchCmd", "paneID", a.PaneID, "agentName", a.AgentName)
-			}
-		}
-		// Remove stale entries for currently running agents before merging,
-		// so that updated launch commands (e.g. from pane scrollback) replace
-		// old ones (e.g. from ps wrapper args) instead of coexisting.
-		if len(newEntries) > 0 {
-			agentNames := make(map[string]bool, len(newEntries))
-			for _, e := range newEntries {
-				agentNames[e.AgentName] = true
-			}
-			store.DeleteByAgentName(agentNames)
-		}
-		store.Merge(newEntries)
-		for _, e := range store.Entries() {
-			history = append(history, protocol.AgentCommandEntry{
-				AgentName: e.AgentName,
-				LaunchCmd: e.LaunchCmd,
-				LastSeen:  e.LastSeen,
-			})
-		}
 		inputStore := NewInputHistoryStore(s.cfg.SoloHome)
 		for _, e := range inputStore.Entries() {
 			inputHistory = append(inputHistory, protocol.TmuxInputEntry{
@@ -100,6 +70,44 @@ func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
 		}
 	}
 	s.sendTmuxListAgentsResponse(m.RequestID, agents, otherPanes, history, inputHistory, nil)
+}
+
+func (s *Session) tmuxCommandHistory(agents []protocol.TmuxAgentInfo) []protocol.AgentCommandEntry {
+	if s.cfg.SoloHome == "" {
+		return nil
+	}
+	var history []protocol.AgentCommandEntry
+	store := NewAgentCommandStore(s.cfg.SoloHome)
+	var newEntries []AgentCommandEntry
+	for _, a := range agents {
+		if a.LaunchCmd != "" {
+			newEntries = append(newEntries, AgentCommandEntry{
+				AgentName: a.AgentName,
+				LaunchCmd: a.LaunchCmd,
+			})
+		} else {
+			s.logger.Debug("tmux agent skipped due to empty launchCmd", "paneID", a.PaneID, "agentName", a.AgentName)
+		}
+	}
+	// Remove stale entries for currently running agents before merging,
+	// so that updated launch commands (e.g. from pane scrollback) replace
+	// old ones (e.g. from ps wrapper args) instead of coexisting.
+	if len(newEntries) > 0 {
+		agentNames := make(map[string]bool, len(newEntries))
+		for _, e := range newEntries {
+			agentNames[e.AgentName] = true
+		}
+		store.DeleteByAgentName(agentNames)
+	}
+	store.Merge(newEntries)
+	for _, e := range store.Entries() {
+		history = append(history, protocol.AgentCommandEntry{
+			AgentName: e.AgentName,
+			LaunchCmd: e.LaunchCmd,
+			LastSeen:  e.LastSeen,
+		})
+	}
+	return history
 }
 
 func (s *Session) sendTmuxListAgentsResponse(requestID string, agents []protocol.TmuxAgentInfo, otherPanes []protocol.TmuxPaneInfo, history []protocol.AgentCommandEntry, inputHistory []protocol.TmuxInputEntry, errMsg *string) {

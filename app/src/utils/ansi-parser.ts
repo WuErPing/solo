@@ -32,7 +32,7 @@ function defaultStyle(): AnsiStyle {
   };
 }
 
-function stylesEqual(a: AnsiStyle, b: AnsiStyle): boolean {
+export function stylesEqual(a: AnsiStyle, b: AnsiStyle): boolean {
   return (
     a.bold === b.bold &&
     a.dim === b.dim &&

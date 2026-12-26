@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockSendKeys, mockRefetch, mockLoadMoreHistory, mockSetAutoRefresh, mockTheme } = vi.hoisted(() => ({
@@ -22,24 +22,7 @@ const { mockSendKeys, mockRefetch, mockLoadMoreHistory, mockSetAutoRefresh, mock
       border: "#333",
       destructive: "#f00",
       terminal: {
-        background: "#000",
-        foreground: "#fff",
-        black: "#000",
-        red: "#f00",
-        green: "#0f0",
-        yellow: "#ff0",
-        blue: "#00f",
-        magenta: "#f0f",
-        cyan: "#0ff",
-        white: "#fff",
-        brightBlack: "#888",
-        brightRed: "#f88",
-        brightGreen: "#8f8",
-        brightYellow: "#ff8",
-        brightBlue: "#88f",
-        brightMagenta: "#f8f",
-        brightCyan: "#8ff",
-        brightWhite: "#fff",
+        background: "#000", foreground: "#fff",
       },
     },
   },
@@ -66,7 +49,10 @@ vi.mock("lucide-react-native", () => {
     return Component;
   };
   return {
+    Check: icon("Check"),
     ArrowLeft: icon("ArrowLeft"),
+    EllipsisVertical: icon("EllipsisVertical"),
+    RefreshCw: icon("RefreshCw"),
     Send: icon("Send"),
     Palette: icon("Palette"),
     TextSelect: icon("TextSelect"),
@@ -90,10 +76,10 @@ vi.mock("expo-router", () => ({
 }));
 
 vi.mock("@/components/headers/back-header", () => ({
-  BackHeader: ({ title, onBack, rightContent }: { title: string; onBack?: () => void; rightContent?: React.ReactNode }) =>
+  BackHeader: ({ title, titleAccessory, onBack, rightContent }: { title?: string; titleAccessory?: React.ReactNode; onBack?: () => void; rightContent?: React.ReactNode }) =>
     React.createElement("div", { "data-testid": "back-header" },
       React.createElement("button", { onClick: onBack, "aria-label": "Back" }, "Back"),
-      title,
+      title, titleAccessory,
       rightContent ? React.createElement("div", { "data-testid": "header-right" }, rightContent) : null,
     ),
 }));
@@ -112,30 +98,35 @@ vi.mock("@/utils/ansi-line-splitter", () => ({
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children),
+  DropdownMenuLabel: "div",
+  DropdownMenuHint: "div",
   DropdownMenuContent: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children),
   DropdownMenuItem: ({
     children,
     onSelect,
+    testID,
     selected,
     showSelectedCheck,
     leading,
   }: {
     children: React.ReactNode;
     onSelect?: () => void;
+    testID?: string;
     selected?: boolean;
     showSelectedCheck?: boolean;
-    leading?: { props?: { style?: Record<string, unknown> } } | null;
+    leading?: React.ReactElement<{ style?: Record<string, unknown> }> | null;
   }) => {
     const leadingStyle = leading?.props?.style;
     return React.createElement(
       "button",
       {
         onClick: onSelect,
+        "data-testid": testID,
         "data-selected": selected,
         "data-show-selected-check": showSelectedCheck,
         "data-leading-style": leadingStyle ? JSON.stringify(leadingStyle) : null,
       },
-      children,
+      leading, children,
     );
   },
   DropdownMenuSeparator: () => React.createElement("hr", null),
@@ -304,13 +295,42 @@ describe("TmuxPaneScreen", () => {
     const { rerender } = render(<TmuxPaneScreen />);
     const scroll = screen.getByTestId("tmux-pane-scroll");
     Object.defineProperty(scroll, "scrollHeight", { value: 1900 });
-    Object.defineProperty(scroll, "clientHeight", { value: 500 });
+    Object.defineProperty(scroll, "offsetHeight", { value: 500 });
     fireEvent.scroll(scroll, { target: { scrollTop: 80 } });
     contentRef.current = "new line";
     rerender(<TmuxPaneScreen />);
     expect(screen.getByText("New output")).toBeDefined();
+    expect(screen.getByText((text) => text.includes("$ ls"))).toBeDefined();
+    expect(screen.queryByText("new line")).toBeNull();
     fireEvent.click(screen.getByTestId("tmux-scroll-to-bottom"));
     expect(screen.queryByText("New output")).toBeNull();
+    expect(screen.getByText("new line")).toBeDefined();
+    expect(screen.queryByTestId("tmux-scroll-to-bottom")).toBeNull();
+  });
+
+  it("gives a long session its own single line separate from Auto", () => {
+    const sessionName = "qodercli-1798224180931";
+    agentRef.current = { ...mockAgent, sessionName, windowName: "qodercli-1.2.0" };
+    render(<TmuxPaneScreen />);
+    const name = screen.getByTestId("tmux-pane-session");
+    expect(name.textContent).toBe(sessionName);
+    expect(name.style.whiteSpace).not.toBe("normal");
+    expect(screen.getByTestId("header-right").contains(name)).toBe(false);
+    expect(screen.getByTestId("back-header").textContent).toContain("%0");
+  });
+
+  it("returns to live output when scrolling back down without an extra tap", () => {
+    const { rerender } = render(<TmuxPaneScreen />);
+    const scroll = screen.getByTestId("tmux-pane-scroll");
+    Object.defineProperty(scroll, "scrollHeight", { value: 1900 });
+    Object.defineProperty(scroll, "offsetHeight", { value: 500 });
+    fireEvent.scroll(scroll, { target: { scrollTop: 100 } });
+    contentRef.current = "fresh";
+    rerender(<TmuxPaneScreen />);
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.scroll(scroll, { target: { scrollTop: 1400 } });
+    expect(screen.queryByTestId("tmux-scroll-to-bottom")).toBeNull();
+    expect(screen.getByText("fresh")).toBeDefined();
   });
 
   it("renders pane content text", () => {
@@ -330,9 +350,9 @@ describe("TmuxPaneScreen", () => {
     agentRef.current = mockAgent;
   });
 
-  it("renders floating scroll-to-bottom button and Home in expanded row", () => {
+  it("leaves the last line clear at the bottom and keeps Home in expanded keys", () => {
     render(<TmuxPaneScreen />);
-    expect(screen.getByTestId("tmux-scroll-to-bottom")).toBeDefined();
+    expect(screen.queryByTestId("tmux-scroll-to-bottom")).toBeNull();
     fireEvent.click(screen.getByTestId("tmux-expand-toggle"));
     expect(screen.getByText("Home")).toBeDefined();
   });
@@ -346,6 +366,10 @@ describe("TmuxPaneScreen", () => {
 
   it("scroll-to-bottom button scrolls view instead of sending a tmux key", () => {
     render(<TmuxPaneScreen />);
+    const scroll = screen.getByTestId("tmux-pane-scroll");
+    Object.defineProperty(scroll, "scrollHeight", { value: 1900 });
+    Object.defineProperty(scroll, "offsetHeight", { value: 500 });
+    fireEvent.scroll(scroll, { target: { scrollTop: 120 } });
     fireEvent.click(screen.getByTestId("tmux-scroll-to-bottom"));
     expect(mockSendKeys).not.toHaveBeenCalled();
   });
@@ -458,6 +482,32 @@ describe("TmuxPaneScreen", () => {
     expect(input.value).toBe("continue");
   });
 
+  it("keeps input and actions in place during a pending and delivered command", async () => {
+    let resolve!: (value: object) => void;
+    mockSendKeys.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    render(<TmuxPaneScreen />);
+    const row = screen.getByTestId("tmux-composer");
+    fireEvent.change(screen.getByPlaceholderText(/type a command/i), { target: { value: "explain" } });
+    fireEvent.click(screen.getByTestId("send-button"));
+    expect(row.contains(screen.getByTestId("tmux-delivery"))).toBe(true);
+    expect(screen.getByTestId("tmux-delivery").getAttribute("aria-label")).toBe("Sending");
+    resolve({});
+    await vi.waitFor(() => expect(screen.getByTestId("tmux-delivery").getAttribute("aria-label")).toBe("Delivered to tmux"));
+    expect(row.contains(screen.getByTestId("tmux-delivery"))).toBe(true);
+  });
+
+  it("offers Qoder commands without discarding the current draft or sending anything", () => {
+    agentRef.current = { ...mockAgent, agentName: "qodercli" };
+    render(<TmuxPaneScreen />);
+    const input = screen.getByPlaceholderText(/type a command/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "my task" } });
+    fireEvent.click(screen.getByTestId("tmux-slash-menu"));
+    expect(input.value).toBe("my task");
+    fireEvent.click(screen.getByTestId("slash-command-verify"));
+    expect(input.value).toBe("/verify my task");
+    expect(mockSendKeys).not.toHaveBeenCalled();
+  });
+
   it("prefills the input with the pane input seed and consumes it", () => {
     seedRef.current = "docs/guide.md";
     render(<TmuxPaneScreen />);
@@ -472,29 +522,22 @@ describe("TmuxPaneScreen", () => {
     expect(input.value).toBe("");
   });
 
-  it("hides the history button when both histories are empty", () => {
+  it("loads this host’s history on demand and shows an empty state", () => {
     render(<TmuxPaneScreen />);
-    expect(screen.queryByTestId("history-key-button")).toBeNull();
+    expect(screen.queryByText("No history on this host")).toBeNull();
+    fireEvent.click(screen.getByTestId("history-key-button"));
+    expect(screen.getByText("No history on this host")).toBeDefined();
   });
 
   it("triggers loadMoreHistory when scrolling near top", () => {
     render(<TmuxPaneScreen />);
 
     const scrollView = screen.getByTestId("tmux-pane-scroll");
-    fireEvent.scroll(scrollView, {
-      nativeEvent: {
-        contentOffset: { y: 5, x: 0 },
-        contentSize: { height: 2000, width: 300 },
-        layoutMeasurement: { height: 500, width: 300 },
-      },
-    });
+    Object.defineProperty(scrollView, "scrollHeight", { value: 2000 });
+    Object.defineProperty(scrollView, "offsetHeight", { value: 500 });
+    fireEvent.scroll(scrollView, { target: { scrollTop: 5 } });
 
     expect(mockLoadMoreHistory).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows loading more indicator when isLoadingMore is true", () => {
-    render(<TmuxPaneScreen />);
-    expect(screen.queryByText(/loading more history/i)).toBeNull();
   });
 
   it("renders auto refresh toggle in header", () => {
@@ -530,35 +573,13 @@ describe("TmuxPaneScreen", () => {
     expect(mockRefetch).toHaveBeenCalled();
   });
 
-  it("does NOT re-parse ANSI content when content reference is stable across re-renders", () => {
-    // This is the TDD contract for "no jitter when content unchanged".
-    // The dedup hook returns the same content string reference when the payload
-    // is identical across polls; the screen must not re-invoke parseAnsi on
-    // stable content, otherwise every 5s poll would rebuild the <Text> tree
-    // and cause visible refresh jitter on Android.
+  it("parses only when the captured output changes", () => {
     const { rerender } = render(<TmuxPaneScreen />);
-
-    expect(mockParseAnsi).toHaveBeenCalledTimes(1);
-
-    // Re-render multiple times with the SAME content REFERENCE.
-    // (The mock hook captures contentRef.current once; rerender does not
-    // change it, so the content string reference is stable.)
     rerender(<TmuxPaneScreen />);
     rerender(<TmuxPaneScreen />);
-    rerender(<TmuxPaneScreen />);
-
-    // parseAnsi must NOT have been called again — memo should have short-circuited.
     expect(mockParseAnsi).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-parses ANSI content only when content reference changes", () => {
-    const { rerender } = render(<TmuxPaneScreen />);
-    expect(mockParseAnsi).toHaveBeenCalledTimes(1);
-
-    // Change the content string reference — memo should recalculate.
     contentRef.current = "$ pwd\n/home\n$ _";
     rerender(<TmuxPaneScreen />);
-
     expect(mockParseAnsi).toHaveBeenCalledTimes(2);
   });
 
@@ -574,11 +595,13 @@ describe("TmuxPaneScreen", () => {
       expect(selectButton.querySelector('[data-icon="TextSelect"]')).not.toBeNull();
     });
 
-    it("select button is icon-only and has no visible text", () => {
+    it("names the selection action and exposes Done while selecting", () => {
       render(<TmuxPaneScreen />);
       const selectButton = screen.getByTestId("tmux-select-button");
-      expect(selectButton.textContent).toBe("");
-      expect(screen.queryByText("Select")).toBeNull();
+      expect(selectButton.textContent).toBe("Select text");
+      fireEvent.click(selectButton);
+      fireEvent.click(screen.getByText("Done"));
+      expect(getSelectableAttr()).toBe("false");
     });
 
     it("select mode is off by default — AnsiTextContent is not selectable", () => {
@@ -615,26 +638,18 @@ describe("TmuxPaneScreen", () => {
       render(<TmuxPaneScreen />);
       fireEvent.click(screen.getByTestId("tmux-select-button"));
       const scrollView = screen.getByTestId("tmux-pane-scroll");
-      fireEvent.scroll(scrollView, {
-        nativeEvent: {
-          contentOffset: { y: 5, x: 0 },
-          contentSize: { height: 2000, width: 300 },
-          layoutMeasurement: { height: 500, width: 300 },
-        },
-      });
+      Object.defineProperty(scrollView, "scrollHeight", { value: 2000 });
+      Object.defineProperty(scrollView, "offsetHeight", { value: 500 });
+      fireEvent.scroll(scrollView, { target: { scrollTop: 5 } });
       expect(mockLoadMoreHistory).not.toHaveBeenCalled();
     });
 
     it("scroll events trigger loadMoreHistory when not in select mode", () => {
       render(<TmuxPaneScreen />);
       const scrollView = screen.getByTestId("tmux-pane-scroll");
-      fireEvent.scroll(scrollView, {
-        nativeEvent: {
-          contentOffset: { y: 5, x: 0 },
-          contentSize: { height: 2000, width: 300 },
-          layoutMeasurement: { height: 500, width: 300 },
-        },
-      });
+      Object.defineProperty(scrollView, "scrollHeight", { value: 2000 });
+      Object.defineProperty(scrollView, "offsetHeight", { value: 500 });
+      fireEvent.scroll(scrollView, { target: { scrollTop: 5 } });
       expect(mockLoadMoreHistory).toHaveBeenCalledTimes(1);
     });
   });
@@ -646,12 +661,12 @@ describe("TmuxPaneScreen", () => {
       expect(hideButton.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
     });
 
-    it("hide input panel button is icon-only and has no visible text", () => {
+    it("names the hide action and provides an explicit way to restore the keyboard", () => {
       render(<TmuxPaneScreen />);
       const hideButton = screen.getByTestId("tmux-hide-input-button");
-      expect(hideButton.textContent).toBe("");
-      expect(screen.queryByText("Hide")).toBeNull();
-      expect(screen.queryByText("Show")).toBeNull();
+      expect(hideButton.textContent).toBe("Hide input");
+      fireEvent.click(hideButton);
+      expect(screen.getByTestId("tmux-show-input-button").textContent).toBe("Show input");
     });
 
     it("hides the input panel when the hide button is pressed", () => {
@@ -661,7 +676,7 @@ describe("TmuxPaneScreen", () => {
       expect(screen.queryByPlaceholderText(/type a command/i)).toBeNull();
     });
 
-    it("shows the input panel when the floating show button is pressed", () => {
+    it("shows the input panel when the show action is pressed", () => {
       render(<TmuxPaneScreen />);
       fireEvent.click(screen.getByTestId("tmux-hide-input-button"));
       expect(screen.queryByPlaceholderText(/type a command/i)).toBeNull();

@@ -375,7 +375,8 @@ func TestCodexSession_Interrupt_CancelsTurn(t *testing.T) {
 		t.Fatalf("Interrupt: %v", err)
 	}
 
-	// Interrupt emits turn_canceled to subscribers.
+	// Cancel wakes the event pump before Interrupt signals the process. Its
+	// fallback can arrive first, but it cannot satisfy the explicit interrupt.
 	deadline := time.After(2 * time.Second)
 	sawCanceled := false
 	for !sawCanceled {
@@ -385,13 +386,16 @@ func TestCodexSession_Interrupt_CancelsTurn(t *testing.T) {
 				t.Fatal("subscription closed before turn_canceled")
 			}
 			if ce, ok := evt.Event.(protocol.TurnCanceledStreamEvent); ok {
+				if ce.Reason == "context_cancelled" {
+					continue
+				}
 				sawCanceled = true
 				if ce.Reason != "interrupted" {
 					t.Errorf("turn_canceled reason: got %q, want %q", ce.Reason, "interrupted")
 				}
 			}
 		case <-deadline:
-			t.Fatal("no turn_canceled event after Interrupt")
+			t.Fatal("no turn_canceled event with reason interrupted after Interrupt")
 		}
 	}
 

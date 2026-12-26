@@ -19,7 +19,7 @@ export interface PaneDraft {
   status: "idle" | "sending" | "sent" | "failed" | "unknown";
   error?: string;
   revision?: number;
-  scroll?: { offset: number; lines: number } | null;
+  scroll?: { offset: number; lines: number; fromEnd?: boolean } | null;
 }
 
 interface RecoveryState {

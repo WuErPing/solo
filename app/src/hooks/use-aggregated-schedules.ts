@@ -1,5 +1,6 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useCallback, useRef, useSyncExternalStore } from "react";
+import { useMemo, useCallback } from "react";
+import { useConnectedHostsSnapshot } from "./use-connected-hosts";
 import type { ScheduleSummary } from "@server/server/schedule/types";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { schedulesQueryKey } from "./use-schedules";
@@ -18,47 +19,6 @@ export interface AggregatedSchedulesResult {
   isRevalidating: boolean;
   error: string | null;
   refreshAll: () => void;
-}
-
-function useConnectedHostsSnapshot(
-  hosts: { serverId: string; label: string }[],
-): { serverId: string; serverLabel: string }[] {
-  const lastSnapshot = useRef<{ serverId: string; serverLabel: string }[]>([]);
-
-  const subscribe = useCallback(
-    (callback: () => void) => {
-      const store = getHostRuntimeStore();
-      const unsubscribes = hosts.map((host) => store.subscribe(host.serverId, callback));
-      return () => unsubscribes.forEach((unsub) => unsub());
-    },
-    [hosts],
-  );
-
-  return useSyncExternalStore(
-    subscribe,
-    () => {
-      const store = getHostRuntimeStore();
-      const connected = hosts
-        .filter((host) => isHostRuntimeConnected(store.getSnapshot(host.serverId)))
-        .map((host) => ({ serverId: host.serverId, serverLabel: host.label }));
-
-      const previous = lastSnapshot.current;
-      if (
-        previous.length === connected.length &&
-        previous.every(
-          (host, index) =>
-            host.serverId === connected[index]?.serverId &&
-            host.serverLabel === connected[index]?.serverLabel,
-        )
-      ) {
-        return previous;
-      }
-
-      lastSnapshot.current = connected;
-      return connected;
-    },
-    () => [],
-  );
 }
 
 export function useAggregatedSchedules(): AggregatedSchedulesResult {

@@ -5,7 +5,7 @@
 - Status: **Implemented**
 - Author: Andy
 - Created: 2026-06-05
-- Updated: 2026-12-25
+- Updated: 2026-12-26
 
 ## 1. Overview
 
@@ -18,7 +18,7 @@ This document describes the end-to-end flow for loading tmux pane content into t
 - **Key injection**: Sending keystrokes to a remote tmux pane
 - **New session creation**: Create new tmux sessions directly from the dashboard
 - **Non-agent pane display**: Browse and interact with non-agent tmux panes (shells, editors, etc.)
-- **Command history**: Track and display recent commands sent to coding agents
+- **Command history**: Inspect and reuse saved agent launch commands
 - **Input history**: Deduplicated user text inputs (with usage counters) recorded by the daemon and returned in the `list-agents` response as `inputHistory`
 - **Terminal themes**: User-selected theme presets (system, dark, light, bash, auto) for consistent terminal appearance
 - **ANSI rendering**: Full ANSI color support in pane content and dashboard status lines
@@ -207,7 +207,7 @@ The request also carries an optional `lastContentHash` (daemon skips returning c
 |---|---|---|
 | `staleTime` | `5_000` ms | Content changes actively; 5s keeps it reasonably fresh |
 | `refetchInterval` | adaptive via `computeAdaptiveQueryInterval`: `150ms` while content changed within the last 5s, `1000ms` for 5–10s, `5000ms` when stable >10s; gated by `useAppVisible` + Auto toggle | Near-live updates while the pane is active, battery saver when idle |
-| `placeholderData` | `keepPreviousData` | Prevent flicker on refetch; show old content until new arrives |
+| `placeholderData` | Same host and pane identity only | Reuse a previous frame while loading another range. Each range owns its own content hash. |
 | `retry` | `1` | One retry on transient failures |
 
 ### 4.4 Rendering Pipeline
@@ -239,28 +239,11 @@ When a user scrolls toward the top of the pane content, the app automatically lo
 
 ### 5.1 Scroll-Driven Loading
 
-```
-User scrolls toward top of ScrollView
-        │
-        ▼
-handleScroll() ──► contentOffset.y < 20?
-        │
-        ├── YES ──► loadMoreHistory()
-        │                │
-        │                ▼
-        │       scrollbackLines += 200
-        │                │
-        │                ▼
-        │       queryKey changes ──► React Query refetch
-        │                │
-        │                ▼
-        │       DaemonClient.tmuxCapturePane(paneId, -scrollbackLines)
-        │                │
-        │                ▼
-        │       tmux capture-pane -S -400 (or -600, -800…)
-        │
-        └── NO  ──► do nothing
-```
+`TmuxPaneOutput` follows the latest output until the user scrolls away. It then holds the displayed frame in memory while captures continue. A floating button returns to live output and shows **New output** when the captured text has changed. The button disappears at the bottom.
+
+On native platforms an inverted FlatList displays rows in reverse data order. Offset zero always points to the newest row, including when the keyboard or a wrapped line changes height. Web uses chronological DOM order for selection and follows content size changes while at the bottom. Neither path schedules a delayed scroll on every capture. Equal ANSI rows retain their rendered text even when another row changes.
+
+At the oldest visible edge, the client requests another 200 lines. While the request runs, or if it fails, the last readable frame stays on screen. An expanded range is revalidated before display. Web compensates for the cumulative height of prepended rows as they are measured. Native restores a distance from the bottom, waiting for more rows if the requested offset exceeds the first measured batch. Older saved positions measured from the top are converted after reaching the end of the list.
 
 ### 5.2 Scrollback Limits
 
@@ -269,7 +252,7 @@ handleScroll() ──► contentOffset.y < 20?
 | Initial scrollback | `200` lines |
 | Increment per load | `200` lines |
 | Maximum scrollback | `5_000` lines |
-| Trigger threshold | `contentOffset.y < 20` |
+| Trigger threshold | Within 20 layout units of the oldest edge, away from the bottom |
 
 ### 5.3 Scrollback Reset
 
@@ -295,7 +278,7 @@ App State
 
 | Strategy | Implementation |
 |---|---|
-| Stale-while-revalidate | `staleTime: 5000` + `placeholderData: keepPreviousData` — user always sees content; background refresh is invisible |
+| Cached capture | Normal reads are fresh for five seconds. A history expansion revalidates its own range immediately. |
 | Pause on background | `useAppVisible` disables interval when app not focused |
 | Quick retry | `retry: 1` handles transient WS blips without user-visible error |
 | Timeout guard | `loadTimedOut` at 8s shows "Pane content too large or unavailable" |
@@ -306,8 +289,8 @@ Users can disable automatic polling via an **"Auto" toggle** in the header. Defa
 
 | State | Behavior |
 |---|---|
-| **Auto ON** (default) | Adaptive `refetchInterval` (150ms/1s/5s) active; new content auto-scrolls to bottom |
-| **Auto OFF** | Polling stops; auto-scroll disabled; a **"Refresh"** button appears in the key row for manual refresh |
+| **Auto ON** (default) | Adaptive `refetchInterval` (150ms/1s/5s) active while visible. Updates follow the bottom until the user scrolls away |
+| **Auto OFF** | Polling and push refresh stop. Use **Pane options → Refresh** to fetch manually |
 
 This prevents the pane from jumping to the latest output while the user is scrolling up to read history.
 
@@ -366,15 +349,15 @@ This means a typical update (e.g. a spinner or a few new output lines) only repa
 
 ## 7. Dashboard Status Line
 
-The Tmux Dashboard displays a status line for each tmux session, rendered with ANSI color support.
+On the Agents tab, the dashboard requests one status line per matching host and session. Requests stop when the dashboard loses focus or another tab is selected.
 
 ### 7.1 ANSI Text Rendering in Status Line
 
-Status line segments (`status-left`, `status-right`, window list) are parsed and rendered with proper ANSI color support via the `ansi-text-renderer.tsx` component. This preserves the visual styling intended by the tmux configuration.
+Agent cards show up to two lines of the title from `status-right`. The ANSI renderer preserves terminal colors. Activity time appears separately in the footer.
 
-### 7.2 Window List Display
+### 7.2 Window and Pane Identification
 
-The status line includes tmux window information (e.g., `0:claude*`), showing the window index, name, and active indicator. This is parsed from the tmux `display-message` output and rendered alongside the status-left and status-right segments.
+Both live tabs show the session name, window name, pane ID, and PID from the pane scan. Opening a card targets that pane on its owning host.
 
 ### 7.3 Status Line Hooks
 
@@ -474,7 +457,7 @@ Success → close input, refresh agent list
 Error → display error message inline
 ```
 
-The dashboard sends the name. A Markdown launch also supplies the workspace directory and reviewed command. **Start with unsent draft** launches the chosen CLI and seeds the pane input. Only supported bare Claude and Codex commands offer **Start and send prompt**. Commands with existing flags or subcommands run as displayed without appending another prompt.
+The dashboard sends the name and, when opened from a project, its directory. A Markdown launch also supplies the workspace directory and reviewed command. **Start with unsent draft** launches the chosen CLI and seeds the pane input. Only supported bare Claude and Codex commands offer **Start and send prompt**. Commands with existing flags or subcommands run as displayed without appending another prompt.
 
 ### 9.2 Daemon Implementation
 
@@ -496,7 +479,7 @@ func createTmuxSession(name string, workingDir *string, command *string) error {
 
 | Scenario | Behavior |
 |---|---|
-| Duplicate session name | tmux returns error, displayed inline in the input row |
+| Duplicate session name | tmux returns an error, displayed below the form |
 | Invalid working directory | tmux returns error, displayed inline |
 | Network timeout | 10-second client-side timeout via `sendCorrelatedSessionRequest` |
 
@@ -506,7 +489,7 @@ The dashboard shows non-agent tmux panes (shells, editors, etc.) in a separate "
 
 ### 10.1 Pane Grouping
 
-Non-agent panes are grouped by `currentCmd` (e.g., `bash`, `vim`, `htop`). Users can filter by command name using a dropdown selector.
+The dashboard scopes both live lists to the current host and optional project directory. Other Panes groups by `currentCmd` and Agents groups by `agentName`. Each tab keeps its own local search and filters. Folder counts respect the selected name and search text. Name counts respect the folder and search text. The dashboard requests session status lines only for matching agents while Agents has focus.
 
 ### 10.2 Interaction
 
@@ -517,7 +500,7 @@ Non-agent panes support the same interaction as agent panes:
 
 ## 11. Command History
 
-The dashboard tracks commands sent to coding agents and displays them in a "History" tab.
+History lists agent launch commands by host. These entries have no working directory, so project filters apply only to the live tabs.
 
 ### 11.1 Data Source
 
@@ -525,7 +508,9 @@ Command history is derived from agent scanning — the daemon extracts each dete
 
 ### 11.2 Display
 
-Each history entry shows the command text and timestamp. Tapping an entry navigates to the corresponding agent pane.
+If scanning fails, the daemon reads saved commands without modifying them and returns them alongside the scan error. An active command may be recorded again on the next successful scan after deletion.
+
+Each entry shows its host and last detection time. Users can expand a long command or copy it without running it. Run requires confirmation and starts a new session on the original host in its default directory. A successful launch clears the project scope so the new session can appear. Delete also requires confirmation and targets the original host.
 
 ## 12. Slash-Command Filtering
 
@@ -553,14 +538,14 @@ export function filterSlashCommands(
 ): AgentCommand[] {
   if (!input.startsWith("/")) return [];
   const query = input.slice(1).toLowerCase();
-  const commands = AGENT_COMMANDS[agentName];
+  const commands = AGENT_COMMANDS[agentName === "qodercli" ? "qoder" : agentName];
   if (!commands) return [];
   if (!query) return commands;
   return commands.filter((c) => c.label.startsWith(query));
 }
 ```
 
-Tapping a suggested command inserts its `command` string into the input field, ready to be sent via `tmuxSendKeys`.
+The slash button also opens the suggestions for an existing draft. A selection prefixes ordinary text and file paths, or completes a partial command. The clock button loads input and launch history for the selected host on demand. Both actions fill the editor and leave submission to the user.
 
 ## 13. Keystroke Interaction Flow
 
@@ -580,7 +565,7 @@ Draft text has no additional application-level encryption. Avoid leaving secrets
 
 | Result | UI and recovery |
 |---|---|
-| Host accepts the keys | **Delivered to tmux** confirms delivery only. The command may still be running. Clear a submitted draft only when its revision is unchanged. |
+| Host accepts the keys | The text pane uses the send button for progress and a check mark for **Delivered to tmux**, keeping the output height stable. The command may still be running. Clear a submitted draft only when its revision is unchanged. |
 | Lookup fails or the host returns an error | **Send failed** keeps the draft available for correction or copying. |
 | Dispatch started but no receipt arrived | **Delivery unknown** blocks further sends. Inspect the remote pane, then select **I checked** to unlock input. This button sends nothing. Restored in-flight drafts also start in this state. |
 
@@ -810,7 +795,7 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 | **Pane closed while viewing** | Next capture request returns error; UI shows unavailable state |
 | **Tmux operation failure** | User-friendly error messages with actionable recovery suggestions (e.g., "tmux not installed", "session not found") instead of raw error strings |
 | **App backgrounded** | `useAppVisible` pauses `refetchInterval` → no polling, no battery drain |
-| **Auto refresh off + user reading history** | Polling stops; no auto-scroll; manual "Refresh" button available in key row |
+| **Auto refresh off + user reading history** | The reader keeps the current frame. **Pane options → Refresh** requests a new capture. |
 | **Race: old response after pane switch** | React Query key includes `paneId` → stale responses are ignored automatically |
 
 ## 16. Related Files
