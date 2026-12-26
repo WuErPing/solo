@@ -201,6 +201,14 @@ tmux capture-pane -t {paneId} -p -e -J -S {startLine}
 
 The request also carries an optional `lastContentHash` (daemon skips returning content when the hash matches — response `changed: false`) and an optional `cols` (daemon rewraps the captured content to the client's column width via `wrapContentToCols`).
 
+#### Fullscreen Pi transcripts
+
+Pi keeps its transcript in the application when it uses the alternate screen. In that mode, even a very large `capture-pane -S` range can return only the visible terminal frame. For a selected Pi agent the text view checks the optional `piPaging` flag on every capture, including unchanged responses. Hosts without that flag retain ordinary tmux scrollback.
+
+- Scroll within the current frame normally. A new downward pull at the top requests **Earlier** (`PageUp`). A new upward pull at the bottom requests **Newer** (`PageDown`). **Latest** (`Ctrl+End`) returns Pi to the end of its transcript. The floating arrow only scrolls the phone’s current frame.
+- These keys move the shared Pi view on the host. The daemon checks the session, pane PID, alternate screen and foreground program again at dispatch. Paging is unavailable in tmux copy mode. The supported foreground signatures are `pi` and `node` with a title starting with `π`. Pi handles each key according to its active overlay and keybindings.
+- The client releases the paused frame and refreshes again after Pi has had time to redraw, including with **Auto** off. It never retries a page key. Restored scroll offsets, momentum, short pulls and text selection do not send keys.
+
 ### 4.3 React Query Configuration (Pane Capture)
 
 | Parameter | Value | Rationale |

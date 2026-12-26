@@ -458,11 +458,11 @@ func TestHandleTmuxCapturePaneForwardsCols(t *testing.T) {
 	var gotPaneID string
 	var gotStartLine int
 	var gotCols int
-	capturePaneFunc = func(paneID string, startLine int, cols int) (string, int, error) {
+	capturePaneFunc = func(paneID string, startLine int, cols int) (string, tmuxPaneMetadata, error) {
 		gotPaneID = paneID
 		gotStartLine = startLine
 		gotCols = cols
-		return "mock content", 0, nil
+		return "mock content", tmuxPaneMetadata{}, nil
 	}
 
 	s := &Session{logger: slog.Default()}
@@ -980,10 +980,10 @@ func TestDetectAgentActivity(t *testing.T) {
 		"%0": "line 1\nline 2\nline 3",
 		"%1": "output A\noutput B",
 	}
-	capturePaneFunc = func(paneID string, _ int, _ int) (string, int, error) {
+	capturePaneFunc = func(paneID string, _ int, _ int) (string, tmuxPaneMetadata, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return paneContents[paneID], 0, nil
+		return paneContents[paneID], tmuxPaneMetadata{}, nil
 	}
 
 	s := &Session{

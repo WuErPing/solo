@@ -28,9 +28,10 @@ func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
 		return errors.New("invalid pane or empty input")
 	}
 	var command string
+	paging := m.Mode == "key" && (m.Keys == "PageUp" || m.Keys == "PageDown" || m.Keys == "C-End")
 	switch m.Mode {
 	case "key":
-		if m.SendEnter || !shortcutPattern.MatchString(m.Keys) {
+		if m.SendEnter || (!paging && !shortcutPattern.MatchString(m.Keys)) {
 			return errors.New("invalid tmux shortcut")
 		}
 		command = "send-keys -t " + m.PaneID + " " + m.Keys
@@ -46,6 +47,10 @@ func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
 	// queue, with no intervening list-panes scan or second network request.
 	name := strings.NewReplacer("#", "##", ",", "#,", "}", "#}").Replace(m.SessionName)
 	condition := fmt.Sprintf("#{&&:#{==:#{pane_pid},%d},#{==:#{session_name},%s}}", m.PanePID, name)
+	// A fullscreen program could have exited since the last capture.
+	if paging {
+		condition = "#{&&:" + condition + "," + pageableScreen + "}"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", "if-shell", "-F", "-t", m.PaneID, condition, command, "display-message -p mismatch").Output()

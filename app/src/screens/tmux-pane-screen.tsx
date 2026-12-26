@@ -172,7 +172,10 @@ function TmuxPaneScreenInner() {
         }}
       />
       <TmuxPaneOutput
+        key={key}
         capture={capture}
+        onPage={agentName?.toLowerCase() === "pi" && capture.piPaging ? sendKeys : undefined}
+        pageDisabled={sending || draft.status === "unknown"}
         identity={key}
         savedScroll={savedScroll}
         terminalColors={terminalColors}

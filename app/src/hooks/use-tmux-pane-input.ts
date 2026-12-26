@@ -108,6 +108,9 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
               const guarded = client.getLastServerInfoMessage?.()?.capabilities?.guardedTmuxInput;
               const mode = raw ? "raw" : sendEnter ? "text" : "key";
               if (!guarded) {
+                if (mode === "key" && ["PageUp", "PageDown", "C-End"].includes(data)) {
+                  throw new Error("Reconnect to a host that supports guarded Pi paging.");
+                }
                 // Older daemons interpret single words such as "Enter" as keys.
                 // Keep their live identity check and fail closed for ambiguous text.
                 if (

@@ -197,6 +197,7 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
   - **Agents、Other Panes、History** 固定在顶部。默认优先展示有内容的标签，点当前标签回到列表顶部。各标签单独保留搜索和筛选条件，标题数字是该范围的总数，筛选后另显示匹配数。点 **Clear filters** 清除当前标签的本地条件。
   - **Agents** 按代理名称筛选，**Other Panes** 按命令筛选。两处均可搜索会话、窗口、路径和窗格 ID，可点文件夹图标选择工作目录。点卡片进入文本终端，点显示器图标进入 xterm。离线时可点 **Retry** 重连。
   - 点 **New** 输入会话名。从项目入口创建时使用该项目目录，全局视图可选择在线主机。创建结果未确认时，先检查会话列表再决定是否重试。
+  - 全屏 Pi 的历史记录由 Pi 管理。文本窗格滚到顶部后再下拉一遍可查看上一屏，滚到底部后再上滑可查看下一屏。也可以点 **Earlier**、**Newer** 或 **Latest**。翻页会同步改变主机上 Pi 的阅读位置。右下角的箭头只回到当前屏底部。
   - 文本和 xterm 窗格共用输入草稿，按主机、会话名、窗格 ID 和进程 PID 隔离。文本窗格另保存历史阅读位置。恢复和发送前均检查目标。详见[窗格恢复与发送](../architecture/tmux-pane-content-loading.md#13-keystroke-interaction-flow)。
   - **Delivery unknown** 表示没有收到发送结果。先检查窗格，点 **I checked** 后再决定是否重发。可用 **Copy draft** 复制草稿，或 **Choose pane** 重选窗格。
   - **Interrupt (Ctrl+C)** 中断当前操作。**Clear** 需要确认才会发送 `/clear`。

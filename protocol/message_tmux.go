@@ -112,6 +112,7 @@ type TmuxCapturePaneResponsePayload struct {
 	Changed     *bool   `json:"changed,omitempty"`
 	ContentHash *string `json:"contentHash,omitempty"`
 	PaneCols    *int    `json:"paneCols,omitempty"`
+	PiPaging    bool    `json:"piPaging,omitempty"`
 	Error       *string `json:"error"`
 }
 

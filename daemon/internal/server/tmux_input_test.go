@@ -72,6 +72,15 @@ func TestGuardedPaneInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	want.WriteString("\t")
+	if getTmuxPaneMetadata(input.PaneID).piPaging {
+		t.Fatal("regular screen marked pageable")
+	}
+	for _, key := range []string{"PageUp", "PageDown", "C-End"} {
+		input.Keys = key
+		if err := sendPaneInput(&input); err == nil {
+			t.Fatalf("sent %s to a regular shell", key)
+		}
+	}
 	input.Keys = "Tab ; display-message"
 	if err := sendPaneInput(&input); err == nil {
 		t.Fatal("accepted invalid shortcut")
@@ -86,5 +95,66 @@ func TestGuardedPaneInput(t *testing.T) {
 	}
 	if string(got) != want.String() {
 		t.Fatalf("want %q got %q", want.String(), got)
+	}
+}
+
+func TestFullScreenPaging(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("requires tmux")
+	}
+	root, err := os.MkdirTemp("/tmp", "solo-page-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("TMUX", "")
+	file := filepath.Join(root, "keys")
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires node to simulate the Pi terminal")
+	}
+	cmd := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa",
+		`stty raw -echo && printf '\033[?1049h' && node -e 'process.stdin.pipe(process.stdout)' >`+file)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	defer exec.Command("tmux", "kill-session", "-t", "qa").Run()
+	input := protocol.TmuxSendInputRequest{SessionName: "qa", Mode: "key"}
+	if _, err := fmt.Sscan(string(out), &input.PaneID, &input.PanePID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(file); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	input.Keys = "PageUp"
+	if err := sendPaneInput(&input); err == nil {
+		t.Fatal("accepted a fullscreen app other than Pi")
+	}
+	if err := exec.Command("tmux", "select-pane", "-t", input.PaneID, "-T", "π - test").Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"PageUp", "PageDown", "C-End"} {
+		input.Keys = key
+		if err := sendPaneInput(&input); err != nil {
+			t.Fatal(key, err)
+		}
+	}
+	if meta := getTmuxPaneMetadata(input.PaneID); !meta.piPaging || meta.cols <= 0 {
+		t.Fatalf("fullscreen metadata missing: %+v", meta)
+	}
+	var got []byte
+	for i := 0; i < 100; i++ {
+		got, _ = os.ReadFile(file)
+		if len(got) >= len("\x1b[5~\x1b[6~\x1b[1;5F") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if string(got) != "\x1b[5~\x1b[6~\x1b[1;5F" {
+		t.Fatalf("unexpected keys %q", got)
 	}
 }

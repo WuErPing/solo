@@ -140,12 +140,14 @@ describe("useTmuxCapturePane", () => {
   });
 
   it("accepts a resized terminal even when its text is unchanged", async () => {
-    mockClient.tmuxCapturePane.mockResolvedValue({ content: "still", contentHash: "same", paneCols: 80 });
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "still", contentHash: "same", paneCols: 80, piPaging: true });
     const { result } = renderCapturePaneHook();
     await waitFor(() => expect(result.current.paneCols).toBe(80));
+    expect(result.current.piPaging).toBe(true);
     mockClient.tmuxCapturePane.mockResolvedValue({ changed: false, contentHash: "same", paneCols: 100 });
     act(() => { result.current.refetch(); });
     await waitFor(() => expect(result.current.paneCols).toBe(100));
+    expect(result.current.piPaging).toBe(false);
     expect(result.current.content).toBe("still");
   });
 

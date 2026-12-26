@@ -141,15 +141,15 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 	// Coalesce concurrent requests for the same pane+startLine+cols into a single tmux call.
 	key := m.PaneID + ":" + strconv.Itoa(startLine) + ":" + strconv.Itoa(cols)
 	type captureResult struct {
-		content  string
-		paneCols int
+		content string
+		meta    tmuxPaneMetadata
 	}
 	result, err, _ := capturePaneFlight.Do(key, func() (any, error) {
-		content, paneCols, err := capturePaneFunc(m.PaneID, startLine, cols)
+		content, meta, err := capturePaneFunc(m.PaneID, startLine, cols)
 		if err != nil {
 			return nil, err
 		}
-		return captureResult{content: content, paneCols: paneCols}, nil
+		return captureResult{content: content, meta: meta}, nil
 	})
 	if err != nil {
 		errMsg := err.Error()
@@ -160,14 +160,18 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 	hash := computeContentHash(cr.content)
 	if m.LastContentHash != nil && *m.LastContentHash == hash {
 		changed := false
-		s.sendTmuxCapturePaneResponse(m.RequestID, "", &changed, &hash, &cr.paneCols, nil)
+		s.sendTmuxCapturePaneResponse(m.RequestID, "", &changed, &hash, &cr.meta, nil)
 		return
 	}
 	changed := true
-	s.sendTmuxCapturePaneResponse(m.RequestID, cr.content, &changed, &hash, &cr.paneCols, nil)
+	s.sendTmuxCapturePaneResponse(m.RequestID, cr.content, &changed, &hash, &cr.meta, nil)
 }
 
-func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, changed *bool, contentHash *string, paneCols *int, errMsg *string) {
+func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, changed *bool, contentHash *string, meta *tmuxPaneMetadata, errMsg *string) {
+	var paneCols *int
+	if meta != nil {
+		paneCols = &meta.cols
+	}
 	s.sendMessage(protocol.NewSessionMessage(&protocol.TmuxCapturePaneResponse{
 		Type: "tmux/capture_pane/response",
 		Payload: protocol.TmuxCapturePaneResponsePayload{
@@ -176,6 +180,7 @@ func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, 
 			Changed:     changed,
 			ContentHash: contentHash,
 			PaneCols:    paneCols,
+			PiPaging:    meta != nil && meta.piPaging,
 			Error:       errMsg,
 		},
 	}))

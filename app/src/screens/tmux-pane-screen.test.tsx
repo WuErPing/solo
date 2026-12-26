@@ -28,6 +28,8 @@ const { mockSendKeys, mockRefetch, mockLoadMoreHistory, mockSetAutoRefresh, mock
   },
 }));
 
+vi.mock("react-native-gesture-handler", () => ({ Gesture: {}, GestureDetector: "div" }));
+
 vi.mock("react-native-unistyles", () => ({
   StyleSheet: {
     create: (factory: unknown) => {

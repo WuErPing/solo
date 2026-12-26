@@ -61,6 +61,7 @@ export interface TmuxCapturePaneResult {
   defaultFg: string | null;
   defaultBg: string | null;
   paneCols: number | null;
+  piPaging?: boolean;
 }
 
 export function tmuxCapturePaneQueryKey(
@@ -79,7 +80,7 @@ export function tmuxCapturePanePanePrefix(
   return ["tmux-capture-pane", serverId, paneId];
 }
 
-type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols"> & {
+type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols" | "piPaging"> & {
   contentHash?: string;
 };
 
@@ -144,7 +145,10 @@ export function useTmuxCapturePane(
         return { ...previous, contentHash: undefined, error: payload.error };
       }
       if (payload.changed === false && !payload.error && previous) {
-        return { ...previous, error: null, paneCols: payload.paneCols ?? previous.paneCols };
+        return {
+          ...previous, error: null, paneCols: payload.paneCols ?? previous.paneCols,
+          piPaging: payload.piPaging === true,
+        };
       }
       const colors = payload as typeof payload & { defaultFg?: string | null; defaultBg?: string | null };
       return {
@@ -154,6 +158,7 @@ export function useTmuxCapturePane(
         defaultFg: colors.defaultFg ?? null,
         defaultBg: colors.defaultBg ?? null,
         paneCols: payload.paneCols ?? null,
+        piPaging: payload.piPaging === true,
       };
     },
   });
@@ -219,6 +224,7 @@ export function useTmuxCapturePane(
       defaultFg: data?.defaultFg ?? null,
       defaultBg: data?.defaultBg ?? null,
       paneCols: data?.paneCols ?? null,
+      piPaging: data?.piPaging === true,
     }),
     [data, captureError, isLoading, isLoadingMore, error, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
   );

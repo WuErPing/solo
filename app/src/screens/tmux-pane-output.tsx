@@ -3,6 +3,7 @@ import {
   FlatList, Platform, Pressable, Text, View,
   type ListRenderItemInfo, type NativeScrollEvent, type NativeSyntheticEvent,
 } from "react-native";
+import { TmuxPiPager, type PageKey } from "./tmux-pi-pager";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ArrowDownToLine } from "lucide-react-native";
 import { moveAnchor, restoreOffset, type ReadingAnchor } from "./tmux-scroll-restore";
@@ -16,6 +17,10 @@ const INVERTED = Platform.OS !== "web";
 const EDGE = 20;
 const lineKey = (_: AnsiSegment[], index: number) => String(index);
 
+function pagingBlocked(capture: TmuxCapturePaneResult, disabled?: boolean) {
+  return Boolean(disabled || !capture.content || capture.error);
+}
+
 function savePosition(key: string, offset: number, lines: number, following: boolean) {
   const store = useTmuxRecoveryStore.getState();
   const saved = store.drafts[key]?.scroll;
@@ -25,6 +30,8 @@ function savePosition(key: string, offset: number, lines: number, following: boo
 }
 
 interface Props {
+  onPage?: (key: PageKey) => Promise<void>;
+  pageDisabled?: boolean;
   capture: TmuxCapturePaneResult;
   identity: string;
   savedScroll: PaneDraft["scroll"];
@@ -33,7 +40,7 @@ interface Props {
 }
 
 export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
-  capture, identity, savedScroll, terminalColors, selectMode,
+  capture, identity, savedScroll, terminalColors, selectMode, onPage, pageDisabled,
 }: Props) {
   const { theme } = useUnistyles();
   const { content, isLoading, isLoadingMore, error, scrollbackLines, hasMoreHistory, loadMoreHistory } = capture;
@@ -43,6 +50,7 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
   const restore = useRef(savedScroll);
   const viewport = useRef({ height: 0, contentHeight: 0, following: !savedScroll, offset: 0 });
   const pageRequested = useRef(false);
+  const oldDragOffset = useRef<number | null>(null);
   const prepend = useRef<ReadingAnchor | null>(null);
 
   // Keep the reader's frame fixed while the agent redraws its terminal.
@@ -108,12 +116,22 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (selectMode || !content || restore.current) return;
+    // An end-drag event for the old page can arrive after a jump. It must
+    // not freeze the old frame again while the next capture is on its way.
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     const offset = Math.max(0, contentOffset.y);
+    if (oldDragOffset.current !== null) {
+      // Web synthesizes another onScroll for the same position after 100ms.
+      // Native has an explicit begin-drag event instead.
+      if (INVERTED || Math.abs(offset - oldDragOffset.current) <= 2) return;
+      oldDragOffset.current = null;
+    }
     const remaining = contentSize.height - layoutMeasurement.height - offset;
     const atBottom = (INVERTED ? offset : remaining) <= EDGE;
     const atTop = (INVERTED ? remaining : offset) <= EDGE;
     const view = viewport.current;
+    view.height = layoutMeasurement.height;
+    view.contentHeight = contentSize.height;
     view.following = atBottom;
     const depth = isLoadingMore ? prepend.current?.depth ?? scrollbackLines : scrollbackLines;
     prepend.current = moveAnchor(prepend.current, isLoadingMore, view.offset, offset, atBottom);
@@ -121,53 +139,82 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
     setReading((prev) => atBottom ? null : prev ?? { frame: content, depth });
     savePosition(identity, offset, depth, atBottom);
     if (!atTop) pageRequested.current = false;
-    if (atTop && !atBottom && !isLoadingMore && hasMoreHistory && !pageRequested.current) {
+    if (!onPage && atTop && !atBottom && !isLoadingMore && hasMoreHistory && !pageRequested.current) {
       pageRequested.current = true;
       prepend.current = { depth: scrollbackLines, height: contentSize.height, offset };
       loadMoreHistory();
     }
-  }, [content, identity, selectMode, isLoadingMore, scrollbackLines, hasMoreHistory, loadMoreHistory]);
+  }, [content, identity, selectMode, isLoadingMore, scrollbackLines, hasMoreHistory, loadMoreHistory, onPage]);
 
   function jumpToLatest() {
+    restore.current = null;
+    oldDragOffset.current = viewport.current.offset;
+    const { contentHeight, height } = viewport.current;
+    const offset = INVERTED ? 0 : Math.max(0, contentHeight - height);
+    viewport.current.offset = offset;
     viewport.current.following = true;
     if (!isLoadingMore) prepend.current = null;
     setReading(null);
     useTmuxRecoveryStore.getState().update(identity, { scroll: null });
-    const { contentHeight, height } = viewport.current;
-    list.current?.scrollToOffset({ offset: INVERTED ? 0 : Math.max(0, contentHeight - height), animated: false });
+    list.current?.scrollToOffset({ offset, animated: false });
   }
+
+  function readEdges() {
+    const { offset, contentHeight, height } = viewport.current;
+    if (!height || !contentHeight || restore.current) return null;
+    const remaining = contentHeight - height - offset;
+    return {
+      top: (INVERTED ? remaining : offset) <= EDGE,
+      bottom: (INVERTED ? offset : remaining) <= EDGE,
+    };
+  }
+
+  const output = (
+    <FlatList
+      ref={list}
+      testID="tmux-pane-scroll"
+      style={[styles.scroll, { backgroundColor: terminalColors.background }]}
+      contentContainerStyle={styles.content}
+      inverted={INVERTED}
+      data={lines}
+      renderItem={renderLine}
+      keyExtractor={lineKey}
+      keyboardShouldPersistTaps="handled"
+      scrollEnabled={!selectMode}
+      onScroll={onScroll}
+      onMomentumScrollEnd={onScroll}
+      onScrollEndDrag={onScroll}
+      onScrollBeginDrag={() => { restore.current = null; oldDragOffset.current = null; }}
+      onEndReached={() => { if (restore.current) layout(undefined, undefined, true); }}
+      onEndReachedThreshold={0.1}
+      onLayout={(event) => layout(event.nativeEvent.layout.height)}
+      onContentSizeChange={(_, height) => layout(undefined, height)}
+      scrollEventThrottle={80}
+      initialNumToRender={40}
+      maxToRenderPerBatch={INVERTED ? 40 : 200}
+      ListEmptyComponent={
+        <Text style={[styles.message, { color: terminalColors.foreground }]}>
+          {isLoading ? timedOut ? "Pane content too large or unavailable" : "Capturing pane content…"
+            : error || "(empty pane)"}
+        </Text>
+      }
+    />
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: terminalColors.background }]}>
-      <FlatList
-        ref={list}
-        testID="tmux-pane-scroll"
-        style={[styles.scroll, { backgroundColor: terminalColors.background }]}
-        contentContainerStyle={styles.content}
-        inverted={INVERTED}
-        data={lines}
-        renderItem={renderLine}
-        keyExtractor={lineKey}
-        keyboardShouldPersistTaps="handled"
-        scrollEnabled={!selectMode}
-        onScroll={onScroll}
-        onMomentumScrollEnd={onScroll}
-        onScrollEndDrag={onScroll}
-        onScrollBeginDrag={() => { restore.current = null; }}
-        onEndReached={() => { if (restore.current) layout(undefined, undefined, true); }}
-        onEndReachedThreshold={0.1}
-        onLayout={(event) => layout(event.nativeEvent.layout.height)}
-        onContentSizeChange={(_, height) => layout(undefined, height)}
-        scrollEventThrottle={80}
-        initialNumToRender={40}
-        maxToRenderPerBatch={INVERTED ? 40 : 200}
-        ListEmptyComponent={
-          <Text style={[styles.message, { color: terminalColors.foreground }]}>
-            {isLoading ? timedOut ? "Pane content too large or unavailable" : "Capturing pane content…"
-              : error || "(empty pane)"}
-          </Text>
-        }
-      />
+      {onPage ? (
+        <TmuxPiPager
+          onPage={onPage}
+          disabled={pagingBlocked(capture, pageDisabled)}
+          selectMode={selectMode}
+          edges={readEdges}
+          resume={jumpToLatest}
+          refetch={capture.refetch}
+        >
+          {output}
+        </TmuxPiPager>
+      ) : output}
       {(isLoadingMore || (error && content)) ? (
         <View style={styles.notice} pointerEvents="none">
           <Text numberOfLines={1} accessibilityLiveRegion="polite" style={styles.noticeText}>

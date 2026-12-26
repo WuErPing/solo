@@ -13,7 +13,7 @@ import (
 )
 
 // capturePaneFunc is overridable in tests to avoid real tmux invocations.
-// Returns content, pane column width, error.
+// Returns content, pane metadata, error.
 var capturePaneFunc = captureTmuxPane
 
 // formatUnixHHMM converts a Unix timestamp (seconds) to "HH:MM" in the daemon's local timezone.
@@ -52,7 +52,12 @@ func computeContentHash(content string) string {
 	return hex.EncodeToString(h[:8])
 }
 
-func captureTmuxPane(paneID string, startLine int, cols int) (string, int, error) {
+type tmuxPaneMetadata struct {
+	cols     int
+	piPaging bool
+}
+
+func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMetadata, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
 	// Use -J to rejoin lines that tmux wrapped because of the host pane width.
@@ -61,28 +66,33 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, int, error
 	// that is almost certainly a different width.
 	out, err := exec.CommandContext(ctx, "tmux", "capture-pane", "-t", paneID, "-p", "-e", "-J", "-S", strconv.Itoa(startLine)).Output()
 	if err != nil {
-		return "", 0, err
+		return "", tmuxPaneMetadata{}, err
 	}
 	content := string(out)
 	if cols > 0 {
 		content = wrapContentToCols(content, cols)
 	}
-	paneCols := getTmuxPaneCols(paneID)
-	return content, paneCols, nil
+	return content, getTmuxPaneMetadata(paneID), nil
 }
 
-func getTmuxPaneCols(paneID string) int {
+// Read the screen mode in the same call as the width. A pane in copy mode
+// consumes its own input, so it cannot be paged as a fullscreen application.
+// Pi reports itself either as pi or as node with a π-prefixed title.
+// Re-evaluate this predicate inside if-shell, since the same shell PID can
+// switch from Pi to another fullscreen program between capture and input.
+const piProgram = "#{||:#{==:#{pane_current_command},pi},#{&&:#{==:#{pane_current_command},node},#{m:π*,#{pane_title}}}}"
+const pageableScreen = "#{&&:#{&&:#{alternate_on},#{==:#{pane_in_mode},0}}," + piProgram + "}"
+
+func getTmuxPaneMetadata(paneID string) tmuxPaneMetadata {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", paneID, "#{pane_width}").Output()
+	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", paneID, "#{pane_width} "+pageableScreen).Output()
 	if err != nil {
-		return 0
+		return tmuxPaneMetadata{}
 	}
-	w, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		return 0
-	}
-	return w
+	width, active, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	cols, _ := strconv.Atoi(width)
+	return tmuxPaneMetadata{cols: cols, piPaging: active == "1"}
 }
 
 const tabWidth = 8
