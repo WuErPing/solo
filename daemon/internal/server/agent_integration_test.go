@@ -209,8 +209,10 @@ func TestCreateAgentPropagatesClientMessageID(t *testing.T) {
 		t.Fatalf("write create_agent: %v", err)
 	}
 
+	created := readUntilType(t, conn, "agent_created")
+	payload := decodeStatusPayload[protocol.AgentCreatedPayload](t, created)
+	defer deleteAgentForTest(t, conn, payload.AgentID)
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var agentID string
 	var foundUserMessage, foundTurnCompleted bool
 	for !foundUserMessage || !foundTurnCompleted {
 		_, msg, err := conn.ReadMessage()
@@ -222,18 +224,6 @@ func TestCreateAgentPropagatesClientMessageID(t *testing.T) {
 			continue
 		}
 		msgBytes, _ := json.Marshal(resp.Message)
-		if agentID == "" {
-			var created struct {
-				Type    string `json:"type"`
-				Payload struct {
-					AgentID string `json:"agentId"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(msgBytes, &created) == nil && created.Type == "agent_created" {
-				agentID = created.Payload.AgentID
-				defer deleteAgentForTest(t, conn, agentID)
-			}
-		}
 		var peek struct {
 			Type    string `json:"type"`
 			Payload struct {
@@ -291,8 +281,10 @@ func TestCreateAgentNoDuplicateStreamEvents(t *testing.T) {
 		t.Fatalf("write create_agent: %v", err)
 	}
 
+	created := readUntilType(t, conn, "agent_created")
+	payload := decodeStatusPayload[protocol.AgentCreatedPayload](t, created)
+	defer deleteAgentForTest(t, conn, payload.AgentID)
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var agentID string
 	var userMsgCount, assistantMsgCount, turnCompletedCount int
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -305,18 +297,6 @@ func TestCreateAgentNoDuplicateStreamEvents(t *testing.T) {
 			continue
 		}
 		msgBytes, _ := json.Marshal(resp.Message)
-		if agentID == "" {
-			var created struct {
-				Type    string `json:"type"`
-				Payload struct {
-					AgentID string `json:"agentId"`
-				} `json:"payload"`
-			}
-			if json.Unmarshal(msgBytes, &created) == nil && created.Type == "agent_created" {
-				agentID = created.Payload.AgentID
-				defer deleteAgentForTest(t, conn, agentID)
-			}
-		}
 		var peek struct {
 			Type    string `json:"type"`
 			Payload struct {

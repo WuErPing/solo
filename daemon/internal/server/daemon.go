@@ -318,6 +318,10 @@ func (d *Daemon) Start() error {
 	execCtx, execCancel := context.WithCancel(context.Background())
 	d.executorCancel = execCancel
 	d.scheduleExecutor.Start(execCtx)
+	ideaRunner := newDaemonRunner(d.agentMgr, d.logger)
+	ideaRunner.ctx = execCtx
+	ideaRunner.runTurn = d.agentMgr.RunScheduledTurn
+	d.scheduleExecutor.StartIdeas(execCtx, ideaRunner, d.ideaQuotas)
 
 	// Start the loop engine at daemon level so loops survive session disconnects
 	// and resume after daemon restart.
@@ -753,7 +757,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
-				GuardedTmuxInput: true, AgentMessageReceipts: true,
+				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},
 					Voice:     protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

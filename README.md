@@ -308,6 +308,8 @@ Three-layer detection identifies agents even when `pane_current_command` reports
 
 ## Schedule Automation
 
+**Ideas** lets you save a prompt on a host and send it to the task queue when ready. Choose a project, a one-time or recurring start window, and Kimi, Codex or Auto. The host checks reported usage before each run. See [Ideas and task queue](docs/product/ideas.md) for quota requirements, time zones and recovery.
+
 Solo includes a timezone-aware cron scheduling system for running automated tasks with AI agents.
 
 - **Timezone-aware cron** — users input schedules in their local timezone; expressions are stored as UTC and evaluated directly in UTC to avoid double-conversion bugs

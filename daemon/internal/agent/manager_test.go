@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WuErPing/solo/daemon/internal/config"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -21,7 +22,7 @@ func (c *hangingAfterTerminalClient) IsAvailable(_ context.Context) error {
 }
 func (c *hangingAfterTerminalClient) CreateSession(_ context.Context, _ *protocol.AgentSessionConfig) (AgentSession, error) {
 	c.session = &hangingAfterTerminalSession{
-		events: make(chan AgentStreamEvent, 8),
+		events: make(chan AgentStreamEvent, 8), release: make(chan struct{}),
 	}
 	return c.session, nil
 }
@@ -39,7 +40,8 @@ func (c *hangingAfterTerminalClient) ListClientCommands(_ context.Context, _ str
 }
 
 type hangingAfterTerminalSession struct {
-	events chan AgentStreamEvent
+	release chan struct{}
+	events  chan AgentStreamEvent
 }
 
 func (s *hangingAfterTerminalSession) Run(ctx context.Context, _ string, _ []protocol.ImageAttachment, _ []protocol.AgentAttachment, _ string) (*AgentRunResult, error) {
@@ -47,8 +49,11 @@ func (s *hangingAfterTerminalSession) Run(ctx context.Context, _ string, _ []pro
 		Event:     protocol.TurnCompletedStreamEvent{Provider: "hanging-terminal"},
 		Timestamp: time.Now(),
 	}
-	<-ctx.Done()
-	return &AgentRunResult{SessionID: "session-hanging"}, nil
+	select {
+	case <-ctx.Done():
+	case <-s.release:
+	}
+	return &AgentRunResult{SessionID: "session-hanging", FinalText: "full answer"}, nil
 }
 func (s *hangingAfterTerminalSession) StartTurn(ctx context.Context, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment) (<-chan AgentStreamEvent, error) {
 	go s.Run(ctx, text, images, attachments, "")
@@ -286,5 +291,67 @@ func waitForLifecycleStatus(t *testing.T, updates <-chan protocol.AgentLifecycle
 		case <-deadline:
 			t.Fatalf("did not observe lifecycle status %s", status)
 		}
+	}
+}
+
+func TestScheduledTurnWaitsForProviderResult(t *testing.T) {
+	logger := slog.Default()
+	storage := NewAgentStorage(t.TempDir(), logger)
+	if err := storage.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	registry := NewProviderRegistry()
+	registry.Register(&hangingAfterTerminalClient{})
+	m := NewAgentManager(storage, registry, logger)
+	if err := m.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ag, err := m.CreateAgent(context.Background(), &protocol.AgentSessionConfig{Provider: "hanging-terminal", Cwd: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	idle := make(chan struct{}, 1)
+	unsubscribe := m.Subscribe(func(e AgentEvent) {
+		if e.AgentID == ag.ID && e.Type == EventAgentState && e.Agent.GetLifecycle() == protocol.AgentIdle {
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unsubscribe()
+	disabled := false
+	registry.SetProviderSettings(map[string]config.ProviderSettingsConfig{"hanging-terminal": {Enabled: &disabled}})
+	if _, err := m.RunScheduledTurn(ctx, ag.ID, "disabled"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("provider should be disabled: %v", err)
+	}
+	registry.SetProviderSettings(nil)
+	result := make(chan string, 1)
+	go func() {
+		out, err := m.RunScheduledTurn(ctx, ag.ID, "scheduled")
+		if err != nil {
+			result <- err.Error()
+			return
+		}
+		result <- out
+	}()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		t.Fatal("no idle event")
+	}
+	select {
+	case r := <-result:
+		t.Fatalf("returned on idle: %s", r)
+	default:
+	}
+	close(ag.GetSession().(*hangingAfterTerminalSession).release)
+	if got := <-result; got != "full answer" {
+		t.Fatalf("unexpected result: %q", got)
+	}
+	if err := m.DeleteAgent(ag.ID); err != nil {
+		t.Fatal(err)
 	}
 }

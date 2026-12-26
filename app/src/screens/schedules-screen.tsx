@@ -320,6 +320,15 @@ function SchedulesScreenContent({
         }
       />
 
+      <Button
+        variant="ghost"
+        leftIcon={Clock}
+        testID="idea-task-queue"
+        onPress={() => router.navigate({ pathname: "/ideas", params: { serverId, tab: "tasks" } })}
+      >
+        Idea task queue
+      </Button>
+
       {isInitialLoad ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />

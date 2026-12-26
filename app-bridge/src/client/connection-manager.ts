@@ -705,6 +705,7 @@ export class ConnectionManager {
       params.message.type === "agent_message_status_request" ||
       params.message.type === "cancel_agent_request" ||
       params.message.type === "resume_agent_request" ||
+      params.message.type === "ideas/request" ||
       params.message.type === "tmux/new_session" ||
       params.message.type === "tmux/kill_session" ||
       params.message.type === "tmux/send_input" || params.message.type === "tmux/send_keys";

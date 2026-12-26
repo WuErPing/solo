@@ -84,6 +84,75 @@ export const DaemonVersionSwitchRequestedStatusPayloadSchema = z.object({
 });
 export type DaemonVersionSwitchRequestedStatusPayload = z.infer<typeof DaemonVersionSwitchRequestedStatusPayloadSchema>;
 
+export const IdeaRunSchema = z.object({
+  scheduledAt: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  provider: z.string(),
+  status: z.string(),
+  output: z.string().optional(),
+  error: z.string().optional(),
+});
+export type IdeaRun = z.infer<typeof IdeaRunSchema>;
+
+export const IdeaPlanSchema = z.object({
+  cwd: z.string(),
+  provider: z.string(),
+  reserve: z.number(),
+  zone: z.string(),
+  date: z.string(),
+  start: z.string(),
+  end: z.string(),
+  repeat: z.string(),
+});
+export type IdeaPlan = z.infer<typeof IdeaPlanSchema>;
+
+export const IdeaTaskSchema = z.object({
+  plan: IdeaPlanSchema,
+  status: z.string(),
+  nextAt: z.string().optional(),
+  checkAt: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type IdeaTask = z.infer<typeof IdeaTaskSchema>;
+
+export const IdeaSchema = z.object({
+  id: z.string(),
+  version: z.number(),
+  title: z.string(),
+  prompt: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  task: IdeaTaskSchema.nullable().optional(),
+  runs: z.array(IdeaRunSchema),
+});
+export type Idea = z.infer<typeof IdeaSchema>;
+
+export const IdeasRequestSchema = z.object({
+  type: z.string(),
+  requestId: z.string(),
+  action: z.string(),
+  id: z.string().optional(),
+  version: z.number().optional(),
+  title: z.string().optional(),
+  prompt: z.string().optional(),
+  plan: IdeaPlanSchema.nullable().optional(),
+});
+export type IdeasRequest = z.infer<typeof IdeasRequestSchema>;
+
+export const IdeasResponsePayloadSchema = z.object({
+  requestId: z.string(),
+  ideas: z.array(IdeaSchema),
+  error: z.string().nullable(),
+});
+export type IdeasResponsePayload = z.infer<typeof IdeasResponsePayloadSchema>;
+
+export const IdeasResponseSchema = z.object({
+  type: z.string(),
+  payload: IdeasResponsePayloadSchema,
+});
+export type IdeasResponse = z.infer<typeof IdeasResponseSchema>;
+
 export const SupervisorStateSchema = z.object({
   state: z.string(),
   pid: z.number(),

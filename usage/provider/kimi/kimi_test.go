@@ -254,3 +254,29 @@ func TestFormatDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaFromRemaining(t *testing.T) {
+	c := &Client{}
+	var snap provider.Snapshot
+	body := []byte(`{"usage":{"limit":"100","remaining":"75"},"limits":[
+ {"detail":{"limit":200,"remaining":0}},
+ {"detail":{"limit":200}},
+ {"detail":{"limit":100,"remaining":130}},
+ {"detail":{"limit":20,"remaining":5,"used":10}}
+ ]}`)
+	if !c.parseResponse(body, &snap) || len(snap.Quotas) != 5 {
+		t.Fatal("unexpected snapshot")
+	}
+	for i, want := range []float64{25, 100, -1, -1, 50} {
+		q := snap.Quotas[i]
+		if want < 0 {
+			if q.UsedPct != nil || q.Used != nil {
+				t.Errorf("quota %d should be unknown", i)
+			}
+			continue
+		}
+		if q.UsedPct == nil || *q.UsedPct != want {
+			t.Errorf("quota %d expected %v%%", i, want)
+		}
+	}
+}

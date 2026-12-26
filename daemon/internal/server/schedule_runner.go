@@ -20,19 +20,22 @@ type scheduleAgentManager interface {
 }
 
 type daemonRunner struct {
+	ctx      context.Context
+	runTurn  func(context.Context, string, string) (string, error)
 	agentMgr scheduleAgentManager
 	logger   *slog.Logger
 }
 
 func newDaemonRunner(agentMgr scheduleAgentManager, logger *slog.Logger) *daemonRunner {
 	return &daemonRunner{
+		ctx:      context.Background(),
 		agentMgr: agentMgr,
 		logger:   logger.With("component", "schedule-runner"),
 	}
 }
 
 func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
 	defer cancel()
 
 	var agentID string
@@ -74,6 +77,15 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 		}
 		agentID = ag.ID
 		defer r.closeScheduleAgent(agentID)
+		if r.runTurn != nil {
+			text, err := r.runTurn(ctx, agentID, sched.Prompt)
+			result := schedule.RunResult{AgentID: &agentID, Output: &text}
+			if err != nil {
+				msg := err.Error()
+				result.Error = &msg
+			}
+			return result
+		}
 		if err := r.agentMgr.SendAgentMessage(ctx, agentID, sched.Prompt, nil, nil, ""); err != nil {
 			errMsg := err.Error()
 			return schedule.RunResult{AgentID: &agentID, Error: &errMsg}

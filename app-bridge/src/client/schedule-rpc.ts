@@ -12,6 +12,7 @@ import type {
   UpdateLoopOptions,
   UpdateScheduleOptions,
 } from "./daemon-client.js";
+import type { IdeasAction } from "../server/schedule/ideas-schemas.js";
 import type { ConnectionManager } from "./connection-manager.js";
 import type { SessionOutboundMessage } from "../shared/messages.js";
 
@@ -37,6 +38,14 @@ type LoopTemplateDeletePayload = Extract<SessionOutboundMessage, { type: "loop/t
 
 export class ScheduleRpc {
   constructor(private readonly client: ConnectionManager) {}
+
+  async ideas(action: IdeasAction) {
+    return this.client.sendCorrelatedSessionRequest({
+      message: { ...action, type: "ideas/request" },
+      responseType: "ideas/response",
+      timeout: 10000,
+    });
+  }
 
   async scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayload> {
     return this.client.sendCorrelatedSessionRequest({

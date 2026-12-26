@@ -77,6 +77,10 @@ func (u *usageQuotaService) list(ctx context.Context, forceRefresh bool) usageQu
 // concurrently. A missing config file or zero enabled providers is not an
 // error — it yields an empty snapshot set.
 func (u *usageQuotaService) fetch(ctx context.Context) usageQuotaResult {
+	return u.fetchProviders(ctx, nil)
+}
+
+func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(string) bool) usageQuotaResult {
 	res := usageQuotaResult{cachedAt: time.Now()}
 
 	cfg, err := usageconfig.Load(u.configPath)
@@ -102,6 +106,9 @@ func (u *usageQuotaService) fetch(ctx context.Context) usageQuotaResult {
 		errs = map[string]string{}
 	)
 	for _, name := range names {
+		if enabled != nil && !enabled(name) {
+			continue
+		}
 		pcfg, ok := cfg.ToProviderConfig(name)
 		if !ok {
 			continue

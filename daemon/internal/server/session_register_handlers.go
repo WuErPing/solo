@@ -99,6 +99,7 @@ func (s *Session) registerHandlers() {
 
 	// --- Schedule handlers (session_schedule.go) ---
 	r.Register("schedule/create", typeHandler(s.handleScheduleCreate))
+	r.Register("ideas/request", typeHandler(s.handleIdeas))
 	r.Register("schedule/list", typeHandler(s.handleScheduleList))
 	r.Register("schedule/inspect", typeHandler(s.handleScheduleInspect))
 	r.Register("schedule/logs", typeHandler(s.handleScheduleLogs))

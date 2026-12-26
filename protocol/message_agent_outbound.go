@@ -21,6 +21,7 @@ type ServerInfoPayload struct {
 }
 
 type ServerCapabilities struct {
+	Ideas                bool               `json:"ideas,omitempty"`
 	GuardedTmuxInput     bool               `json:"guardedTmuxInput,omitempty"`
 	AgentMessageReceipts bool               `json:"agentMessageReceipts,omitempty"`
 	Voice                *VoiceCapabilities `json:"voice,omitempty"`

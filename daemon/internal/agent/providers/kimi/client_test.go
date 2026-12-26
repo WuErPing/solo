@@ -930,3 +930,15 @@ func TestKimiSession_StartTurn_RejectsConcurrentStartTurn(t *testing.T) {
 		t.Fatalf("expected 'already active' error, got: %v", err)
 	}
 }
+
+func TestIdeaKimiFinalText(t *testing.T) {
+	tr := &kimiWireTranslator{}
+	for _, part := range []string{`{"type":"text","text":"hello "}`, `{"type":"think","think":"private"}`, `{"type":"text","text":"there"}`} {
+		if _, _, err := tr.Translate([]byte(`{"method":"event","params":{"type":"ContentPart","payload":`+part+`}}`), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := tr.output.String(); got != "hello there" {
+		t.Fatal(got)
+	}
+}

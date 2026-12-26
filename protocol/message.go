@@ -167,6 +167,7 @@ func init() {
 	RegisterInbound("solo_worktree_archive_request", func() SessionInboundMessage { return &SoloWorktreeArchiveRequest{} })
 	RegisterInbound("remove_project_request", func() SessionInboundMessage { return &RemoveProjectRequest{} })
 	RegisterInbound("schedule/create", func() SessionInboundMessage { return &ScheduleCreateRequest{} })
+	RegisterInbound("ideas/request", func() SessionInboundMessage { return &IdeasRequest{} })
 	RegisterInbound("schedule/list", func() SessionInboundMessage { return &ScheduleListRequest{} })
 	RegisterInbound("schedule/inspect", func() SessionInboundMessage { return &ScheduleInspectRequest{} })
 	RegisterInbound("schedule/logs", func() SessionInboundMessage { return &ScheduleLogsRequest{} })

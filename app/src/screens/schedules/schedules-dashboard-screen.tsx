@@ -286,6 +286,14 @@ export function SchedulesDashboardScreen() {
           />
         }
       >
+        <Button
+          variant="secondary"
+          leftIcon={Clock}
+          testID="idea-task-queue"
+          onPress={() => router.navigate({ pathname: "/ideas", params: { tab: "tasks" } })}
+        >
+          Idea task queue
+        </Button>
         {/* Status Summary Cards */}
         {groups.length > 0 ? (
           <ScrollView

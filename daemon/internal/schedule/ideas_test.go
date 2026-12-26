@@ -1,0 +1,267 @@
+package schedule
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/WuErPing/solo/protocol"
+)
+
+func moment(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func planFor(t *testing.T) protocol.IdeaPlan {
+	return protocol.IdeaPlan{Cwd: t.TempDir(), Provider: "auto", Reserve: 20, Zone: "Asia/Shanghai", Date: "2027-01-01", Start: "23:00", End: "08:00", Repeat: "once"}
+}
+
+func TestIdeaWindows(t *testing.T) {
+	p := planFor(t)
+	first := moment("2027-01-01T14:30:00Z")
+	for _, tc := range []struct{ repeat, after, want string }{
+		{"once", "2027-01-01T14:30:00Z", "2027-01-01T15:00:00Z"},
+		{"daily", "2027-01-02T01:00:00Z", "2027-01-02T15:00:00Z"},
+		{"weekdays", "2027-01-01T15:00:00Z", "2027-01-04T15:00:00Z"},
+		{"weekly", "2027-01-21T15:00:00Z", "2027-01-22T15:00:00Z"},
+	} {
+		p.Repeat = tc.repeat
+		at, err := nextIdeaStart(p, moment(tc.after))
+		if err != nil || !at.Equal(moment(tc.want)) {
+			t.Errorf("%s: %v, %v", tc.repeat, at, err)
+		}
+	}
+	p.Repeat = "once"
+	if _, err := nextIdeaStart(p, first.Add(time.Hour)); err == nil {
+		t.Fatal("accepted past date")
+	}
+	p.Date = "2027-02-30"
+	if _, err := nextIdeaStart(p, first); err == nil {
+		t.Fatal("invalid date")
+	}
+}
+
+type ideaRecorder struct{ jobs []protocol.StoredSchedule }
+
+func (r *ideaRecorder) Run(s protocol.StoredSchedule) RunResult {
+	r.jobs = append(r.jobs, s)
+	out := "finished"
+	return RunResult{Output: &out}
+}
+
+func ideaUsage(_ context.Context) []protocol.UsageQuotaSnapshot {
+	low, high, full := 10.0, 90.0, 100.0
+	return []protocol.UsageQuotaSnapshot{
+		{Provider: "kimi", Quotas: []protocol.UsageQuota{{Name: "weekly_usage", UsedPct: &low}, {Name: "5h", UsedPct: &high}}},
+		{Provider: "codex", Quotas: []protocol.UsageQuota{{Name: "codex_primary", UsedPct: &low}, {Name: "spark_primary", UsedPct: &full}}},
+	}
+}
+
+func saveIdea(t *testing.T, s *Ideas, req protocol.IdeasRequest) protocol.Idea {
+	t.Helper()
+	xs, err := s.Apply(req)
+	if err != nil || len(xs) != 1 {
+		t.Fatalf("apply %s: %v %v", req.Action, err, xs)
+	}
+	return xs[0]
+}
+func addIdea(t *testing.T, s *Ideas, p protocol.IdeaPlan) protocol.Idea {
+	i := saveIdea(t, s, protocol.IdeasRequest{Action: "create", Title: "Review", Prompt: "Review dependencies"})
+	return saveIdea(t, s, protocol.IdeasRequest{Action: "schedule", ID: i.ID, Version: i.Version, Plan: &p})
+}
+
+func TestIdeasDurableQuotaAndOneShot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ideas.json")
+	now := moment("2027-01-01T10:00:00Z")
+	s := newIdeas(path, func() time.Time { return now })
+	i := addIdea(t, s, planFor(t))
+	now = moment("2027-01-01T18:00:00Z") // after midnight locally
+	r := &ideaRecorder{}
+	if err := s.tick(context.Background(), r, func(context.Context) []protocol.UsageQuotaSnapshot { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.jobs) != 0 || saveIdea(t, s, protocol.IdeasRequest{Action: "list"}).Task.Status != "waiting" {
+		t.Fatal("missing quota should wait")
+	}
+	now = now.Add(6 * time.Minute)
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	s = newIdeas(path, func() time.Time { return now })
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	got := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if len(r.jobs) != 1 || r.jobs[0].Target.ProviderID != "codex" || got.Task.Status != "completed" || got.Runs[0].Output != "finished" {
+		t.Fatalf("%+v %+v", r.jobs, got)
+	}
+	if _, err := s.Apply(protocol.IdeasRequest{Action: "delete", ID: i.ID, Version: i.Version}); err == nil {
+		t.Fatal("stale version")
+	}
+}
+
+func TestIdeasPauseDuringCheckAndSkipMissed(t *testing.T) {
+	now := moment("2027-01-01T10:00:00Z")
+	s := newIdeas("", func() time.Time { return now })
+	p := planFor(t)
+	p.Repeat = "daily"
+	i := addIdea(t, s, p)
+	r := &ideaRecorder{}
+	now = moment("2027-01-01T15:00:00Z")
+	if err := s.tick(context.Background(), r, func(ctx context.Context) []protocol.UsageQuotaSnapshot {
+		i = saveIdea(t, s, protocol.IdeasRequest{Action: "pause", ID: i.ID, Version: i.Version})
+		return ideaUsage(ctx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = moment("2027-01-07T14:00:00Z")
+	saveIdea(t, s, protocol.IdeasRequest{Action: "resume", ID: i.ID, Version: i.Version})
+	now = moment("2027-01-10T00:00:00Z")
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	got := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if len(r.jobs) != 0 || got.Task.NextAt != "2027-01-10T15:00:00Z" {
+		t.Fatalf("%+v %+v", r.jobs, got.Task)
+	}
+}
+
+func TestIdeasStorageFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ideas.json")
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newIdeas(path, time.Now).Apply(protocol.IdeasRequest{Action: "create", Title: "a", Prompt: "b"}); err == nil {
+		t.Fatal("overwrites corrupt data")
+	}
+}
+
+func TestIdeaDST(t *testing.T) {
+	p := planFor(t)
+	p.Zone = "America/New_York"
+	p.Date = "2027-03-14"
+	p.Start = "01:45"
+	p.End = "02:30"
+	now := moment("2027-03-13T10:00:00Z")
+	if _, err := nextIdeaStart(p, now); err == nil {
+		t.Fatal("accepted nonexistent end time")
+	}
+	p.Repeat = "daily"
+	if got, err := nextIdeaStart(p, now); err != nil || stamp(got) != "2027-03-15T05:45:00Z" {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
+func TestIdeaRecoveryAndDelayedPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ideas.json")
+	now := moment("2027-01-01T10:00:00Z")
+	clock := func() time.Time { return now }
+	s := newIdeas(path, clock)
+	i := addIdea(t, s, planFor(t))
+	now = moment("2027-01-01T16:00:00Z")
+	at, end, _ := currentSlot(*i.Task, now)
+	if job, err := s.claim(i, at, end, "codex"); err != nil || job == nil {
+		t.Fatalf("%v %v", job, err)
+	}
+	// Simulate a host restart using an independent copy of the last saved file.
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "ideas.json")
+	if err := os.WriteFile(copyPath, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered := newIdeas(copyPath, clock)
+	if got := saveIdea(t, recovered, protocol.IdeasRequest{Action: "list"}); got.Task.Status != "interrupted" || got.Runs[0].Status != "interrupted" {
+		t.Fatalf("%+v", got)
+	}
+	s.path = filepath.Join(path, "bad")
+	answer := "done"
+	if err := s.finish(i.ID, RunResult{Output: &answer}); err == nil {
+		t.Fatal("expected save failure")
+	}
+	s.path = path
+	r := &ideaRecorder{}
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	got := saveIdea(t, newIdeas(path, clock), protocol.IdeasRequest{Action: "list"})
+	if got.Task.Status != "completed" || got.Runs[0].Output != answer || len(r.jobs) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestIdeaCreateRetryAndActiveGuard(t *testing.T) {
+	s := newIdeas("", func() time.Time { return moment("2027-01-01T10:00:00Z") })
+	req := protocol.IdeasRequest{ID: "51d27585-cf70-4785-b9bf-f8e35052ff73", Action: "create", Title: "Check", Prompt: "Review"}
+	i := saveIdea(t, s, req)
+	if again := saveIdea(t, s, req); again.ID != i.ID || again.Version != i.Version {
+		t.Fatal("retried creation changed the draft")
+	}
+	req.Title = "changed"
+	if _, err := s.Apply(req); err == nil {
+		t.Fatal("collision")
+	}
+	plan := planFor(t)
+	i = saveIdea(t, s, protocol.IdeasRequest{Action: "schedule", ID: i.ID, Version: i.Version, Plan: &plan})
+	for _, action := range []string{"schedule", "edit", "delete"} {
+		if _, err := s.Apply(protocol.IdeasRequest{Action: action, ID: i.ID, Version: i.Version, Plan: &plan}); err == nil {
+			t.Fatal(action)
+		}
+	}
+	if draft := saveIdea(t, s, protocol.IdeasRequest{Action: "cancel", ID: i.ID, Version: i.Version}); draft.Task != nil {
+		t.Fatal("cancel did not unschedule")
+	}
+}
+
+func TestIdeaDoesNotLaunchReplacedPlan(t *testing.T) {
+	now := moment("2027-01-01T10:00:00Z")
+	s := newIdeas("", func() time.Time { return now })
+	p := planFor(t)
+	i := addIdea(t, s, p)
+	now = moment("2027-01-01T16:00:00Z")
+	r := &ideaRecorder{}
+	err := s.tick(context.Background(), r, func(ctx context.Context) []protocol.UsageQuotaSnapshot {
+		draft := saveIdea(t, s, protocol.IdeasRequest{Action: "cancel", ID: i.ID, Version: i.Version})
+		if _, err := s.Apply(protocol.IdeasRequest{Action: "delete", ID: i.ID, Version: draft.Version}); err != nil {
+			t.Fatal(err)
+		}
+		other := saveIdea(t, s, protocol.IdeasRequest{Action: "create", ID: i.ID, Title: "Later", Prompt: "Tomorrow"})
+		p.Date = "2027-01-02"
+		saveIdea(t, s, protocol.IdeasRequest{Action: "schedule", ID: other.ID, Version: other.Version, Plan: &p})
+		return ideaUsage(ctx)
+	})
+	if err != nil || len(r.jobs) != 0 {
+		t.Fatalf("launched replaced task: %v %v", err, r.jobs)
+	}
+}
+
+func TestIdeaQuotaThresholds(t *testing.T) {
+	p := planFor(t)
+	data := ideaUsage(context.Background())
+	for _, tc := range []struct {
+		provider string
+		reserve  int
+		want     string
+	}{
+		{"auto", 90, ""}, {"codex", 89, "codex"}, {"kimi", 10, ""}, {"kimi", 9, "kimi"},
+	} {
+		p.Provider = tc.provider
+		p.Reserve = tc.reserve
+		if got := availableProvider(p, data); got != tc.want {
+			t.Errorf("%+v: %q", tc, got)
+		}
+	}
+	p.Provider = "auto"
+	data[1].Quotas[0].UsedPct = nil
+	if got := availableProvider(p, data); got != "kimi" {
+		t.Errorf("expected Kimi with missing Codex usage, got %q", got)
+	}
+}

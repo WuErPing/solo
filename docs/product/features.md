@@ -168,6 +168,10 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **草稿**。按主机在内存中保留未完成的 Loop 表单，切换窄屏和桌面布局时保留提示词、工作目录、验证命令等字段。授权选择不写入草稿。创建成功或明确取消后清除。
 - **运行**。模板保存配置，每次运行生成独立实例。重跑后可分别打开各次实例查看状态。查看、更新或删除时区分模板 ID 和实例 ID。
 
+#### 5.7 Idea 管理与任务队列
+
+从首页或侧栏的 **Ideas** 进入主机收集箱，也可从 **Schedules → Idea task queue** 查看排期。选择主机后新建、编辑、搜索或删除 Idea。保存后点 **Schedule** 再确认项目、启动时段、周期、提供商与额度门槛。任务由主机执行，手机断开后仍可运行。详见 [操作说明与异常处理](ideas.md)。
+
 ### 6. Relay 中继系统
 
 #### 6.1 Go Relay (relay-go)
@@ -360,6 +364,7 @@ app/
 ├── tmux-dashboard.tsx       # Tmux Dashboard
 ├── tmux-pane.tsx            # Tmux Pane (全屏, native 渲染)
 ├── tmux-pane-xterm.tsx      # Tmux Pane (全屏, xterm 渲染)
+├── ideas.tsx                # Idea 收集箱和主机任务队列
 ├── schedules.tsx            # Schedule Dashboard 入口
 ├── usage.tsx                # 用量/配额仪表板入口
 ├── pair-scan.tsx            # QR 码配对

@@ -33,6 +33,7 @@ function collectTsFiles(dir: string): string[] {
 const ALLOWED_FILES = new Set([
   "hooks/use-is-focused.ts",
   "app/welcome.tsx",
+  "screens/ideas/ideas-screen.tsx",
   "screens/loop-detail-screen.tsx",
   "screens/loop-instance-detail-screen.tsx",
   "screens/loops-screen.tsx",

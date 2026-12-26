@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync"
 
 	"github.com/WuErPing/solo/daemon/internal/config"
@@ -37,7 +38,15 @@ func (r *ProviderRegistry) SetCustomModels(models map[string][]protocol.AgentMod
 func (r *ProviderRegistry) SetProviderSettings(settings map[string]config.ProviderSettingsConfig) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.providerSettings = settings
+	r.providerSettings = maps.Clone(settings)
+}
+
+// Enabled reads a stable snapshot even while a settings patch is applied.
+func (r *ProviderRegistry) Enabled(provider string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	enabled := r.providerSettings[provider].Enabled
+	return enabled == nil || *enabled
 }
 
 // Register adds a provider client to the registry.

@@ -74,7 +74,7 @@ vi.mock("react-native", () => {
 });
 vi.mock("lucide-react-native", () =>
   Object.fromEntries(
-    "ArrowRight Calendar ChevronRight FolderOpen Gauge History Inbox Monitor Repeat Settings Terminal"
+    "ArrowRight Calendar ChevronRight FolderOpen Gauge History Inbox Lightbulb Monitor Repeat Settings Terminal"
       .split(" ")
       .map((key) => [key, () => null]),
   ),
@@ -104,13 +104,14 @@ it("links to the saved workspace and the cross-host tools without probing the ne
   for (const [name, path] of [
     ["Inbox", "/dashboard"],
     ["Usage", "/usage"],
+    ["Ideas", "/ideas"],
     ["Schedules", "/schedules"],
     ["Settings", "/settings"],
   ]) {
     fireEvent.click(screen.getByRole("button", { name }));
     expect(state.navigate).toHaveBeenLastCalledWith(path);
   }
-  expect(state.closeDrawer).toHaveBeenCalledTimes(5);
+  expect(state.closeDrawer).toHaveBeenCalledTimes(6);
 });
 
 it("offers retry only on the disconnected host", async () => {

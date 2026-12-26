@@ -3,6 +3,7 @@ import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { router, usePathname } from "expo-router";
 import {
   Calendar,
+  Lightbulb,
   FolderPlus,
   Gauge,
   House,
@@ -1279,6 +1280,17 @@ function SidebarDestinations({
       <Text accessibilityRole="header" style={styles.navHeading}>
         Automation
       </Text>
+      <SidebarHeaderRow
+        icon={Lightbulb}
+        iconColor={theme.colors.palette.orange[500]}
+        label="Ideas"
+        onPress={() => {
+          if (isCompact) showMobileAgent();
+          router.navigate({ pathname: "/ideas", params: activeServerId ? { serverId: activeServerId } : {} });
+        }}
+        isActive={pathname === "/ideas"}
+        testID="sidebar-ideas"
+      />
       <View style={styles.automationRow}>
         <View style={styles.automationItem}>
           <SidebarHeaderRow

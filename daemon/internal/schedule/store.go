@@ -30,6 +30,7 @@ func WithLogger(logger *slog.Logger) StoreOption {
 }
 
 type Store struct {
+	Ideas     *Ideas
 	mu        sync.RWMutex
 	schedules map[string]*protocol.StoredSchedule
 	dataPath  string
@@ -43,6 +44,11 @@ func NewStore(opts ...StoreOption) *Store {
 	for _, opt := range opts {
 		opt(s)
 	}
+	ideasPath := ""
+	if s.dataPath != "" {
+		ideasPath = filepath.Join(filepath.Dir(s.dataPath), "ideas.json")
+	}
+	s.Ideas = newIdeas(ideasPath, time.Now)
 	if s.dataPath != "" {
 		if err := s.load(); err != nil && s.logger != nil {
 			s.logger.Warn("failed to load schedules", "error", err)

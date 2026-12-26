@@ -308,6 +308,7 @@ func (s *kimiSession) Run(ctx context.Context, text string, _ []protocol.ImageAt
 	return &agent.AgentRunResult{
 		SessionID: s.base.SessionID(),
 		Canceled:  result.Canceled,
+		FinalText: translator.output.String(),
 	}, nil
 }
 
@@ -619,6 +620,7 @@ func kimiDetailToolName(name string) string {
 }
 
 type kimiWireTranslator struct {
+	output               strings.Builder
 	session              *kimiSession
 	threadStartedEmitted bool
 	toolCalls            map[string]*kimiToolCallState
@@ -698,6 +700,7 @@ func (t *kimiWireTranslator) Translate(raw []byte, timestamp time.Time) ([]inter
 		if payload.Type == "think" {
 			b.Reasoning(payload.Think)
 		} else {
+			t.output.WriteString(payload.Text)
 			b.AssistantMessage(payload.Text)
 		}
 

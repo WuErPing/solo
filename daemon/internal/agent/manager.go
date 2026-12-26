@@ -620,13 +620,50 @@ func (m *AgentManager) AdmitMessage(ctx context.Context, agentID string, text st
 		return fmt.Errorf("agent %s is already running", agentID)
 	}
 
-	return m.startTurn(ctx, agent, text, images, attachments, messageID, false, receipt, onAccepted)
+	return m.startTurn(ctx, agent, text, images, attachments, messageID, false, receipt, onAccepted, nil)
+}
+
+type scheduledResult struct {
+	text string
+	err  error
+}
+
+// RunScheduledTurn is for a newly created, single-use agent. Return the actual
+// provider result even when terminal events and final output arrive out of
+// order. A crash must not resubmit a potentially side-effecting scheduled job.
+func (m *AgentManager) RunScheduledTurn(ctx context.Context, agentID, prompt string) (string, error) {
+	ag, err := m.lockAgent(agentID)
+	if err != nil {
+		return "", err
+	}
+	if !m.registry.Enabled(ag.Provider) {
+		ag.submitMu.Unlock()
+		return "", fmt.Errorf("provider %s disabled", ag.Provider)
+	}
+	completion := make(chan scheduledResult, 1)
+	err = m.startTurn(ctx, ag, prompt, nil, nil, "", false, nil, nil, completion)
+	ag.submitMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	select {
+	case <-ctx.Done():
+		// Let the provider unwind its subprocess before the temporary agent is
+		// closed. Bound shutdown if an external CLI ignores cancellation.
+		select {
+		case <-completion:
+		case <-time.After(2 * time.Second):
+		}
+		return "", ctx.Err()
+	case outcome := <-completion:
+		return outcome.text, outcome.err
+	}
 }
 
 // startTurn marks the agent running and executes one turn in the background.
 // isCrashRecovery indicates an automatic retry after a provider crash; such
 // turns inherit the exhausted retry budget so at most one retry happens.
-func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func()) error {
+func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func(), completion chan<- scheduledResult) error {
 	session := agent.GetSession()
 	if session == nil {
 		return fmt.Errorf("agent %s has no active session", agent.ID)
@@ -668,6 +705,10 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 	done := make(chan struct{})
 	agent.runDone = done
 	go func() {
+		var outcome scheduledResult
+		if completion != nil {
+			defer func() { completion <- outcome }()
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				agent.submitMu.Lock()
@@ -676,6 +717,7 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 					return
 				}
 				m.stallMonitor.UnregisterAgent(agent.ID)
+				outcome.err = fmt.Errorf("agent run panic: %v", r)
 				m.logger.Error("agent run panic recovered, setting error state",
 					"agentId", agent.ID, "panic", r)
 				agent.SetError(fmt.Sprintf("internal panic: %v", r))
@@ -703,6 +745,15 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 			return session.Run(ctx, text, images, attachments, messageID)
 		}()
 		watchdog.Stop()
+		if completion != nil {
+			outcome.err = err
+			if result != nil {
+				outcome.text = result.FinalText
+				if result.Canceled {
+					outcome.err = context.Canceled
+				}
+			}
+		}
 		if !agent.ownsTurn(seq) {
 			return
 		}
@@ -718,6 +769,7 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 		// Some providers report cancellation as a successful Run with a
 		// canceled result. Never publish a completion for that outcome.
 		if (result != nil && result.Canceled) || errors.Is(err, context.Canceled) || agent.interrupted {
+			outcome.err = context.Canceled
 			if agent.GetLifecycle() == protocol.AgentRunning {
 				agent.SetLifecycle(protocol.AgentIdle)
 				if err := m.storage.ApplySnapshot(agent); err != nil {
@@ -730,7 +782,7 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 		if err != nil {
 			// Provider crash: notify the app via the error state, then retry the
 			// turn once after a short backoff.
-			if errors.Is(err, ErrProviderCrashed) && agent.claimCrashRetry() {
+			if completion == nil && errors.Is(err, ErrProviderCrashed) && agent.claimCrashRetry() {
 				m.handleProviderCrash(ctx, agent, seq, text, images, attachments, messageID, err)
 				return
 			}
@@ -784,7 +836,7 @@ func (m *AgentManager) handleProviderCrash(ctx context.Context, agent *ManagedAg
 			return
 		}
 		m.logger.Info("crash recovery: retrying turn", "agentId", agent.ID)
-		if rerr := m.startTurn(ctx, agent, text, images, attachments, messageID, true, nil, nil); rerr != nil {
+		if rerr := m.startTurn(ctx, agent, text, images, attachments, messageID, true, nil, nil, nil); rerr != nil {
 			m.logger.Warn("crash recovery retry failed to start", "agentId", agent.ID, "error", rerr)
 		}
 	})

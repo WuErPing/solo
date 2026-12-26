@@ -8,6 +8,7 @@ import {
   Gauge,
   History,
   Inbox,
+  Lightbulb,
   Monitor,
   Repeat,
   Settings,
@@ -228,6 +229,12 @@ export function HomeScreen() {
               icon={Gauge}
               color={theme.colors.palette.orange[500]}
               href={buildUsageRoute()}
+            />
+            <Shortcut
+              label="Ideas"
+              icon={Lightbulb}
+              color={theme.colors.palette.purple[500]}
+              href="/ideas"
             />
             <Shortcut
               label="Schedules"

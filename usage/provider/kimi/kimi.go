@@ -185,7 +185,7 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 		Used:  resp.Usage.Used.ptr(),
 		Limit: resp.Usage.Limit.ptr(),
 	}
-	computePct(&weekly)
+	computePct(&weekly, resp.Usage.Remaining.ptr())
 	applyResetTime(&weekly, resp.Usage.ResetTime, 7*24*time.Hour)
 	snap.Quotas = append(snap.Quotas, weekly)
 
@@ -197,7 +197,7 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 			Used:  lim.Detail.Used.ptr(),
 			Limit: lim.Detail.Limit.ptr(),
 		}
-		computePct(&lq)
+		computePct(&lq, lim.Detail.Remaining.ptr())
 		applyResetTime(&lq, lim.Detail.ResetTime, windowDuration(lim.Window.Duration, unit))
 		snap.Quotas = append(snap.Quotas, lq)
 	}
@@ -214,7 +214,13 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 	return true
 }
 
-func computePct(q *provider.Quota) {
+func computePct(q *provider.Quota, remaining *float64) {
+	// Some accounts only report remaining and limit. A missing remaining
+	// value cannot be interpreted as a fresh or exhausted window.
+	if q.Used == nil && q.Limit != nil && remaining != nil && *remaining >= 0 && *remaining <= *q.Limit {
+		used := *q.Limit - *remaining
+		q.Used = &used
+	}
 	if q.Used != nil && q.Limit != nil && *q.Limit > 0 {
 		pct := *q.Used / *q.Limit * 100
 		q.UsedPct = &pct

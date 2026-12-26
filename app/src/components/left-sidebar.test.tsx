@@ -94,6 +94,7 @@ vi.mock("lucide-react-native", () => {
     React.createElement("span", { ...props, "data-icon": name });
   return {
     House: createIcon("House"),
+    Lightbulb: createIcon("Lightbulb"),
     Calendar: createIcon("Calendar"),
     FolderPlus: createIcon("FolderPlus"),
     Gauge: createIcon("Gauge"),

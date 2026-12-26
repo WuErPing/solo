@@ -44,7 +44,27 @@ func (e *Executor) Start(ctx context.Context) {
 				e.logger.Info("schedule executor stopping")
 				return
 			case <-ticker.C:
-				e.tick()
+				e.tick(ctx)
+			}
+		}
+	}()
+}
+
+// StartIdeas keeps long-running idea turns independent of existing cron schedules.
+func (e *Executor) StartIdeas(ctx context.Context, runner Runner, quotas QuotaSource) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		ticker := time.NewTicker(e.interval)
+		defer ticker.Stop()
+		for {
+			if err := e.store.Ideas.tick(ctx, runner, quotas); err != nil {
+				e.logger.Error("idea scheduler failed", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
 			}
 		}
 	}()
@@ -54,13 +74,16 @@ func (e *Executor) Wait() {
 	e.wg.Wait()
 }
 
-func (e *Executor) tick() {
+func (e *Executor) tick(ctx context.Context) {
 	now := time.Now().UTC()
 	due := e.store.DueSchedules(now)
 	if len(due) > 0 {
 		e.logger.Info("found due schedules", "count", len(due), "now", now)
 	}
 	for _, sched := range due {
+		if ctx.Err() != nil {
+			return
+		}
 		e.logger.Info("running schedule", "id", sched.ID, "name", sched.Name, "prompt", sched.Prompt)
 		result := e.runner.Run(sched)
 		e.logger.Info("schedule run complete", "id", sched.ID, "error", result.Error, "hasOutput", result.Output != nil)
