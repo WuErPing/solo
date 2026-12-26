@@ -4,6 +4,7 @@ import { View, Text, ScrollView, Pressable } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
+import { goBackOrReplace } from "@/utils/home-navigation";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
@@ -156,7 +157,7 @@ function LoopEditor({serverId}: {serverId: string}) {
 
   return (
     <View style={styles.container}>
-      <BackHeader title="New Loop" onBack={() => router.canGoBack() ? router.back() : router.replace(buildHostLoopsRoute(serverId))} />
+      <BackHeader title="New Loop" onBack={() => goBackOrReplace(buildHostLoopsRoute(serverId))} />
       <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.content}>
 
         <View style={styles.field}>

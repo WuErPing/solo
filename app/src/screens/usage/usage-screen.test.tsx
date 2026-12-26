@@ -69,21 +69,21 @@ vi.mock("@/hooks/use-is-focused", () => ({
 
 vi.mock("lucide-react-native", () => ({
   AlertTriangle: () => React.createElement("span", { "data-icon": "AlertTriangle" }),
-  ChevronLeft: () => React.createElement("span", { "data-icon": "ChevronLeft" }),
+  FolderOpen: () => React.createElement("span", { "data-icon": "FolderOpen" }),
   Gauge: () => React.createElement("span", { "data-icon": "Gauge" }),
   RefreshCw: () => React.createElement("span", { "data-icon": "RefreshCw" }),
   Server: () => React.createElement("span", { "data-icon": "Server" }),
 }));
 
-vi.mock("@/components/headers/back-header", () => ({
-  BackHeader: ({
+vi.mock("@/components/headers/menu-header", () => ({
+  MenuHeader: ({
     title,
     rightContent,
   }: {
     title: string;
     rightContent?: React.ReactNode;
   }) =>
-    React.createElement("header", { "data-testid": "back-header" }, title, rightContent),
+    React.createElement("header", { "data-testid": "menu-header" }, title, rightContent),
 }));
 
 vi.mock("@/components/ui/button", () => ({

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test as base, type Page } from "./fixtures";
-import { gotoAppShell } from "./helpers/app";
+import { gotoAppShell, openSettings } from "./helpers/app";
 import { connectNewWorkspaceDaemonClient, openProjectViaDaemon } from "./helpers/new-workspace";
 import { createTempGitRepo } from "./helpers/workspace";
 
@@ -53,7 +53,8 @@ const test = base.extend<ProjectsSettingsFixtures>({
 
 async function openProjects(page: Page): Promise<void> {
   await gotoAppShell(page);
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await openSettings(page);
+  await page.getByTestId("settings-projects").click();
   await expect(page).toHaveURL(/\/projects$/);
 }
 
@@ -109,6 +110,39 @@ async function readProjectConfigFile(project: ProjectsSettingsProject): Promise<
 }
 
 test.describe("Projects settings", () => {
+  test("compact Back returns from project details to the list, then to Settings", async ({
+    page,
+    editableProject,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto("/");
+    await page.getByTestId("home-settings").click();
+    await page.getByTestId("settings-projects").click();
+    await openProjectSettings(page, editableProject.name);
+    await expect(page.getByTestId("project-settings-back-link")).not.toBeVisible();
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    await back.click();
+    await expect(page).toHaveURL(/\/settings\/projects$/);
+    await back.click();
+    await expect(page).toHaveURL(/\/settings$/);
+  });
+
+  test("desktop Back leaves the project list after opening details from the sidebar", async ({
+    page,
+    editableProject,
+  }) => {
+    await gotoAppShell(page);
+    const origin = page.url();
+    const project = page.getByTestId(/^sidebar-project-row-/).filter({ hasText: editableProject.name });
+    await project.hover();
+    await project.getByRole("button", { name: "Project actions" }).click();
+    await page.getByText("Open project settings", { exact: true }).click();
+    await page.getByTestId("project-settings-back-link").click();
+    await expect(page).toHaveURL(/\/settings\/projects$/);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page).toHaveURL(origin);
+  });
+
   test("user edits worktree setup from the projects page", async ({ page, editableProject }) => {
     await openProjects(page);
     await openProjectSettings(page, editableProject.name);

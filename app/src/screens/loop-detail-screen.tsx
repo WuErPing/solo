@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
+import { goBackOrReplace } from "@/utils/home-navigation";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import {
   ArrowLeft,
@@ -120,7 +121,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
   }, [providers]);
 
   const handleBack = useCallback(() => {
-    router.navigate(buildHostLoopsRoute(serverId));
+    goBackOrReplace(buildHostLoopsRoute(serverId));
   }, [serverId]);
 
   const handleOpenEdit = useCallback(() => {

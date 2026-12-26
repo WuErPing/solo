@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { View, Text, ScrollView } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
-import { router } from "expo-router";
+import { goBackOrReplace } from "@/utils/home-navigation";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ArrowLeft, Loader } from "lucide-react-native";
 import { BackHeader } from "@/components/headers/back-header";
@@ -81,7 +81,7 @@ function LoopInstanceDetailScreenContent({
   const { loop, isLoading, error } = useLoopInspect({ serverId, loopId: instanceId });
 
   const handleBack = useCallback(() => {
-    router.navigate(buildHostLoopDetailRoute(serverId, templateId));
+    goBackOrReplace(buildHostLoopDetailRoute(serverId, templateId));
   }, [serverId, templateId]);
 
   if (isLoading) {

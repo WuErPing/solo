@@ -62,6 +62,8 @@ vi.mock("react-native-unistyles", () => {
   };
 });
 
+vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => true }));
+
 vi.mock("@/utils/cron-timezone", () => ({
   detectTimezone: () => "UTC",
   cronFromUTC: (expr: string) => expr,
@@ -87,7 +89,7 @@ vi.mock("@/hooks/use-is-focused", () => ({
 
 vi.mock("lucide-react-native", () => ({
   Calendar: () => React.createElement("span", { "data-icon": "Calendar" }),
-  ChevronLeft: () => React.createElement("span", { "data-icon": "ChevronLeft" }),
+  FolderOpen: () => React.createElement("span", { "data-icon": "FolderOpen" }),
   Pause: () => React.createElement("span", { "data-icon": "Pause" }),
   Pencil: () => React.createElement("span", { "data-icon": "Pencil" }),
   Play: () => React.createElement("span", { "data-icon": "Play" }),
@@ -97,15 +99,15 @@ vi.mock("lucide-react-native", () => ({
   Clock: () => React.createElement("span", { "data-icon": "Clock" }),
 }));
 
-vi.mock("@/components/headers/back-header", () => ({
-  BackHeader: ({
+vi.mock("@/components/headers/menu-header", () => ({
+  MenuHeader: ({
     title,
     rightContent,
   }: {
     title: string;
     rightContent?: React.ReactNode;
   }) =>
-    React.createElement("header", { "data-testid": "back-header" }, title, rightContent),
+    React.createElement("header", { "data-testid": "menu-header" }, title, rightContent),
 }));
 
 vi.mock("@/components/ui/button", () => ({
@@ -113,8 +115,10 @@ vi.mock("@/components/ui/button", () => ({
     children,
     onPress,
     testID,
-  }: React.PropsWithChildren<{ onPress?: () => void; testID?: string }>) =>
-    React.createElement("button", { type: "button", onClick: onPress, "data-testid": testID }, children),
+    leftIcon: Icon,
+  }: React.PropsWithChildren<{ onPress?: () => void; testID?: string; leftIcon?: React.ComponentType }>) =>
+    React.createElement("button", { type: "button", onClick: onPress, "data-testid": testID },
+      Icon && React.createElement(Icon), children),
 }));
 
 vi.mock("@/components/ui/loading-spinner", () => ({
@@ -291,7 +295,7 @@ describe("SchedulesScreen", () => {
 
     expect(container?.querySelector('[data-testid="loading-spinner"]')).toBeNull();
     expect(container?.textContent).toContain("No schedules yet");
-    expect(container?.textContent).toContain("Back");
+    expect(container?.textContent).toContain("Projects");
   });
 
   it("renders schedule list with names and statuses", () => {
@@ -449,7 +453,8 @@ describe("SchedulesScreen", () => {
     });
 
     const assistantButton = container?.querySelector('[data-testid="schedule-assistant-button"]');
-    expect(assistantButton).not.toBeNull();
+    expect(assistantButton?.textContent).toBe("Ask AI");
+    expect(assistantButton?.querySelector('[data-icon="Sparkles"]')).toBeNull();
     expect(container?.querySelector('[data-testid="schedule-assistant-panel"]')).toBeNull();
 
     act(() => {

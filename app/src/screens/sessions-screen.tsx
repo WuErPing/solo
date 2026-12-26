@@ -5,7 +5,7 @@ import { View, Text } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { ChevronLeft } from "lucide-react-native";
+import { FolderOpen } from "lucide-react-native";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -52,7 +52,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
     return [...agents].sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
   }, [agents]);
 
-  const handleBack = useCallback(() => {
+  const openProjects = useCallback(() => {
     router.navigate(buildHostOpenProjectRoute(serverId));
   }, [serverId]);
 
@@ -86,8 +86,8 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
       {!isInitialLoad && sortedAgents.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No sessions yet</Text>
-          <Button variant="ghost" leftIcon={ChevronLeft} onPress={handleBack}>
-            Back
+          <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
+            Projects
           </Button>
         </View>
       ) : null}

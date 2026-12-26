@@ -15,6 +15,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { buildHostTmuxDashboardRoute } from "@/utils/host-routes";
+import { MenuHeader } from "@/components/headers/menu-header";
 import { BackHeader } from "@/components/headers/back-header";
 import { ErrorBoundary } from "@/components/error-boundary";
 import {
@@ -293,11 +294,12 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
     projectScoped,
     !agents.length && !otherPanes.length,
   );
+  const Header = serverId ? MenuHeader : BackHeader;
   const EmptyIcon = result.filtered ? Search : tab === "history" ? Clock : Monitor;
 
   return (
     <View style={styles.container} onLayout={measure}>
-      <BackHeader
+      <Header
         titleAccessory={
           <View style={styles.flex}>
             <Text style={styles.title} numberOfLines={1}>

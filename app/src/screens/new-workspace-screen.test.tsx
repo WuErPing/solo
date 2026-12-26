@@ -420,12 +420,14 @@ vi.mock("@/components/desktop/titlebar-drag-region", () => ({
   TitlebarDragRegion: () => null,
 }));
 
-vi.mock("@/components/headers/menu-header", () => ({
-  SidebarMenuToggle: () => null,
+vi.mock("expo-router", () => ({
+  router: { canGoBack: () => false, replace: vi.fn() },
 }));
 
-vi.mock("@/components/headers/screen-header", () => ({
-  ScreenHeader: () => null,
+vi.mock("@/components/headers/back-header", () => ({
+  BackHeader: ({ onBack }: { onBack: () => void }) => (
+    <button data-testid="header-back" onClick={onBack}>Back</button>
+  ),
 }));
 
 vi.mock("@/components/ui/tooltip", () => ({
@@ -646,6 +648,13 @@ function firstCreateWorktreeCall(): CreateSoloWorktreeArg {
 }
 
 describe("NewWorkspaceScreen picker payload", () => {
+  it("returns to the host projects when opened directly", async () => {
+    const { router } = await import("expo-router");
+    renderScreen();
+    click(await findByTestId("header-back"));
+    expect(router.replace).toHaveBeenCalledWith("/h/server/open-project");
+  });
+
   it("moves the ref picker row with the mobile keyboard shift", async () => {
     renderScreen();
     await flush();

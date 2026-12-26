@@ -54,7 +54,7 @@ vi.mock("@/hooks/use-is-focused", () => ({
 }));
 
 vi.mock("lucide-react-native", () => ({
-  ChevronLeft: () => React.createElement("span", { "data-icon": "ChevronLeft" }),
+  FolderOpen: () => React.createElement("span", { "data-icon": "FolderOpen" }),
 }));
 
 vi.mock("@/components/headers/menu-header", () => ({
@@ -165,7 +165,7 @@ describe("SessionsScreen", () => {
 
     expect(container?.querySelector('[data-testid="sessions-loading-spinner"]')).not.toBeNull();
     expect(container?.textContent).not.toContain("No sessions yet");
-    expect(container?.textContent).not.toContain("Back");
+    expect(container?.textContent).not.toContain("Projects");
   });
 
   it("shows the empty state after history finishes loading with no sessions", () => {
@@ -179,6 +179,6 @@ describe("SessionsScreen", () => {
     expect(container?.textContent).toContain("Studio.local");
     expect(container?.textContent).not.toContain("server-1");
     expect(container?.textContent).toContain("No sessions yet");
-    expect(container?.textContent).toContain("Back");
+    expect(container?.textContent).toContain("Projects");
   });
 });

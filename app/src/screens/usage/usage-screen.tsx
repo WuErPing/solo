@@ -3,8 +3,8 @@ import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { ChevronLeft, RefreshCw } from "lucide-react-native";
-import { BackHeader } from "@/components/headers/back-header";
+import { FolderOpen, RefreshCw } from "lucide-react-native";
+import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useUsage } from "@/hooks/use-usage";
@@ -42,7 +42,7 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
     }
   }
 
-  const handleBack = useCallback(() => {
+  const openProjects = useCallback(() => {
     router.navigate(buildHostOpenProjectRoute(serverId));
   }, [serverId]);
 
@@ -50,7 +50,8 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <BackHeader
+      <MenuHeader
+        showHome
         title="Usage"
         rightContent={
           <View style={styles.headerRight}>
@@ -79,8 +80,8 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
           <Text style={styles.emptySubtext}>
             Run solo-usage init on this host, then edit ~/.solo/usage.json
           </Text>
-          <Button variant="ghost" leftIcon={ChevronLeft} onPress={handleBack}>
-            Back
+          <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
+            Projects
           </Button>
         </View>
       ) : null}

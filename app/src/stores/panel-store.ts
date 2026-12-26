@@ -167,7 +167,7 @@ export function selectPanelVisibility(
     };
   }
   return {
-    isAgentListOpen: state.desktop.agentListOpen,
+    isAgentListOpen: !state.desktop.focusModeEnabled && state.desktop.agentListOpen,
     isFileExplorerOpen: state.desktop.fileExplorerOpen,
   };
 }
@@ -278,6 +278,17 @@ function migratePanelState(persistedState: unknown, version: number): PanelState
   return state as PanelState;
 }
 
+// Focus mode hides the sidebar without clearing its saved open state.
+function toggleDesktopSidebar(state: PanelState) {
+  return {
+    desktop: {
+      ...state.desktop,
+      focusModeEnabled: false,
+      agentListOpen: !selectIsAgentListOpen(state, { isCompact: false }),
+    },
+  };
+}
+
 const DEFAULT_DESKTOP_OPEN = isWeb;
 
 export const usePanelStore = create<PanelState>()(
@@ -346,10 +357,7 @@ export const usePanelStore = create<PanelState>()(
           return { desktop: { ...state.desktop, agentListOpen: false } };
         }),
 
-      toggleDesktopAgentList: () =>
-        set((state) => ({
-          desktop: { ...state.desktop, agentListOpen: !state.desktop.agentListOpen },
-        })),
+      toggleDesktopAgentList: () => set(toggleDesktopSidebar),
 
       closeDesktopFileExplorer: () =>
         set((state) => {
@@ -386,9 +394,7 @@ export const usePanelStore = create<PanelState>()(
           if (isCompact) {
             return { mobileView: state.mobileView === "agent-list" ? "agent" : "agent-list" };
           }
-          return {
-            desktop: { ...state.desktop, agentListOpen: !state.desktop.agentListOpen },
-          };
+          return toggleDesktopSidebar(state);
         }),
 
       openFileExplorerForCheckout: (input) =>

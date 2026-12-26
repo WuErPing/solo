@@ -3,8 +3,8 @@ import { View, Text, ScrollView, RefreshControl, Pressable } from "react-native"
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { ArrowLeft, Loader, Plus, Trash2 } from "lucide-react-native";
-import { BackHeader } from "@/components/headers/back-header";
+import { FolderOpen, Loader, Plus, Trash2 } from "lucide-react-native";
+import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useLoopTemplates } from "@/hooks/use-loop-templates";
@@ -131,7 +131,7 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
     }
   }
 
-  const handleBack = useCallback(() => {
+  const openProjects = useCallback(() => {
     router.navigate(buildHostOpenProjectRoute(serverId));
   }, [serverId]);
 
@@ -152,7 +152,8 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <BackHeader
+      <MenuHeader
+        showHome
         title="Loops"
         rightContent={
           <Button variant="ghost" size="sm" leftIcon={Plus} onPress={handleCreate}>
@@ -170,8 +171,8 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
       {!isInitialLoad && templates.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No loops found.</Text>
-          <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
-            Back
+          <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
+            Projects
           </Button>
         </View>
       ) : null}

@@ -98,13 +98,12 @@ function filterEditableHosts(project: ProjectSummary | undefined): ProjectHostEn
 }
 
 function navigateBackToProjects() {
-  router.navigate(buildProjectsSettingsRoute());
+  router.dismissTo(buildProjectsSettingsRoute());
 }
 
 function NoEditableTarget() {
   return (
     <View style={styles.noTargetContainer}>
-      <BackToProjectsButton />
       <Text style={styles.noTargetText}>{NO_TARGET_MESSAGE}</Text>
       <Button
         testID="project-settings-back-button"
@@ -973,6 +972,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   backButton: {
+    display: { xs: "none", md: "flex" },
     alignSelf: "flex-start",
     paddingHorizontal: 0,
   },

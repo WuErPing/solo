@@ -25,7 +25,7 @@ interface MockClient {
   writeProjectConfig: ReturnType<typeof vi.fn>;
 }
 
-const { theme, projectsState, hostState, navigate, confirmDialogMock, client } = vi.hoisted(() => {
+const { theme, projectsState, hostState, dismissTo, confirmDialogMock, client } = vi.hoisted(() => {
   const hoistedClient: MockClient = {
     readProjectConfig: vi.fn(),
     writeProjectConfig: vi.fn(),
@@ -75,7 +75,7 @@ const { theme, projectsState, hostState, navigate, confirmDialogMock, client } =
     hostState: {
       onlineByServerId: new Map<string, boolean>(),
     },
-    navigate: vi.fn(),
+    dismissTo: vi.fn(),
     confirmDialogMock: vi.fn<(input: { title: string }) => Promise<boolean>>(),
     client: hoistedClient,
   };
@@ -195,7 +195,7 @@ vi.mock("lucide-react-native", () => {
 });
 
 vi.mock("expo-router", () => ({
-  router: { navigate },
+  router: { dismissTo },
 }));
 
 vi.mock("@/hooks/use-projects", () => ({
@@ -493,7 +493,7 @@ beforeEach(() => {
   root = createRoot(container);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   hostState.onlineByServerId.clear();
-  navigate.mockReset();
+  dismissTo.mockReset();
   confirmDialogMock.mockReset();
   client.readProjectConfig.mockReset();
   client.writeProjectConfig.mockReset();
@@ -621,13 +621,13 @@ describe("ProjectSettingsScreen — no editable target", () => {
     );
   });
 
-  it("'Back to projects' navigates to /settings/projects", () => {
+  it("'Back to projects' dismisses to /settings/projects", () => {
     setProjectsState({ projects: [project()] });
 
     renderScreen("remote:github.com/unknown/repo");
 
     click(requireById("project-settings-back-button"));
-    expect(navigate).toHaveBeenCalledWith("/settings/projects");
+    expect(dismissTo).toHaveBeenCalledWith("/settings/projects");
   });
 });
 

@@ -1,8 +1,10 @@
 import { useCallback, type ReactNode } from "react";
 import { Pressable } from "react-native";
-import { router } from "expo-router";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { goBackOrReplace } from "@/utils/home-navigation";
+import { useUnistyles } from "react-native-unistyles";
 import { ArrowLeft } from "lucide-react-native";
+import { headerIconSlotStyle } from "./header-icon-slot";
 import { HomeButton } from "./home-button";
 import { ScreenHeader } from "./screen-header";
 import { ScreenTitle } from "./screen-title";
@@ -12,37 +14,42 @@ interface BackHeaderProps {
   titleAccessory?: ReactNode;
   rightContent?: ReactNode;
   onBack?: () => void;
+  borderless?: boolean;
 }
 
-function goBack(): void {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.replace("/");
-  }
-}
-
-export function BackHeader({ title, titleAccessory, rightContent, onBack }: BackHeaderProps) {
+export function BackHeader({
+  title,
+  titleAccessory,
+  rightContent,
+  onBack,
+  borderless,
+}: BackHeaderProps) {
   const { theme } = useUnistyles();
+  const isCompact = useIsCompactFormFactor();
   const handleBack = useCallback(() => {
     if (onBack) {
       onBack();
       return;
     }
-    goBack();
+    goBackOrReplace();
   }, [onBack]);
 
   return (
     <ScreenHeader
+      borderless={borderless}
       left={
         <>
           <Pressable
             onPress={handleBack}
-            style={styles.backButton}
+            testID="header-back"
+            style={({ pressed }) => [headerIconSlotStyle.slot, pressed && headerIconSlotStyle.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Back"
           >
-            <ArrowLeft size={theme.iconSize.lg} color={theme.colors.foregroundMuted} />
+            <ArrowLeft
+              size={isCompact ? theme.iconSize.lg : theme.iconSize.md}
+              color={theme.colors.foregroundMuted}
+            />
           </Pressable>
           {title && <ScreenTitle>{title}</ScreenTitle>}
           {titleAccessory}
@@ -54,20 +61,6 @@ export function BackHeader({ title, titleAccessory, rightContent, onBack }: Back
           <HomeButton />
         </>
       }
-      leftStyle={styles.left}
     />
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  left: {
-    gap: theme.spacing[2],
-  },
-  backButton: {
-    padding: {
-      xs: theme.spacing[3],
-      md: theme.spacing[2],
-    },
-    borderRadius: theme.borderRadius.lg,
-  },
-}));

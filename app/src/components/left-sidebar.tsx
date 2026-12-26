@@ -14,6 +14,7 @@ import {
   Repeat,
   Settings,
   Terminal,
+  X,
 } from "lucide-react-native";
 import {
   type Dispatch,
@@ -28,6 +29,7 @@ import {
   useState,
 } from "react";
 import {
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet as RNStyleSheet,
@@ -683,6 +685,15 @@ function MobileSidebar({
   const closeTouchStartX = useSharedValue(0);
   const closeTouchStartY = useSharedValue(0);
 
+  useEffect(() => {
+    if (!isOpen || isWeb) return;
+    const handler = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeToAgent();
+      return true;
+    });
+    return () => handler.remove();
+  }, [isOpen, closeToAgent]);
+
   const handleCloseFromGesture = useCallback(() => {
     gestureAnimatingRef.current = true;
     closeToAgent();
@@ -1203,14 +1214,26 @@ function SidebarDestinations({
   );
   const destinations = (
     <View style={styles.navigation}>
-      <SidebarHeaderRow
-        compact
-        icon={House}
-        iconColor={theme.colors.foregroundMuted}
-        label="Home"
-        onPress={openHome}
-        testID="sidebar-home"
-      />
+      <View style={isCompact ? styles.menuActions : undefined}>
+        {isCompact && (
+          <SidebarHeaderRow
+            compact
+            icon={X}
+            iconColor={theme.colors.foregroundMuted}
+            label="Close menu"
+            onPress={showMobileAgent}
+            testID="sidebar-close"
+          />
+        )}
+        <SidebarHeaderRow
+          compact
+          icon={House}
+          iconColor={theme.colors.foregroundMuted}
+          label="Home"
+          onPress={openHome}
+          testID="sidebar-home"
+        />
+      </View>
       <SidebarHeaderRow
         compact
         icon={Plus}
@@ -1293,6 +1316,11 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[1],
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
+  },
+  menuActions: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
   terminalRow: { flexDirection: "row", alignItems: "center" },
   pin: {

@@ -61,6 +61,18 @@ beforeEach(() => {
   resetPanelStore();
 });
 
+it("opens a hidden desktop sidebar with the first toggle in focus mode", () => {
+  const desktop = { isCompact: false };
+  usePanelStore.getState().openDesktopAgentList();
+  usePanelStore.getState().toggleFocusMode();
+  expect(selectIsAgentListOpen(usePanelStore.getState(), desktop)).toBe(false);
+  usePanelStore.getState().toggleAgentListForLayout(desktop);
+  expect(usePanelStore.getState().desktop.focusModeEnabled).toBe(false);
+  expect(selectIsAgentListOpen(usePanelStore.getState(), desktop)).toBe(true);
+  usePanelStore.getState().toggleDesktopAgentList();
+  expect(selectIsAgentListOpen(usePanelStore.getState(), desktop)).toBe(false);
+});
+
 it("keeps the terminal pinned by default and allows moving it below automation", () => {
   expect(usePanelStore.getState().tmuxPinned).toBe(true);
   usePanelStore.getState().toggleTmuxPinned();

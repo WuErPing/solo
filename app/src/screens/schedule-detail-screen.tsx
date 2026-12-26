@@ -6,10 +6,10 @@ import {
   ScrollView,
 } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
-import { router } from "expo-router";
+import { goBackOrReplace } from "@/utils/home-navigation";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ArrowLeft, Calendar, Clock, CheckCircle, XCircle, Loader, Globe, Sparkles } from "lucide-react-native";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule-assistant-panel";
@@ -179,7 +179,7 @@ function ScheduleDetailScreenContent({
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const handleBack = useCallback(() => {
-    router.navigate(buildHostSchedulesRoute(serverId));
+    goBackOrReplace(buildHostSchedulesRoute(serverId));
   }, [serverId]);
 
   const handleOpenAssistant = useCallback(() => {
@@ -189,15 +189,6 @@ function ScheduleDetailScreenContent({
   const handleCloseAssistant = useCallback(() => {
     setIsAssistantOpen(false);
   }, []);
-
-  const leftContent = useMemo(
-    () => (
-      <Button variant="ghost" size="sm" leftIcon={ArrowLeft} onPress={handleBack}>
-        Back
-      </Button>
-    ),
-    [handleBack],
-  );
 
   const rightContent = useMemo(
     () => (
@@ -217,7 +208,7 @@ function ScheduleDetailScreenContent({
   if (isLoading) {
     return (
       <View style={styles.container}>
-        <MenuHeader title="Schedule" leftContent={leftContent} />
+        <BackHeader title="Schedule" onBack={handleBack} />
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
         </View>
@@ -228,7 +219,7 @@ function ScheduleDetailScreenContent({
   if (error) {
     return (
       <View style={styles.container}>
-        <MenuHeader title="Schedule" leftContent={leftContent} />
+        <BackHeader title="Schedule" onBack={handleBack} />
         <View style={styles.emptyContainer}>
           <Text style={styles.errorText}>{error}</Text>
           <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
@@ -242,7 +233,7 @@ function ScheduleDetailScreenContent({
   if (!schedule) {
     return (
       <View style={styles.container}>
-        <MenuHeader title="Schedule" leftContent={leftContent} />
+        <BackHeader title="Schedule" onBack={handleBack} />
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>Schedule not found</Text>
           <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
@@ -259,7 +250,7 @@ function ScheduleDetailScreenContent({
 
   return (
     <View style={styles.container}>
-      <MenuHeader title={name} leftContent={leftContent} rightContent={rightContent} />
+      <BackHeader title={name} onBack={handleBack} rightContent={rightContent} />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>

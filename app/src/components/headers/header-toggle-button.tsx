@@ -1,10 +1,11 @@
-import { useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, type ReactElement, type ReactNode } from "react";
 import { Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { isWeb } from "@/constants/platform";
+import { headerIconSlotStyle } from "./header-icon-slot";
 
 interface HeaderToggleButtonState {
   hovered: boolean;
@@ -42,7 +43,14 @@ export function HeaderToggleButton({
       ? ({ "aria-expanded": expandedState } as Record<string, boolean>)
       : null;
 
-  const combinedStyle = useMemo(() => [headerIconSlotStyle.slot, style], [style]);
+  const combinedStyle = useCallback(
+    ({ pressed }: { pressed: boolean }) => [
+      headerIconSlotStyle.slot,
+      style,
+      pressed && headerIconSlotStyle.pressed,
+    ],
+    [style],
+  );
 
   return (
     <Tooltip delayDuration={tooltipDelayDuration} enabledOnDesktop enabledOnMobile={false}>
@@ -67,16 +75,6 @@ export function HeaderToggleButton({
     </Tooltip>
   );
 }
-
-export const headerIconSlotStyle = StyleSheet.create((theme) => ({
-  slot: {
-    padding: {
-      xs: theme.spacing[3],
-      md: theme.spacing[2],
-    },
-    borderRadius: theme.borderRadius.lg,
-  },
-}));
 
 const styles = StyleSheet.create((theme) => ({
   tooltipRow: {

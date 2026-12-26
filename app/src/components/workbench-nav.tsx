@@ -42,6 +42,7 @@ export function WorkbenchNav({
             testID={`workbench-${label.toLowerCase()}`}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
+            aria-selected={selected}
             style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             onPress={() => {
               if (selected) return;

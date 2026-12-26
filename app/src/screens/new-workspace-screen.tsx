@@ -12,8 +12,9 @@ import { Combobox, ComboboxItem } from "@/components/ui/combobox";
 import type { ComboboxOption as ComboboxOptionType } from "@/components/ui/combobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
-import { SidebarMenuToggle } from "@/components/headers/menu-header";
-import { ScreenHeader } from "@/components/headers/screen-header";
+import { BackHeader } from "@/components/headers/back-header";
+import { goBackOrReplace } from "@/utils/home-navigation";
+import { buildHostOpenProjectRoute } from "@/utils/host-routes";
 import { HEADER_INNER_HEIGHT, MAX_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useAgentInputDraft } from "@/hooks/use-agent-input-draft";
@@ -739,22 +740,19 @@ export function NewWorkspaceScreen({
 
   return (
     <View style={styles.container}>
-      <ScreenHeader
-        left={
-          <>
-            <SidebarMenuToggle />
-            <View style={styles.headerTitleContainer}>
-              <Text style={styles.headerTitle} numberOfLines={1}>
-                New workspace
-              </Text>
-              <Text style={styles.headerProjectTitle} numberOfLines={1}>
-                {workspaceTitle}
-              </Text>
-            </View>
-          </>
-        }
-        leftStyle={styles.headerLeft}
+      <BackHeader
         borderless
+        onBack={() => goBackOrReplace(buildHostOpenProjectRoute(serverId))}
+        titleAccessory={
+          <View style={styles.headerTitleContainer}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              New workspace
+            </Text>
+            <Text style={styles.headerProjectTitle} numberOfLines={1}>
+              {workspaceTitle}
+            </Text>
+          </View>
+        }
       />
       <View style={contentStyle}>
         <TitlebarDragRegion />
@@ -838,9 +836,6 @@ const styles = StyleSheet.create((theme) => ({
   centered: {
     width: "100%",
     maxWidth: MAX_CONTENT_WIDTH,
-  },
-  headerLeft: {
-    gap: theme.spacing[2],
   },
   headerTitleContainer: {
     flexShrink: 1,

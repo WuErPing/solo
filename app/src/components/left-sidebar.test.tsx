@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { BackHandler } from "react-native";
 import { act } from "@testing-library/react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -106,6 +107,7 @@ vi.mock("lucide-react-native", () => {
     Settings: createIcon("Settings"),
     Terminal: createIcon("Terminal"),
     Users: createIcon("Users"),
+    X: createIcon("X"),
   };
 });
 
@@ -317,6 +319,30 @@ describe("LeftSidebar", () => {
     expect(container!.firstElementChild).toBe(overlay);
     expect(getComputedStyle(overlay).pointerEvents).toBe("none");
     expect(getComputedStyle(overlay.firstElementChild!).pointerEvents).toBe("none");
+  });
+
+  it("closes in place from the drawer or Android Back and stops handling Back once closed", async () => {
+    const remove = vi.fn();
+    const listen = vi.spyOn(BackHandler, "addEventListener").mockReturnValue({ remove });
+    try {
+      panelState.isOpen = true;
+      await act(async () => root?.render(<LeftSidebar selectedAgentId="active" />));
+      const close = container!.querySelector<HTMLElement>('[data-testid="sidebar-close"]');
+      expect(close).not.toBeNull();
+      await act(async () => close!.click());
+      expect(panelState.showMobileAgent).toHaveBeenCalledOnce();
+      expect(listen).toHaveBeenCalledWith("hardwareBackPress", expect.any(Function));
+      const onBack = listen.mock.calls[0]![1];
+      expect(onBack({ type: "hardwareBackPress", timeStamp: 0 })).toBe(true);
+      expect(panelState.showMobileAgent).toHaveBeenCalledTimes(2);
+
+      panelState.isOpen = false;
+      await act(async () => root?.render(<LeftSidebar />));
+      expect(remove).toHaveBeenCalledOnce();
+      expect(listen).toHaveBeenCalledOnce();
+    } finally {
+      listen.mockRestore();
+    }
   });
 
   it("closes the drawer and returns to the existing home screen", async () => {

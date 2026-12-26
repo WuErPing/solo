@@ -9,10 +9,11 @@ import {
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { Calendar, ChevronLeft, Pause, Pencil, Play, Plus, Sparkles, Trash2, Clock } from "lucide-react-native";
-import { BackHeader } from "@/components/headers/back-header";
+import { Calendar, FolderOpen, Pause, Pencil, Play, Plus, Sparkles, Trash2, Clock } from "lucide-react-native";
+import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSchedules } from "@/hooks/use-schedules";
 import { useScheduleMutations } from "@/hooks/use-schedule-mutations";
 import { ScheduleCreateModal } from "@/components/schedule-create-modal";
@@ -195,6 +196,7 @@ function SchedulesScreenContent({
   initialCreateOpen: boolean;
 }) {
   const { theme } = useUnistyles();
+  const isCompact = useIsCompactFormFactor();
   const { schedules, isInitialLoad, isRevalidating, error, refreshAll } = useSchedules({ serverId });
   const { pauseSchedule, resumeSchedule, deleteSchedule, isPausing, isResuming, isDeleting } =
     useScheduleMutations({ serverId });
@@ -218,7 +220,7 @@ function SchedulesScreenContent({
     }
   }
 
-  const handleBack = useCallback(() => {
+  const openProjects = useCallback(() => {
     router.navigate(buildHostOpenProjectRoute(serverId));
   }, [serverId]);
 
@@ -291,14 +293,15 @@ function SchedulesScreenContent({
 
   return (
     <View style={styles.container}>
-      <BackHeader
+      <MenuHeader
+        showHome
         title="Schedules"
         rightContent={
           <View style={styles.headerRight}>
             <Button
               variant="ghost"
               size="sm"
-              leftIcon={Sparkles}
+              leftIcon={isCompact ? undefined : Sparkles}
               onPress={handleOpenAssistant}
               testID="schedule-assistant-button"
             >
@@ -326,8 +329,8 @@ function SchedulesScreenContent({
       {!isInitialLoad && schedules.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No schedules yet</Text>
-          <Button variant="ghost" leftIcon={ChevronLeft} onPress={handleBack}>
-            Back
+          <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
+            Projects
           </Button>
         </View>
       ) : null}

@@ -80,14 +80,12 @@ import ProjectSettingsScreen from "@/screens/project-settings-screen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {
-  buildHostOpenProjectRoute,
-  buildHostWorkspaceRoute,
   buildProjectsSettingsRoute,
   buildSettingsHostRoute,
   buildSettingsSectionRoute,
   type SettingsSectionSlug,
 } from "@/utils/host-routes";
-import { getLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
+import { goBackOrReplace } from "@/utils/home-navigation";
 
 // ---------------------------------------------------------------------------
 // View model
@@ -623,7 +621,6 @@ interface SettingsSidebarProps {
   onSelectHost: (serverId: string) => void;
   onSelectProjects: () => void;
   onAddHost: () => void;
-  onBackToWorkspace: () => void;
   layout: "desktop" | "mobile";
 }
 
@@ -633,7 +630,6 @@ function SettingsSidebar({
   onSelectHost,
   onSelectProjects,
   onAddHost,
-  onBackToWorkspace,
   layout,
 }: SettingsSidebarProps) {
   const { theme } = useUnistyles();
@@ -674,7 +670,7 @@ function SettingsSidebar({
         <SidebarHeaderRow
           icon={ArrowLeft}
           label="Back"
-          onPress={onBackToWorkspace}
+          onPress={() => goBackOrReplace()}
           testID="settings-back-to-workspace"
         />
       ) : null}
@@ -859,32 +855,9 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     }
   }, [isCompactLayout, router]);
 
-  const handleBackToRoot = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/settings");
-    }
-  }, [router]);
-
-  const handleBackToWorkspace = useCallback(() => {
-    if (isCompactLayout && view.kind === "root" && router.canGoBack()) {
-      router.back();
-      return;
-    }
-    const lastWorkspaceRoute = getLastNavigationWorkspaceRouteSelection();
-    if (lastWorkspaceRoute) {
-      router.replace(
-        buildHostWorkspaceRoute(lastWorkspaceRoute.serverId, lastWorkspaceRoute.workspaceId),
-      );
-      return;
-    }
-    if (anyOnlineServerId) {
-      router.replace(buildHostOpenProjectRoute(anyOnlineServerId));
-      return;
-    }
-    router.replace("/");
-  }, [anyOnlineServerId, isCompactLayout, router, view.kind]);
+  const handleDetailBack = useCallback(() => {
+    goBackOrReplace(view.kind === "project" ? buildProjectsSettingsRoute() : "/settings");
+  }, [view.kind]);
 
   const detailHeader = ((): {
     title: string;
@@ -982,7 +955,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
   if (isCompactLayout && view.kind === "root") {
     return (
       <View style={styles.container}>
-        <BackHeader title="Settings" onBack={handleBackToWorkspace} />
+        <BackHeader title="Settings" />
         <ScrollView style={styles.scrollView} contentContainerStyle={insetBottomStyle}>
           <SettingsSidebar
             view={view}
@@ -990,7 +963,6 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
             onSelectHost={handleSelectHost}
             onSelectProjects={handleSelectProjects}
             onAddHost={handleAddHost}
-            onBackToWorkspace={handleBackToWorkspace}
             layout="mobile"
           />
         </ScrollView>
@@ -999,18 +971,13 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
     );
   }
 
-  // Mobile detail: full-screen content with a back header. Project detail uses
-  // an app-level back (out of settings, to the workspace) since the in-body
-  // "Back to projects" ghost button handles list-level back; other detail views
-  // step back to the settings root.
-  const detailBackHandler = view.kind === "project" ? handleBackToWorkspace : handleBackToRoot;
   if (isCompactLayout) {
     return (
       <View style={styles.container}>
         <BackHeader
           title={detailHeader?.title}
           titleAccessory={detailHeader?.titleAccessory}
-          onBack={detailBackHandler}
+          onBack={handleDetailBack}
         />
         <ScrollView style={styles.scrollView} contentContainerStyle={insetBottomStyle}>
           <View style={styles.content}>{content}</View>
@@ -1031,7 +998,6 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
           onSelectHost={handleSelectHost}
           onSelectProjects={handleSelectProjects}
           onAddHost={handleAddHost}
-          onBackToWorkspace={handleBackToWorkspace}
           layout="desktop"
         />
         <View style={desktopStyles.contentPane}>

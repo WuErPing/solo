@@ -114,6 +114,11 @@ vi.mock("@/components/workbench-nav", () => ({
   WorkbenchNav: ({serverId}: {serverId: string}) => React.createElement("span", null, `Workbench ${serverId}`),
 }));
 
+vi.mock("@/components/headers/menu-header", () => ({
+  MenuHeader: ({ titleAccessory, rightContent }: { titleAccessory: React.ReactNode; rightContent?: React.ReactNode }) =>
+    React.createElement("header", { "data-testid": "menu-header" }, titleAccessory, rightContent),
+}));
+
 vi.mock("@/components/headers/back-header", () => ({
   BackHeader: ({ title, rightContent }: { title: string; rightContent?: React.ReactNode }) =>
     React.createElement("div", { "data-testid": "back-header" }, title, rightContent),
@@ -285,6 +290,8 @@ describe("TmuxDashboardScreen", () => {
 
   it("keeps workbench navigation and session creation scoped to the route host", async () => {
     renderScreen("s2");
+    expect(screen.getByTestId("menu-header").textContent).toContain("Tmux");
+    expect(screen.queryByTestId("back-header")).toBeNull();
     expect(screen.getByText("Workbench s2")).toBeDefined();
     fireEvent.click(screen.getByText("New"));
     fireEvent.change(screen.getByPlaceholderText("session name"), {target: {value: "review"}});
@@ -294,6 +301,7 @@ describe("TmuxDashboardScreen", () => {
 
   it("offers an explicit host choice before creating a session in the global view", () => {
     renderScreen();
+    expect(screen.getByTestId("back-header")).toBeDefined();
     fireEvent.click(screen.getByText("New"));
     fireEvent.click(screen.getByText("remote"));
     expect(mockCreateSession).not.toHaveBeenCalled();

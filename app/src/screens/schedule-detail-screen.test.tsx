@@ -57,7 +57,7 @@ vi.mock("react-native-unistyles", () => {
 });
 
 vi.mock("expo-router", () => ({
-  router: { navigate: vi.fn(), back: vi.fn() },
+  router: { navigate: vi.fn(), back: vi.fn(), canGoBack: vi.fn(), replace: vi.fn() },
 }));
 
 vi.mock("@/hooks/use-is-focused", () => ({
@@ -73,6 +73,19 @@ vi.mock("lucide-react-native", () => ({
   Loader: () => React.createElement("span", { "data-icon": "Loader" }),
   Globe: () => React.createElement("span", { "data-icon": "Globe" }),
   Sparkles: () => React.createElement("span", { "data-icon": "Sparkles" }),
+}));
+
+vi.mock("@/components/headers/back-header", () => ({
+  BackHeader: ({ title, onBack, rightContent }: {
+    title: string;
+    onBack: () => void;
+    rightContent?: React.ReactNode;
+  }) => (
+    <header>
+      <button data-testid="header-back" onClick={onBack}>Back</button>
+      {title}{rightContent}
+    </header>
+  ),
 }));
 
 vi.mock("@/components/headers/menu-header", () => ({
@@ -205,6 +218,23 @@ describe("ScheduleDetailScreen", () => {
     container = null;
     inspectResult.current = null;
     vi.unstubAllGlobals();
+  });
+
+  it("uses one back arrow for both history and a direct link to a schedule", async () => {
+    const { router } = await import("expo-router");
+    inspectResult.current = makeInspectResult({ schedule: makeStoredSchedule() });
+    act(() => {
+      root?.render(<ScheduleDetailScreen serverId="server-1" scheduleId="schedule-1" />);
+    });
+    expect(container?.querySelector('[data-testid="menu-header"]')).toBeNull();
+    const back = container!.querySelector<HTMLButtonElement>('[data-testid="header-back"]')!;
+    vi.mocked(router.canGoBack).mockReturnValueOnce(true);
+    act(() => back.click());
+    expect(router.back).toHaveBeenCalledOnce();
+    expect(router.replace).not.toHaveBeenCalled();
+    vi.mocked(router.canGoBack).mockReturnValueOnce(false);
+    act(() => back.click());
+    expect(router.replace).toHaveBeenCalledWith("/h/server-1/schedules");
   });
 
   it("shows loading spinner during initial load", () => {

@@ -18,6 +18,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ScreenHeader } from "@/components/headers/screen-header";
+import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { SoloLogo } from "@/components/icons/solo-logo";
 import {
@@ -188,11 +189,12 @@ export function HomeScreen() {
       <ScreenHeader
         left={
           <>
-            <SoloLogo size={28} fadeDuration={0} />
+            <HeaderIconBadge>
+              <SoloLogo size={28} fadeDuration={0} />
+            </HeaderIconBadge>
             <ScreenTitle>Home</ScreenTitle>
           </>
         }
-        leftStyle={styles.title}
         right={
           <Pressable
             accessibilityRole="button"
@@ -260,7 +262,6 @@ export function HomeScreen() {
 
 const styles = StyleSheet.create((theme) => ({
   page: { flex: 1, backgroundColor: theme.colors.surface0 },
-  title: { gap: 10, paddingLeft: 8 },
   settings: {
     width: 44,
     height: 44,
