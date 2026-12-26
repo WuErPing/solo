@@ -170,7 +170,7 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 
 #### 5.7 Idea 管理与任务队列
 
-从首页或侧栏的 **Ideas** 进入主机收集箱，也可从 **Schedules → Idea task queue** 查看排期。选择主机后新建、编辑、搜索或删除 Idea。保存后点 **Schedule** 再确认项目、启动时段、周期、提供商与额度门槛。任务由主机执行，手机断开后仍可运行。详见 [操作说明与异常处理](ideas.md)。
+从首页或侧栏的 **Ideas** 进入主机收集箱，也可从 **Schedules → Idea task queue** 查看排期。选择主机后新建、编辑、搜索或删除 Idea。保存后点 **Schedule** 再确认项目、启动时段、周期、提供商与额度门槛。已排期的 Idea 可点 **Edit** 修改标题和指令，原排期、暂停状态及运行记录都保留。任务由主机执行，手机断开后仍可运行。详见 [操作说明与异常处理](ideas.md)。
 
 ### 6. Relay 中继系统
 

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
@@ -8,6 +8,7 @@ export const SavingIdea = createContext(false);
 export function Field({
   label,
   value,
+  getInitialValue,
   onChange,
   testID,
   placeholder,
@@ -15,13 +16,18 @@ export function Field({
   maxLength,
 }: {
   label: string;
-  value: string;
   onChange: (v: string) => void;
   testID: string;
   placeholder?: string;
   multiline?: boolean;
   maxLength?: number;
-}) {
+} & (
+  | { value: string; getInitialValue?: never }
+  | { getInitialValue: () => string; value?: never }
+)) {
+  // Only seed free text on mount. Replaying a delayed sheet render into the
+  // native input can reset the IME selection during mid-string edits.
+  const [defaultValue] = useState(getInitialValue);
   const { theme } = useUnistyles();
   const saving = useContext(SavingIdea);
   return (
@@ -32,6 +38,7 @@ export function Field({
         accessibilityLabel={label}
         testID={testID}
         value={value}
+        defaultValue={defaultValue}
         onChangeText={onChange}
         placeholder={placeholder}
         placeholderTextColor={theme.colors.foregroundMuted}

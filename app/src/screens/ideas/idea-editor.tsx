@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import {
   planError,
   providerName,
   repeatName,
+  scheduled,
 } from "./idea-model";
 import { Choices, Field, SavingIdea, styles } from "./idea-ui";
 
@@ -147,17 +148,37 @@ function PlanFields({
 
 const buttons = {
   create: "Save idea",
-  edit: "Save idea",
+  edit: "Save changes",
   schedule: "Add to queue",
   delete: "Delete idea",
   cancel: "Cancel schedule",
 };
+function editHint(item?: Idea) {
+  if (!item) return "Saving an idea won’t run it. Choose Schedule when you’re ready.";
+  if (item.task?.status === "paused")
+    return "Your task will stay paused. Changes apply after you resume it.";
+  if (scheduled(item))
+    return "Your next run will use these instructions. The schedule stays the same.";
+  return "Saving changes won’t start a run or change past results.";
+}
+
 function validDraft(title: string, prompt: string) {
   return Boolean(title.trim() && prompt.trim());
 }
-function initialFields(item?: Idea) {
-  return { title: item?.title ?? "", prompt: item?.prompt ?? "", plan: item?.task?.plan };
+
+function useIdeaDraft(item?: Idea) {
+  // Keep the latest keystroke available to Save without re-rendering the sheet
+  // on every input event. A layout change can remount the fields mid-edit.
+  const initial = { title: item?.title ?? "", prompt: item?.prompt ?? "" };
+  const draft = useRef(initial);
+  const [valid, setValid] = useState(() => validDraft(initial.title, initial.prompt));
+  function change(field: "title" | "prompt", text: string) {
+    draft.current[field] = text;
+    setValid(validDraft(draft.current.title, draft.current.prompt));
+  }
+  return { draft, valid, change };
 }
+
 export function IdeaEditor({
   editor,
   conflict,
@@ -180,12 +201,10 @@ export function IdeaEditor({
   save: (action: IdeasAction) => void;
 }) {
   const { action, item } = editor;
-  const initial = initialFields(item);
   const [draftId] = useState(() => globalThis.crypto.randomUUID());
-  const [title, setTitle] = useState(initial.title);
-  const [prompt, setPrompt] = useState(initial.prompt);
+  const { draft, valid, change } = useIdeaDraft(item);
   const [plan, setPlan] = useState(() => {
-    const previous = initial.plan;
+    const previous = item?.task?.plan;
     const defaults = newPlan(previous?.zone);
     return previous ? { ...previous, date: defaults.date } : defaults;
   });
@@ -193,12 +212,12 @@ export function IdeaEditor({
   const confirm = action === "delete" || action === "cancel";
   function submit() {
     if (action === "create") {
-      save({ action, id: draftId, title, prompt });
+      save({ action, id: draftId, ...draft.current });
       return;
     }
     const ref = { id: item.id, version: item.version };
     if (action === "edit") {
-      save({ ...ref, action, title, prompt });
+      save({ ...ref, action, ...draft.current });
       return;
     }
     if (action === "schedule") {
@@ -213,7 +232,7 @@ export function IdeaEditor({
     save({ ...ref, action });
   }
   const editing = action === "create" || action === "edit";
-  const blocked = disabled || (editing && !validDraft(title, prompt));
+  const blocked = disabled || (editing && !valid);
   return (
     <AdaptiveModalSheet
       visible
@@ -222,7 +241,7 @@ export function IdeaEditor({
       subtitle={
         <Text numberOfLines={2} style={styles.meta}>
           {host}
-          {editing ? "" : " · " + title}
+          {editing ? "" : " · " + item.title}
         </Text>
       }
       snapPoints={[action === "schedule" ? "92%" : confirm ? "45%" : "78%"]}
@@ -234,23 +253,21 @@ export function IdeaEditor({
               <Field
                 label="Title"
                 testID="idea-title"
-                value={title}
+                getInitialValue={() => draft.current.title}
                 placeholder="What do you want to work on?"
-                onChange={setTitle}
+                onChange={(text) => change("title", text)}
                 maxLength={120}
               />
               <Field
                 label="Instructions for the agent"
                 testID="idea-prompt"
-                value={prompt}
+                getInitialValue={() => draft.current.prompt}
                 placeholder="Describe the task and what a good result looks like…"
-                onChange={setPrompt}
+                onChange={(text) => change("prompt", text)}
                 multiline
                 maxLength={8000}
               />
-              <Text style={styles.meta}>
-                Saving an idea won’t run it. Choose Schedule when you’re ready.
-              </Text>
+              <Text style={styles.meta}>{editHint(item)}</Text>
             </>
           )}
           {action === "schedule" && (
@@ -279,7 +296,7 @@ export function IdeaEditor({
               {editing && (
                 <Button
                   disabled={blocked}
-                  onPress={() => save({ action: "create", id: draftId, title, prompt })}
+                  onPress={() => save({ action: "create", id: draftId, ...draft.current })}
                 >
                   Save as a new idea
                 </Button>

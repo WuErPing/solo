@@ -107,12 +107,16 @@ func (s *Ideas) persist(records map[string]protocol.Idea) error {
 }
 
 func (s *Ideas) putLocked(i protocol.Idea, remove bool) error {
+	i.UpdatedAt = stamp(s.now())
+	i.Version++
+	return s.storeLocked(i, remove)
+}
+
+func (s *Ideas) storeLocked(i protocol.Idea, remove bool) error {
 	next := maps.Clone(s.records)
 	if remove {
 		delete(next, i.ID)
 	} else {
-		i.UpdatedAt = stamp(s.now())
-		i.Version++
 		next[i.ID] = i
 	}
 	if err := s.persist(next); err != nil {
@@ -130,7 +134,7 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	}
 	// A client may lose the response after the draft is committed.
 	existing, found := s.records[req.ID]
-	retry := req.Action == "create" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == strings.TrimSpace(req.Prompt)
+	retry := req.Action == "create" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == req.Prompt
 	if req.Action != "list" && !retry {
 		i, err := s.change(req)
 		if err != nil {
@@ -179,7 +183,10 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 	} else if !ok || i.Version != req.Version {
 		return i, errors.New("idea changed or was removed. Refresh and try again")
 	}
-	if isScheduled(i.Task) {
+	if i.Task != nil && i.Task.Status == "running" {
+		return i, errors.New("wait for the running task to finish")
+	}
+	if isScheduled(i.Task) && req.Action != "edit" {
 		task := *i.Task
 		i.Task = &task
 		err := changeScheduled(&i, req.Action)
@@ -188,14 +195,13 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 	switch req.Action {
 	case "create", "edit":
 		i.Title = strings.TrimSpace(req.Title)
-		i.Prompt = strings.TrimSpace(req.Prompt)
+		i.Prompt = req.Prompt
 		if i.Title == "" || utf8.RuneCountInString(i.Title) > 120 {
 			return i, errors.New("enter a title up to 120 characters")
 		}
-		if i.Prompt == "" || utf8.RuneCountInString(i.Prompt) > 8000 {
+		if strings.TrimSpace(i.Prompt) == "" || utf8.RuneCountInString(i.Prompt) > 8000 {
 			return i, errors.New("enter instructions up to 8000 characters")
 		}
-		i.Task = nil
 	case "delete":
 	case "schedule":
 		if req.Plan == nil {
@@ -218,9 +224,6 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 
 func changeScheduled(i *protocol.Idea, action string) error {
 	t := i.Task
-	if t.Status == "running" {
-		return errors.New("wait for the running task to finish")
-	}
 	switch {
 	case action == "cancel":
 		i.Task = nil

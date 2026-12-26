@@ -200,10 +200,13 @@ func TestIdeaRecoveryAndDelayedPersistence(t *testing.T) {
 
 func TestIdeaCreateRetryAndActiveGuard(t *testing.T) {
 	s := newIdeas("", func() time.Time { return moment("2027-01-01T10:00:00Z") })
-	req := protocol.IdeasRequest{ID: "51d27585-cf70-4785-b9bf-f8e35052ff73", Action: "create", Title: "Check", Prompt: "Review"}
+	req := protocol.IdeasRequest{ID: "51d27585-cf70-4785-b9bf-f8e35052ff73", Action: "create", Title: "Check", Prompt: "  Review  "}
 	i := saveIdea(t, s, req)
 	if again := saveIdea(t, s, req); again.ID != i.ID || again.Version != i.Version {
 		t.Fatal("retried creation changed the draft")
+	}
+	if _, err := s.Apply(protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: i.Version, Title: i.Title, Prompt: "  \n "}); err == nil {
+		t.Fatal("accepted blank prompt")
 	}
 	req.Title = "changed"
 	if _, err := s.Apply(req); err == nil {
@@ -211,7 +214,7 @@ func TestIdeaCreateRetryAndActiveGuard(t *testing.T) {
 	}
 	plan := planFor(t)
 	i = saveIdea(t, s, protocol.IdeasRequest{Action: "schedule", ID: i.ID, Version: i.Version, Plan: &plan})
-	for _, action := range []string{"schedule", "edit", "delete"} {
+	for _, action := range []string{"schedule", "delete"} {
 		if _, err := s.Apply(protocol.IdeasRequest{Action: action, ID: i.ID, Version: i.Version, Plan: &plan}); err == nil {
 			t.Fatal(action)
 		}
@@ -263,5 +266,83 @@ func TestIdeaQuotaThresholds(t *testing.T) {
 	data[1].Quotas[0].UsedPct = nil
 	if got := availableProvider(p, data); got != "kimi" {
 		t.Errorf("expected Kimi with missing Codex usage, got %q", got)
+	}
+}
+
+func TestIdeaEditPreservesScheduledState(t *testing.T) {
+	now := moment("2027-01-01T10:00:00Z")
+	path := filepath.Join(t.TempDir(), "ideas.json")
+	clock := func() time.Time { return now }
+	s := newIdeas(path, clock)
+	i := addIdea(t, s, planFor(t))
+	edit := func(title string) {
+		t.Helper()
+		before := *i.Task
+		req := protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: i.Version, Title: title, Prompt: "  Updated  instructions\n  缩进  "}
+		i = saveIdea(t, s, req)
+		if i.Task == nil || *i.Task != before || i.Title != title || i.Prompt != req.Prompt {
+			t.Fatalf("edit changed task: %+v", i)
+		}
+		if _, err := s.Apply(req); err == nil {
+			t.Fatal("stale update succeeded")
+		}
+	}
+	edit("Queued")
+	i = saveIdea(t, s, protocol.IdeasRequest{Action: "pause", ID: i.ID, Version: i.Version})
+	edit("Paused")
+	i = saveIdea(t, s, protocol.IdeasRequest{Action: "resume", ID: i.ID, Version: i.Version})
+	now = moment("2027-01-01T15:00:00Z")
+	r := &ideaRecorder{}
+	if err := s.tick(context.Background(), r, func(context.Context) []protocol.UsageQuotaSnapshot { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	openVersion := i.Version
+	now = now.Add(6 * time.Minute)
+	if err := s.tick(context.Background(), r, func(context.Context) []protocol.UsageQuotaSnapshot { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	i = saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if i.Version != openVersion || i.Task.Status != "waiting" || i.Task.CheckAt != stamp(now.Add(5*time.Minute)) {
+		t.Fatal("quota refresh invalidated an open editor or lost its next check")
+	}
+	edit("Waiting")
+	s = newIdeas(path, clock)
+	now = now.Add(6 * time.Minute)
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.jobs) != 1 || *r.jobs[0].Name != "Waiting" || r.jobs[0].Prompt != "  Updated  instructions\n  缩进  " {
+		t.Fatalf("wrong job: %+v", r.jobs)
+	}
+	i = saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	edit("Completed")
+	if len(i.Runs) != 1 || i.Runs[0].Output != "finished" {
+		t.Fatal("history lost")
+	}
+}
+
+func TestIdeaEditWhileCheckingQuota(t *testing.T) {
+	now := moment("2027-01-01T10:00:00Z")
+	s := newIdeas("", func() time.Time { return now })
+	i := addIdea(t, s, planFor(t))
+	now = moment("2027-01-01T15:00:00Z")
+	r := &ideaRecorder{}
+	if err := s.tick(context.Background(), r, func(ctx context.Context) []protocol.UsageQuotaSnapshot {
+		i = saveIdea(t, s, protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: i.Version, Title: i.Title, Prompt: "Corrected"})
+		return ideaUsage(ctx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.jobs) > 0 {
+		t.Fatal("sent stale prompt")
+	}
+	at, end, _ := currentSlot(*i.Task, now)
+	job, err := s.claim(i, at, end, "codex")
+	if err != nil || job == nil || job.Prompt != "Corrected" {
+		t.Fatalf("%+v %v", job, err)
+	}
+	running := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if _, err := s.Apply(protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: running.Version, Title: "Wrong", Prompt: "Too late"}); err == nil {
+		t.Fatal("edited running task")
 	}
 }

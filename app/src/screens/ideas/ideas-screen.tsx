@@ -128,59 +128,60 @@ function IdeaCard({
         </View>
       )}
       <RunHistory item={item} />
-      {status !== "running" && (
+      {status === "running" ? (
+        <Text style={styles.meta}>Editing is available after this run finishes.</Text>
+      ) : (
         <View style={styles.row}>
           {scheduled(item) ? (
-            <>
-              <Button
-                disabled={disabled}
-                size="sm"
-                variant="secondary"
-                testID={paused ? "idea-resume" : "idea-pause"}
-                onPress={() => save({ action: paused ? "resume" : "pause", id, version })}
-              >
-                {paused ? "Resume" : "Pause"}
-              </Button>
-              <Button
-                disabled={disabled}
-                size="sm"
-                variant="ghost"
-                testID="idea-cancel"
-                onPress={() => open({ action: "cancel", item })}
-              >
-                Cancel schedule
-              </Button>
-            </>
+            <Button
+              disabled={disabled}
+              size="sm"
+              variant="secondary"
+              testID={paused ? "idea-resume" : "idea-pause"}
+              onPress={() => save({ action: paused ? "resume" : "pause", id, version })}
+            >
+              {paused ? "Resume" : "Pause"}
+            </Button>
           ) : (
-            <>
-              <Button
-                size="sm"
-                disabled={disabled}
-                testID="idea-schedule"
-                leftIcon={CalendarClock}
-                onPress={() => open({ action: "schedule", item })}
-              >
-                {task ? "Schedule again" : "Schedule"}
-              </Button>
-              <Button
-                size="sm"
-                disabled={disabled}
-                variant="secondary"
-                testID="idea-edit"
-                onPress={() => open({ action: "edit", item })}
-              >
-                Edit
-              </Button>
-              <Button
-                size="sm"
-                disabled={disabled}
-                variant="ghost"
-                testID="idea-delete"
-                onPress={() => open({ action: "delete", item })}
-              >
-                Delete
-              </Button>
-            </>
+            <Button
+              size="sm"
+              disabled={disabled}
+              testID="idea-schedule"
+              leftIcon={CalendarClock}
+              onPress={() => open({ action: "schedule", item })}
+            >
+              {task ? "Schedule again" : "Schedule"}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            disabled={disabled}
+            variant="secondary"
+            testID="idea-edit"
+            onPress={() => open({ action: "edit", item })}
+          >
+            Edit
+          </Button>
+          {scheduled(item) ? (
+            <Button
+              disabled={disabled}
+              size="sm"
+              variant="ghost"
+              testID="idea-cancel"
+              onPress={() => open({ action: "cancel", item })}
+            >
+              Cancel schedule
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={disabled}
+              variant="ghost"
+              testID="idea-delete"
+              onPress={() => open({ action: "delete", item })}
+            >
+              Delete
+            </Button>
           )}
         </View>
       )}

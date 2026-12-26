@@ -166,6 +166,11 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 			check = end
 		}
 		t.CheckAt = stamp(check)
+		// Refreshing quota for the same slot must not invalidate an open
+		// editor. Edits merge into the current task under the same lock.
+		if t.NextAt == current.Task.NextAt {
+			return nil, s.storeLocked(i, false)
+		}
 		return nil, s.putLocked(i, false)
 	}
 	t.Status = "running"
