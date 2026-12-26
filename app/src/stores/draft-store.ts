@@ -8,6 +8,7 @@ import {
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
+import { collectOutboxImages } from "./outbox-storage";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 
@@ -304,6 +305,8 @@ async function runAttachmentGc(): Promise<void> {
   }
 
   try {
+    // The host may be offline or still hydrating when draft GC runs.
+    await collectOutboxImages(AsyncStorage, referencedIds);
     await garbageCollectAttachments({ referencedIds });
   } catch (error) {
     console.warn("[DraftStore] Attachment garbage collection failed", error);

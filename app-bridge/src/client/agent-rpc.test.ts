@@ -170,6 +170,18 @@ describe("AgentRpc — interaction", () => {
     await cleanup();
   });
 
+  it("propagates an unsuccessful stop receipt from the daemon", async () => {
+    const { client, transport, cleanup } = createConnectedClient();
+    const pending = client.cancelAgent("agent-1");
+    const sent = findSentMessage(transport, "cancel_agent_request");
+    simulateServerResponse(transport, {
+      type: "cancel_agent_response",
+      payload: { requestId: getRequestId(sent), agentId: "agent-1", error: "Unable to interrupt" },
+    });
+    await expect(pending).rejects.toThrow("Unable to interrupt");
+    await cleanup();
+  });
+
   it("cancelAgent sends cancel_agent_request", async () => {
     const { client, transport, cleanup } = createConnectedClient();
 

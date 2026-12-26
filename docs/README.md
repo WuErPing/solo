@@ -125,6 +125,7 @@ System design, component contracts, and runtime behaviour.
 | [Data Flow](architecture/data-flow.md) | Reference | Network topology, WS flow, E2EE, Pairing Link, session lifecycle |
 | [Timeline Design](architecture/timeline-design.md) | Design | Head/Tail buffers, Seq Gate, bootstrap, batching |
 | [Session Memory Persistence](architecture/session-memory-persistence.md) | Design | TurnRecorder, `~/.solo/memory/` layout |
+| [Agent message delivery](architecture/agent-message-delivery.md) | Reference | Receipts, queue recovery, cancellation and validation |
 | [Agent Stall Detection](architecture/agent-stall-detection.md) | Design | Inactivity & repetition detection, grace-period |
 | [Deployment](architecture/deployment.md) | Runbook | Systemd, Docker, Nginx, ports, troubleshooting |
 | [Push Notifications](architecture/push-notifications.md) | Reference | Presence policy, preview privacy, Android channels and cross-device approvals |

@@ -16,6 +16,23 @@ function createDeferredPromise<T>() {
 }
 
 describe("submitAgentInput", () => {
+  it.each([true, false])("preserves new input while the outbox awaits acceptance (%s)", async (accepted) => {
+    const deferred = createDeferredPromise<void>();
+    let text = "old message";
+    const clearDraft = vi.fn();
+    const pending = submitAgentInput({
+      message: text, attachments: [], isAgentRunning: false, canSubmit: true, keepInOutbox: true,
+      queueMessage: vi.fn(), submitMessage: () => deferred.promise, clearDraft,
+      setUserInput: (value) => { text = value; }, setAttachments: vi.fn(),
+      setSendError: vi.fn(), setIsProcessing: vi.fn(),
+    });
+    text = "new draft";
+    if (accepted) deferred.resolve();
+    else deferred.reject(new Error("network down"));
+    expect(await pending).toBe(accepted ? "submitted" : "failed");
+    expect(text).toBe("new draft");
+    expect(clearDraft).not.toHaveBeenCalled();
+  });
   it("clears the composer before an in-flight submit resolves", async () => {
     const deferred = createDeferredPromise<void>();
     const queueMessage = vi.fn();

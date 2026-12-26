@@ -17,6 +17,7 @@ import (
 
 // StoredAgentRecord is the on-disk JSON representation of an agent.
 type StoredAgentRecord struct {
+	MessageReceipts    []messageReceipt                 `json:"messageReceipts,omitempty"`
 	ID                 string                           `json:"id"`
 	Provider           string                           `json:"provider"`
 	Cwd                string                           `json:"cwd"`
@@ -132,15 +133,25 @@ func (s *AgentStorage) Get(agentID string) *StoredAgentRecord {
 func (s *AgentStorage) Upsert(record *StoredAgentRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.upsertLocked(record)
+	return s.upsertLocked(record, nil)
 }
 
 // upsertLocked is the internal implementation; callers must hold s.mu.Lock().
-func (s *AgentStorage) upsertLocked(record *StoredAgentRecord) error {
+func (s *AgentStorage) upsertLocked(record *StoredAgentRecord, receipt *messageReceipt) error {
 	if s.deleting[record.ID] {
+		if receipt != nil {
+			return fmt.Errorf("agent is being deleted")
+		}
 		return nil
 	}
 
+	// A snapshot built before admission must never discard newer receipts.
+	if latest := s.cache[record.ID]; latest != nil {
+		record.MessageReceipts = latest.MessageReceipts
+	}
+	if receipt != nil {
+		record.MessageReceipts = appendReceipt(record.MessageReceipts, *receipt)
+	}
 	targetPath := s.recordPath(record)
 	data, err := json.Marshal(record)
 	if err != nil {
@@ -203,7 +214,7 @@ func (s *AgentStorage) ApplySnapshot(agent *ManagedAgent, opts ...SnapshotOption
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.upsertLocked(record)
+	return s.upsertLocked(record, options.receipt)
 }
 
 // recordPath returns the file path for a stored agent record.
@@ -315,6 +326,7 @@ func writeFileAtomic(targetPath string, data []byte) error {
 // --- Snapshot projection ---
 
 type snapshotOptions struct {
+	receipt       *messageReceipt
 	title         *string
 	internal      *bool
 	clearArchived bool

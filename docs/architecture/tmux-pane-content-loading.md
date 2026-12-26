@@ -559,8 +559,9 @@ Draft text has no additional application-level encryption. Avoid leaving secrets
 
 ### 13.2 Send once and reconcile the result
 
-1. `useTmuxPaneInput` checks the live target on the selected host. A burst of keys may share one in-flight lookup. The client checks the active pane again after the lookup.
-2. The client dispatches `tmux/send_keys` with automatic retry disabled. `sendEnter` appends Enter. The lookup and send are separate RPCs, so the check cannot rule out a pane change between them.
+1. On hosts advertising `guardedTmuxInput`, `useTmuxPaneInput` sends one `tmux/send_input` request with the expected session name, pane ID and pane PID. The daemon targets the pane and tests the session name and PID with `if-shell -F` in the same tmux command. A mismatch returns an error without writing.
+2. Drafts and commands use `text` with one optional carriage return. Only a `key` request interprets an allowed shortcut name. Both literal text and `raw` terminal input use hex bytes with `send-keys -H`. Adjacent raw bytes waiting behind an acknowledgement travel together. A failed raw packet blocks subsequent input for review. The client never replays a write after reconnect.
+   Older hosts still require a live list lookup followed by `tmux/send_keys`. This path has a race between validation and dispatch. The client rejects ambiguous literal inputs such as `Enter` and `-review` on those hosts. Update the host for the guarded path.
 3. The UI interprets the receipt as follows.
 
 | Result | UI and recovery |
@@ -740,6 +741,18 @@ export const TmuxCapturePaneResponseSchema = z.object({
   }),
 });
 
+export const TmuxSendInputRequestSchema = z.object({
+  type: z.literal("tmux/send_input"),
+  paneId: z.string(),
+  panePid: z.number().int().positive(),
+  sessionName: z.string(),
+  mode: z.enum(["text", "key", "raw"]),
+  keys: z.string(),
+  sendEnter: z.boolean(),
+  requestId: z.string(),
+});
+
+// Legacy requests and guarded requests share the response below.
 export const TmuxSendKeysRequestSchema = z.object({
   type: z.literal("tmux/send_keys"),
   paneId: z.string(),
@@ -821,12 +834,13 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 | `app/src/utils/detect-ansi-colors.ts` | 256-color palette detection from ANSI content |
 | `app/src/utils/tmux-rpc.ts` | `withLiveTmuxClient` wrapper |
 | `app/src/constants/agent-commands.ts` | Slash-command definitions and `filterSlashCommands` |
-| `app-bridge/src/client/terminal-rpc.ts` | `TerminalRpc` — canonical tmux methods: `tmuxListAgents`, `tmuxCapturePane`, `tmuxSendKeys`, `tmuxStatusLine`, `tmuxNewSession`, `tmuxKillSession`, `tmuxDeleteCommandHistory` (flat `DaemonClient.tmux*` wrappers are deprecated) |
+| `app-bridge/src/client/terminal-rpc.ts` | `TerminalRpc` — canonical tmux methods: `tmuxListAgents`, `tmuxCapturePane`, `tmuxSendInput`, `tmuxSendKeys`, `tmuxStatusLine`, `tmuxNewSession`, `tmuxKillSession`, `tmuxDeleteCommandHistory` (flat `DaemonClient.tmux*` wrappers are deprecated) |
 | `app-bridge/src/server/tmux/rpc-schemas.ts` | Zod schemas for all tmux RPC messages (including `TmuxNewSessionRequestSchema`, `TmuxNewSessionResponseSchema`) |
-| `daemon/internal/server/session_register_handlers.go` | WebSocket handler registration (`tmux/list_agents`, `tmux/capture_pane`, `tmux/send_keys`, `tmux/new_session`, `tmux/kill_session`, `tmux/delete_command_history`, `tmux/status_line`) |
+| `daemon/internal/server/session_register_handlers.go` | WebSocket handler registration (`tmux/list_agents`, `tmux/capture_pane`, `tmux/send_input`, `tmux/send_keys`, `tmux/new_session`, `tmux/kill_session`, `tmux/delete_command_history`, `tmux/status_line`) |
 | `daemon/internal/server/session_tmux.go` | Tmux message handlers (`handleTmuxListAgents`, `handleTmuxCapturePane`, `handleTmuxSendKeys`, `handleTmuxNewSession`, `handleTmuxKillSession`, `handleTmuxDeleteCommandHistory`, `handleTmuxStatusLine`) |
 | `daemon/internal/server/session_tmux_scan.go` | `scanTmuxAgents`, `parseTmuxPaneLines` — 3-layer agent detection |
 | `daemon/internal/server/session_tmux_pane.go` | `captureTmuxPane` — pane capture with content-hash dedup and column rewrap |
+| `daemon/internal/server/tmux_input.go` | Validate target, encode text and raw bytes, dispatch shortcuts |
 | `daemon/internal/server/session_tmux_session.go` | `sendKeysToTmuxPane`, `createTmuxSession`, `extractTmuxStatusLine` |
 | `daemon/internal/server/agent_command_store.go` / `input_history_store.go` | Command history and deduplicated `TmuxInputEntry` input history surfaced in `tmux/list_agents/response` |
 | `daemon/internal/server/tmux_watcher.go` | `TmuxPaneWatcher` — server-level poller that broadcasts `tmux/pane_changed` on pane activity |

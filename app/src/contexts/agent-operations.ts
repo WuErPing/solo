@@ -53,18 +53,24 @@ function removeOptimisticMessage(
   });
 }
 
+function definitelyRejected(error: unknown) {
+  return error instanceof Error &&
+    ["AgentMessageRejectedError", "NotDispatchedError"].includes(error.name);
+}
+
 export function createSendAgentMessage(deps: SendAgentMessageDeps) {
   return async (
     agentId: string,
     message: string,
     images?: AttachmentMetadata[],
     attachments?: AgentAttachment[],
+    messageId = generateMessageId(),
   ): Promise<void> => {
-    const messageId = generateMessageId();
     const userMessage: StreamItem = {
       kind: "user_message",
       id: messageId,
       text: message,
+      ...(images?.length ? { images } : {}),
       timestamp: new Date(),
     };
 
@@ -85,29 +91,36 @@ export function createSendAgentMessage(deps: SendAgentMessageDeps) {
       });
     }
 
-    if (!deps.client) {
-      console.warn("[Session] sendAgentMessage skipped: daemon unavailable");
-      removeOptimisticMessage(deps, agentId, messageId);
-      deps.onError?.(new Error("Daemon unavailable — message not sent"));
-      return;
-    }
-
-    const agent = deps.getAgent(agentId);
-    if (agent?.status === "closed" && agent.persistence) {
-      await deps.client.resumeAgent(agent.persistence);
-    }
-
-    const imagesData = await encodeImages(images);
-    void deps.client
-      .sendAgentMessage(agentId, message, {
+    let dispatched = false;
+    try {
+      if (!deps.client) throw new Error("Host offline. Message saved for retry.");
+      const agent = deps.getAgent(agentId);
+      if (agent?.status === "closed" && agent.persistence) {
+        await deps.client.resumeAgent(agent.persistence);
+      }
+      const imagesData = await encodeImages(images);
+      if (images?.length && imagesData?.length !== images.length) {
+        throw new Error("Image unavailable. Edit the message and attach it again.");
+      }
+      dispatched = true;
+      await deps.client.sendAgentMessage(agentId, message, {
         messageId,
-        ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
-        ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      })
-      .catch((error) => {
-        console.error("[Session] Failed to send agent message:", error);
-        removeOptimisticMessage(deps, agentId, messageId);
-        deps.onError?.(error);
+        images: imagesData ?? [],
+        attachments: attachments ?? [],
       });
+    } catch (error) {
+      removeOptimisticMessage(deps, agentId, messageId);
+      deps.onError?.(error);
+      if (dispatched && !definitelyRejected(error)) {
+        throw new UnconfirmedDeliveryError();
+      }
+      throw error;
+    }
   };
+}
+
+export class UnconfirmedDeliveryError extends Error {
+  constructor() {
+    super("Delivery unconfirmed. Check the receipt before retrying.");
+  }
 }

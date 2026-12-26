@@ -816,7 +816,7 @@ describe("processAgentStreamEvent", () => {
     expect(result.agent).toBe(null);
   });
 
-  it("preserves updatedAt when agent timestamp is newer than event", () => {
+  it("ignores terminal state from a turn older than the agent snapshot", () => {
     const turnCompletedEvent: AgentStreamEventPayload = {
       type: "turn_completed",
       provider: "claude",
@@ -833,9 +833,8 @@ describe("processAgentStreamEvent", () => {
       timestamp: new Date(2000),
     });
 
-    expect(result.agentChanged).toBe(true);
-    expect(result.agent!.updatedAt.getTime()).toBe(5000);
-    expect(result.agent!.lastActivityAt.getTime()).toBe(5000);
+    expect(result.agentChanged).toBe(false);
+    expect(result.agent).toBeNull();
   });
 
   it("does not produce agent patch for non-terminal events", () => {

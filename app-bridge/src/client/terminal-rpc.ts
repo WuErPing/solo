@@ -40,34 +40,16 @@ type SubscribeTerminalPayload = SubscribeTerminalResponse["payload"];
 type CloseItemsPayload = CloseItemsResponse["payload"];
 type KillTerminalPayload = KillTerminalResponse["payload"];
 type CaptureTerminalPayload = CaptureTerminalResponse["payload"];
-type TmuxListAgentsPayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/list_agents/response" }
+type TmuxPayload<T extends string> = Extract<
+  SessionOutboundMessage, { type: `tmux/${T}/response` }
 >["payload"];
-type TmuxCapturePanePayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/capture_pane/response" }
->["payload"];
-type TmuxSendKeysPayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/send_keys/response" }
->["payload"];
-type TmuxNewSessionPayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/new_session/response" }
->["payload"];
-type TmuxKillSessionPayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/kill_session/response" }
->["payload"];
-type TmuxDeleteCommandHistoryPayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/delete_command_history/response" }
->["payload"];
-type TmuxStatusLinePayload = Extract<
-  SessionOutboundMessage,
-  { type: "tmux/status_line/response" }
->["payload"];
+type TmuxListAgentsPayload = TmuxPayload<"list_agents">;
+type TmuxCapturePanePayload = TmuxPayload<"capture_pane">;
+type TmuxSendKeysPayload = TmuxPayload<"send_keys">;
+type TmuxNewSessionPayload = TmuxPayload<"new_session">;
+type TmuxKillSessionPayload = TmuxPayload<"kill_session">;
+type TmuxDeleteCommandHistoryPayload = TmuxPayload<"delete_command_history">;
+type TmuxStatusLinePayload = TmuxPayload<"status_line">;
 
 // ============================================================================
 // Constants (not exported from daemon-client.ts)
@@ -576,6 +558,21 @@ export class TerminalRpc {
         ...(cols === undefined ? {} : { cols }),
       },
       responseType: "tmux/capture_pane/response",
+      timeout: 10000,
+    });
+  }
+
+  async tmuxSendInput(input: {
+    paneId: string;
+    panePid: number;
+    sessionName: string;
+    mode: "text" | "key" | "raw";
+    keys: string;
+    sendEnter: boolean;
+  }): Promise<TmuxSendKeysPayload> {
+    return this.client.sendCorrelatedSessionRequest({
+      message: { type: "tmux/send_input", ...input },
+      responseType: "tmux/send_keys/response",
       timeout: 10000,
     });
   }

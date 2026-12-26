@@ -41,7 +41,8 @@ func sendKeysToTmuxPane(paneID, keys string, sendEnter bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
 	if sendEnter {
-		return exec.CommandContext(ctx, "tmux", "send-keys", "-t", paneID, keys, "Enter").Run()
+		args := append([]string{"send-keys", "-H", "-t", paneID}, strings.Fields(inputBytes(keys, true))...)
+		return exec.CommandContext(ctx, "tmux", args...).Run()
 	}
 	return exec.CommandContext(ctx, "tmux", "send-keys", "-t", paneID, keys).Run()
 }

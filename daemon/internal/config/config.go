@@ -17,6 +17,7 @@ type Config struct {
 	ServerID                     string
 	RelayEnabled                 bool
 	RelayEndpoint                string
+	RelayFallbackIP              string
 	RelayPublicEndpoint          string
 	RelayDisableControlKeepalive bool
 	MCPEnabled                   bool
@@ -111,6 +112,7 @@ type CORSConfig struct {
 }
 
 type RelayConfig struct {
+	FallbackIP              string  `json:"fallbackIP,omitempty"`
 	Enabled                 *bool   `json:"enabled,omitempty"`
 	Endpoint                *string `json:"endpoint,omitempty"`
 	PublicEndpoint          *string `json:"publicEndpoint,omitempty"`
@@ -202,7 +204,8 @@ func Load() (*Config, error) {
 	if v := os.Getenv("SOLO_RELAY_ENABLED"); v != "" {
 		cfg.RelayEnabled = v != "false" && v != "0"
 	}
-	if v := os.Getenv("SOLO_RELAY_ENDPOINT"); v != "" {
+	if v := os.Getenv("SOLO_RELAY_ENDPOINT"); v != "" && v != cfg.RelayEndpoint {
+		cfg.RelayFallbackIP = ""
 		cfg.RelayEndpoint = v
 	}
 	if v := os.Getenv("SOLO_RELAY_PUBLIC_ENDPOINT"); v != "" {
@@ -254,6 +257,7 @@ func applyPersistedConfig(cfg *Config, pc *PersistedConfig) { //nolint:gocyclo /
 			}
 		}
 		if pc.Daemon.Relay != nil {
+			cfg.RelayFallbackIP = pc.Daemon.Relay.FallbackIP
 			if pc.Daemon.Relay.Enabled != nil {
 				cfg.RelayEnabled = *pc.Daemon.Relay.Enabled
 			}

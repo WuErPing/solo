@@ -217,6 +217,20 @@ type TmuxDeleteCommandHistoryResponsePayload struct {
 	Error     *string `json:"error"`
 }
 
+// TmuxSendInputRequest validates the live pane and writes in one tmux command.
+type TmuxSendInputRequest struct {
+	Type        string `json:"type"`
+	RequestID   string `json:"requestId"`
+	PaneID      string `json:"paneId"`
+	PanePID     int    `json:"panePid"`
+	SessionName string `json:"sessionName"`
+	Mode        string `json:"mode"`
+	Keys        string `json:"keys"`
+	SendEnter   bool   `json:"sendEnter"`
+}
+
+func (TmuxSendInputRequest) MsgType() string { return "tmux/send_input" }
+
 // TmuxSendKeysRequest asks the daemon to send keystrokes to a tmux pane.
 type TmuxSendKeysRequest struct {
 	Type      string `json:"type"`

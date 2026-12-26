@@ -1,6 +1,7 @@
 package server
 
 import (
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -328,5 +329,30 @@ func TestSendQueue_CapConcurrent_NoOverBound(t *testing.T) {
 	total := producers * perProducer
 	if q.Len()+q.Dropped() != total {
 		t.Fatalf("Len()+Dropped() = %d, want %d (items lost)", q.Len()+q.Dropped(), total)
+	}
+}
+
+// A short burst often empties the queue between writes. A delayed wakeup must
+// never cause the socket writer to exit while the connection is still open.
+func TestSendQueueBurstWriterStaysAlive(t *testing.T) {
+	const bursts = 20000
+	q := newSendQueueWithCap(2 * bursts)
+	drained := make(chan int, 1)
+	go func() {
+		for n := 0; ; n++ {
+			if _, ok := q.Pop(); !ok {
+				drained <- n
+				return
+			}
+		}
+	}()
+	for i := 0; i < bursts; i++ {
+		q.Push(sendQueueItem{msgType: 1})
+		q.Push(sendQueueItem{msgType: 2})
+		runtime.Gosched()
+	}
+	q.Close()
+	if n := <-drained; n != 2*bursts {
+		t.Fatalf("writer exited early after %d of %d messages", n, 2*bursts)
 	}
 }

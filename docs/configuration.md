@@ -49,6 +49,7 @@ A full-field reference file is available at
 | `daemon.cors.origins` | string[] | `["https://solo.up2ai.top", "http://localhost:19000"]` | Allowed CORS origins |
 | `daemon.relay.enabled` | bool | `true` | Connect to the relay for remote access |
 | `daemon.relay.endpoint` | string | `relay.solo.sh:443` | Relay control endpoint |
+| `daemon.relay.fallbackIP` | string | unset | Optional operator-supplied IP for a named WSS endpoint on port 443. On a DNS error or a 2.5 s primary dial timeout, the daemon retries TCP using this address. The original hostname remains in HTTP and TLS. Changing the endpoint via the environment disables this fallback. Remove or update it when the relay moves. |
 | `daemon.relay.publicEndpoint` | string | `relay.solo.sh:443` | Public relay endpoint advertised to clients |
 | `daemon.relay.disableControlKeepalive` | bool | `false` | Disable keepalive on the relay control connection |
 | `daemon.providers.customModels` | map | `{}` | Extra models per agent provider (key = provider ID); each entry: `id`, `label`, `description`, `isDefault`, `thinkingOptions[]` (`id`/`label`/`isDefault`), `defaultThinkingOptionId` |

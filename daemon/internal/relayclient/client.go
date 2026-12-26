@@ -65,10 +65,11 @@ type HelloProcessedNotifier interface {
 
 // Client connects a Solo daemon to a relay server.
 type Client struct {
-	serverID string
-	endpoint string
-	logger   *slog.Logger
-	wsServer SessionAttacher
+	serverID   string
+	endpoint   string
+	fallbackIP string
+	logger     *slog.Logger
+	wsServer   SessionAttacher
 
 	controlConn   *websocket.Conn
 	controlMu     sync.Mutex
@@ -161,9 +162,7 @@ func (c *Client) connectControl() {
 	u := c.buildControlURL()
 	c.logger.Info("connecting to relay control socket", "url", u)
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
-	}
+	dialer := c.dialer()
 
 	conn, resp, err := dialer.Dial(u, nil)
 	if err != nil {
@@ -424,9 +423,7 @@ func (c *Client) openDataSocketURL(connectionID, u string) {
 	}
 	logger.Info("opening relay data socket", "connectionId", connectionID, "url", u)
 
-	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
-	}
+	dialer := c.dialer()
 
 	rawConn, resp, err := dialer.Dial(u, nil)
 	if err != nil {

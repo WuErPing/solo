@@ -24,7 +24,7 @@ export interface CoreDaemonClient {
     clientMessageId?: string;
     labels?: Record<string, string>;
   }): Promise<{ id: string; cwd: string; title?: string | null }>;
-  sendMessage(agentId: string, text: string): Promise<void>;
+  sendMessage(agentId: string, text: string, options?: { messageId: string }): Promise<void>;
   fetchAgentTimeline(
     agentId: string,
     options?: {

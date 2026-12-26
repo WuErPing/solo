@@ -632,6 +632,13 @@ export const FetchAgentRequestMessageSchema = z.object({
   agentId: z.string(),
 });
 
+export const AgentMessageStatusRequestSchema = z.object({
+  type: z.literal("agent_message_status_request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  messageId: z.string(),
+});
+
 export const SendAgentMessageRequestSchema = z.object({
   type: z.literal("send_agent_message_request"),
   requestId: z.string(),
@@ -1143,7 +1150,8 @@ export const CancelAgentResponseMessageSchema = z.object({
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
-    agent: AgentSnapshotPayloadSchema.nullable(),
+    agent: AgentSnapshotPayloadSchema.nullish(),
+    error: z.string().nullish(),
   }),
 });
 

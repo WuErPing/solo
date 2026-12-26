@@ -21,7 +21,7 @@ import {
 } from "lucide-react-native";
 import Animated from "react-native-reanimated";
 import { useQuery } from "@tanstack/react-query";
-import { generateMessageId, type StreamItem } from "@/types/stream";
+import { generateMessageId } from "@/types/stream";
 import {
   AgentStatusBar,
   DraftAgentStatusBar,
@@ -39,7 +39,7 @@ import {
 } from "./message-input";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { DraftCommandConfig } from "@/hooks/use-agent-commands-query";
-import { encodeImages } from "@/utils/encode-images";
+import { createSendAgentMessage } from "@/contexts/agent-operations";
 import { focusWithRetries } from "@/utils/web-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
@@ -68,16 +68,12 @@ import type { GitHubSearchItem } from "@server/shared/messages";
 import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
-import { splitComposerAttachmentsForSubmit } from "@/components/composer-attachments";
+import { checkReceipt, deliverMessage, isDelivering, pauseQueuedMessages } from "@/contexts/agent-outbox";
 import { AttachmentPill } from "@/components/attachment-pill";
 import { AttachmentLightbox } from "@/components/attachment-lightbox";
 import { openExternalUrl } from "@/utils/open-external-url";
 
-interface QueuedMessage {
-  id: string;
-  text: string;
-  attachments: ComposerAttachment[];
-}
+import type { QueuedMessage } from "@/stores/session-store";
 
 type AttachmentListUpdater =
   | ComposerAttachment[]
@@ -144,6 +140,55 @@ function buildCancelButtonStyle(isConnected: boolean, isCancellingAgent: boolean
     !isConnected || isCancellingAgent ? (styles.buttonDisabled as object) : undefined;
   return [styles.cancelButton as object, disabled].filter((value): value is object =>
     Boolean(value),
+  );
+}
+
+function runningLabel(age: number) {
+  if (age >= 60) return `Running · No activity for ${Math.floor(age / 60)} min`;
+  if (age >= 10) return `Running · Last activity ${age}s ago`;
+  return "Online · Running";
+}
+
+function AgentProgress({ serverId, agentId, connected, stopping, showStop, onStop, hidden }: {
+  hidden: boolean;
+  serverId: string;
+  agentId: string;
+  connected: boolean;
+  stopping: boolean;
+  showStop: boolean;
+  onStop: () => void;
+}) {
+  const status = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.status);
+  const pending = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.pendingPermissions?.length);
+  const lastError = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.lastError);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (hidden || !connected || status !== "running") return;
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, [connected, status, hidden]);
+  if (hidden) return null;
+  const store = useSessionStore.getState();
+  const agent = store.sessions[serverId]?.agents.get(agentId);
+  const last = store.agentLastActivity?.get(agentId) ?? agent?.lastActivityAt;
+  const age = last ? Math.max(0, Math.floor((now - last.getTime()) / 1000)) : 0;
+  let label = "Online · Ready";
+  if (!connected) label = "Offline · Reconnecting…";
+  else if (stopping) label = "Stopping…";
+  else if (pending) label = "Waiting for approval";
+  else if (status === "error") label = lastError || "Agent stopped with an error";
+  else if (status === "closed") label = "Session closed · Send to resume";
+  else if (status === "initializing") label = "Starting agent…";
+  else if (status === "running") label = runningLabel(age);
+  return (
+    <View style={styles.progressRow}>
+      <Text numberOfLines={1} style={styles.progressText} accessibilityLabel={label}>{label}</Text>
+      {connected && status === "running" && showStop && !stopping ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Stop current turn" hitSlop={6} onPress={onStop}>
+          <Text style={styles.stopLabel}>Stop</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -335,67 +380,6 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
   );
 }
 
-interface DispatchAgentMessageSendArgs {
-  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
-  serverId: string;
-  targetAgentId: string;
-  text: string;
-  sendAttachments: ComposerAttachment[];
-  setAgentStreamHead: ReturnType<typeof useSessionStore.getState>["setAgentStreamHead"];
-  setAgentStreamTail: ReturnType<typeof useSessionStore.getState>["setAgentStreamTail"];
-}
-
-function appendUserMessageToStream(
-  args: DispatchAgentMessageSendArgs & { userMessage: StreamItem },
-): void {
-  const { serverId, targetAgentId, userMessage, setAgentStreamHead, setAgentStreamTail } = args;
-  const currentHead = useSessionStore
-    .getState()
-    .sessions[serverId]?.agentStreamHead?.get(targetAgentId);
-  if (currentHead && currentHead.length > 0) {
-    setAgentStreamHead(serverId, (prev) => {
-      const head = prev.get(targetAgentId) || [];
-      const updated = new Map(prev);
-      updated.set(targetAgentId, [...head, userMessage]);
-      return updated;
-    });
-    return;
-  }
-  setAgentStreamTail(serverId, (prev) => {
-    const currentStream = prev.get(targetAgentId) || [];
-    const updated = new Map(prev);
-    updated.set(targetAgentId, [...currentStream, userMessage]);
-    return updated;
-  });
-}
-
-async function dispatchAgentMessageSend(args: DispatchAgentMessageSendArgs): Promise<void> {
-  const { client, serverId, targetAgentId, text, sendAttachments } = args;
-
-  // Auto-resume closed agents before sending
-  const agent = useSessionStore.getState().sessions[serverId]?.agents?.get(targetAgentId);
-  if (agent?.status === "closed" && agent.persistence) {
-    await client.resumeAgent(agent.persistence);
-  }
-
-  const wirePayload = splitComposerAttachmentsForSubmit(sendAttachments);
-  const clientMessageId = generateMessageId();
-  const userMessage: StreamItem = {
-    kind: "user_message",
-    id: clientMessageId,
-    text,
-    timestamp: new Date(),
-    ...(wirePayload.images.length > 0 ? { images: wirePayload.images } : {}),
-  };
-  appendUserMessageToStream({ ...args, userMessage });
-  const imagesData = await encodeImages(wirePayload.images);
-  await client.sendAgentMessage(targetAgentId, text, {
-    messageId: clientMessageId,
-    images: imagesData ?? [],
-    attachments: wirePayload.attachments,
-  });
-}
-
 function openComposerAttachment(
   attachment: ComposerAttachment,
   setLightboxMetadata: (metadata: AttachmentMetadata) => void,
@@ -414,6 +398,8 @@ interface CancelRunningAgentArgs {
   client: ReturnType<typeof useHostRuntimeClient>;
   agentIdRef: { current: string };
   setIsCancellingAgent: (value: boolean) => void;
+  setSendError: (value: string | null) => void;
+  serverId: string;
   messageInputRef: { current: MessageInputRef | null };
 }
 
@@ -430,7 +416,15 @@ function cancelRunningAgent(args: CancelRunningAgentArgs): void {
   if (!isAgentRunning || isCancellingAgent) return;
   if (!isConnected || !client) return;
   setIsCancellingAgent(true);
-  void client.cancelAgent(agentIdRef.current);
+  const agentId = agentIdRef.current;
+  args.setSendError(null);
+  // Stopping a turn must not start the next queued prompt.
+  pauseQueuedMessages(args.serverId, agentId, true);
+  void client.cancelAgent(agentId).catch((error) => {
+    if (agentIdRef.current !== agentId) return;
+    setIsCancellingAgent(false);
+    args.setSendError(error instanceof Error ? error.message : "Could not stop the agent");
+  });
   messageInputRef.current?.focus();
 }
 
@@ -512,6 +506,8 @@ interface QueuedMessageRowProps {
   onSendNow: (id: string) => void;
 }
 
+const queueLabels = { stopping: "Waiting for stop…", sending: "Sending…", failed: "Not sent", unknown: "Unconfirmed", paused: "Paused" };
+
 function QueuedMessageRow({ item, onEdit, onSendNow }: QueuedMessageRowProps) {
   const handleEdit = useCallback(() => {
     onEdit(item.id);
@@ -522,16 +518,26 @@ function QueuedMessageRow({ item, onEdit, onSendNow }: QueuedMessageRowProps) {
   return (
     <View style={styles.queueItem}>
       <Text style={styles.queueText} numberOfLines={2} ellipsizeMode="tail">
-        {item.text}
+        {item.status ? queueLabels[item.status] : "Queued"} · {item.text || "Attachment"}
       </Text>
-      <View style={styles.queueActions}>
-        <Pressable onPress={handleEdit} style={styles.queueActionButton}>
+      {!isDelivering(item) && <View style={styles.queueActions}>
+        {item.status !== "unknown" ? <Pressable accessibilityLabel="Edit queued message" onPress={handleEdit} style={styles.queueActionButton}>
           <ThemedPencil size={ICON_SIZE.sm} uniProps={iconForegroundMapping} />
-        </Pressable>
-        <Pressable onPress={handleSendNow} style={QUEUE_SEND_BUTTON_STYLE}>
-          <ArrowUp size={ICON_SIZE.sm} color="white" />
-        </Pressable>
-      </View>
+        </Pressable> : (
+          <Pressable accessibilityLabel="Remove after checking conversation" onPress={handleEdit} style={styles.queueTextAction}>
+            <Text style={styles.queueActionLabel}>Remove</Text>
+          </Pressable>
+        )}
+        {item.status === "unknown" ? (
+          <Pressable onPress={handleSendNow} style={styles.queueTextAction}>
+            <Text style={styles.queueActionLabel}>Check</Text>
+          </Pressable>
+        ) : (
+          <Pressable accessibilityLabel="Send queued message" onPress={handleSendNow} style={QUEUE_SEND_BUTTON_STYLE}>
+            <ArrowUp size={ICON_SIZE.sm} color="white" />
+          </Pressable>
+        )}
+      </View>}
     </View>
   );
 }
@@ -882,9 +888,6 @@ export function Composer({
 
   const { pickImages } = useImageAttachmentPicker();
   const agentIdRef = useRef(agentId);
-  const sendAgentMessageRef = useRef<
-    ((agentId: string, text: string, attachments: ComposerAttachment[]) => Promise<void>) | null
-  >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
 
   // Expose addImages function to parent for drag-and-drop support
@@ -918,45 +921,34 @@ export function Composer({
   }, [focusInput, onFocusInput]);
 
   const submitMessage = useCallback(
-    async (text: string, submitAttachments: ComposerAttachment[]) => {
+    async (text: string, submitAttachments: ComposerAttachment[], id = generateMessageId(), interrupt = false) => {
       onMessageSent?.();
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
         return;
       }
-      if (!sendAgentMessageRef.current) {
-        throw new Error("Host is not connected");
-      }
-      await sendAgentMessageRef.current(agentIdRef.current, text, submitAttachments);
+      const session = () => useSessionStore.getState().sessions[serverId];
+      const send = createSendAgentMessage({
+        client,
+        serverId,
+        setAgentStreamHead,
+        setAgentStreamTail,
+        getCurrentHead: (target) => session()?.agentStreamHead.get(target),
+        getAgent: (target) => {
+          const agent = session()?.agents.get(target);
+          return agent ? { status: agent.status, persistence: agent.persistence ?? null } : undefined;
+        },
+      });
+      await deliverMessage(serverId, agentId, { id, text, attachments: submitAttachments }, send,
+        interrupt && client ? client : undefined);
+      onAttentionPromptSend?.();
     },
-    [cwd, onMessageSent],
+    [agentId, client, cwd, onAttentionPromptSend, onMessageSent, serverId, setAgentStreamHead, setAgentStreamTail],
   );
 
   useEffect(() => {
     agentIdRef.current = agentId;
   }, [agentId]);
-
-  useEffect(() => {
-    sendAgentMessageRef.current = async (
-      targetAgentId: string,
-      text: string,
-      sendAttachments: ComposerAttachment[],
-    ) => {
-      if (!client) {
-        throw new Error("Host is not connected");
-      }
-      await dispatchAgentMessageSend({
-        client,
-        serverId,
-        targetAgentId,
-        text,
-        sendAttachments,
-        setAgentStreamHead,
-        setAgentStreamTail,
-      });
-      onAttentionPromptSend?.();
-    };
-  }, [client, onAttentionPromptSend, serverId, setAgentStreamTail, setAgentStreamHead]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1012,14 +1004,13 @@ export function Composer({
         forceSend,
         submitBehavior,
         isAgentRunning,
-        // Parent-managed submits are still valid submit paths even when the
-        // transport is disconnected, because the parent decides the failure mode.
-        canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
+        canSubmit: !queuedMessages.some(isDelivering),
+        keepInOutbox: !onSubmitMessageRef.current,
         queueMessage: ({ message: queuedText, attachments: queuedAttachments }) => {
           queueMessage(queuedText, queuedAttachments);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
-          await submitMessage(submitText, submitAttachments);
+          await submitMessage(submitText, submitAttachments, undefined, forceSend);
         },
         clearDraft,
         setUserInput,
@@ -1035,6 +1026,7 @@ export function Composer({
     },
     [
       allowEmptySubmit,
+      queuedMessages,
       clearDraft,
       hasExternalContent,
       isAgentRunning,
@@ -1080,6 +1072,15 @@ export function Composer({
     }
   }, [isAgentRunning, isConnected]);
 
+  useEffect(() => {
+    if (!isCancellingAgent) return;
+    const timeout = setTimeout(() => {
+      setIsCancellingAgent(false);
+      setSendError("Stop not confirmed. Check agent status before trying again.");
+    }, 16000);
+    return () => clearTimeout(timeout);
+  }, [isCancellingAgent]);
+
   const handleCancelAgent = useCallback(() => {
     cancelRunningAgent({
       isAgentRunning,
@@ -1088,9 +1089,11 @@ export function Composer({
       client,
       agentIdRef,
       setIsCancellingAgent,
+      setSendError,
+      serverId,
       messageInputRef,
     });
-  }, [client, isAgentRunning, isCancellingAgent, isConnected]);
+  }, [client, isAgentRunning, isCancellingAgent, isConnected, serverId]);
 
   const focusMessageInputForKeyboardAction = useCallback(() => {
     focusMessageInputWithPlatformStrategy(messageInputRef);
@@ -1138,32 +1141,48 @@ export function Composer({
   const handleEditQueuedMessage = useCallback(
     (id: string) => {
       const item = queuedMessages.find((q) => q.id === id);
-      if (!item) return;
-
+      if (!item || isDelivering(item)) return;
+      if (item.status === "unknown") {
+        void import("@/utils/confirm-dialog").then(async ({ confirmDialog }) => {
+          if (await confirmDialog({
+            title: "Remove unconfirmed message?",
+            message: "Check the conversation first. Removing the local copy cannot stop a task already accepted.",
+            confirmLabel: "Remove",
+            destructive: true,
+          })) updateQueue(current => current.filter(m => m.id !== id));
+        });
+        return;
+      }
+      if (userInput || selectedAttachments.length) {
+        setSendError("Save or clear your draft before editing a queued message.");
+        return;
+      }
       updateQueue((current) => current.filter((q) => q.id !== id));
       setUserInput(item.text);
       setSelectedAttachments(item.attachments);
     },
-    [queuedMessages, setSelectedAttachments, setUserInput, updateQueue],
+    [queuedMessages, selectedAttachments, setSelectedAttachments, setUserInput, updateQueue, userInput],
   );
 
   const handleSendQueuedNow = useCallback(
     async (id: string) => {
       const item = queuedMessages.find((q) => q.id === id);
-      if (!item) return;
-      if (!sendAgentMessageRef.current && !onSubmitMessageRef.current) return;
-
-      updateQueue((current) => current.filter((q) => q.id !== id));
-
-      // Reuse the regular send path; server-side send atomically interrupts any active run.
+      if (!item || isDelivering(item)) return;
+      setSendError(null);
       try {
-        await submitMessage(item.text, item.attachments);
+        if (item.status === "unknown") {
+          if (!client) throw new Error("Reconnect to check delivery.");
+          const accepted = await checkReceipt(serverId, client, agentId, id);
+          if (!accepted) setSendError("No receipt found. Check the conversation before retrying.");
+          return;
+        }
+        if (isAgentRunning) throw new Error("Wait for the current turn or stop it first.");
+        await submitMessage(item.text, item.attachments, item.id);
       } catch (error) {
-        updateQueue((current) => [item, ...current]);
         setSendError(error instanceof Error ? error.message : "Failed to send message");
       }
     },
-    [queuedMessages, submitMessage, updateQueue],
+    [agentId, client, isAgentRunning, queuedMessages, serverId, submitMessage],
   );
 
   const handleQueue = useCallback(
@@ -1380,6 +1399,10 @@ export function Composer({
       {/* Input area */}
       <View style={inputAreaContainerStyle}>
         <View style={styles.inputAreaContent}>
+          {isPaneFocused ? (
+            <AgentProgress hidden={Boolean(onSubmitMessage)} serverId={serverId} agentId={agentId} connected={isConnected}
+              stopping={isCancellingAgent} showStop={hasSendableContent || isProcessing} onStop={handleCancelAgent} />
+          ) : null}
           {queueList}
           {sendErrorNode}
 
@@ -1549,6 +1572,14 @@ const styles = StyleSheet.create((theme: Theme) => ({
   buttonDisabled: {
     opacity: 0.5,
   },
+  progressRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 26,
+    paddingHorizontal: theme.spacing[2],
+  },
+  progressText: { flex: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  stopLabel: { color: theme.colors.destructive, fontSize: theme.fontSize.sm, fontWeight: "600" },
   queueContainer: {
     flexDirection: "column",
     gap: theme.spacing[2],
@@ -1575,6 +1606,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  queueTextAction: { minHeight: 40, justifyContent: "center", paddingHorizontal: theme.spacing[1] },
+  queueActionLabel: { color: theme.colors.foreground, fontSize: theme.fontSize.sm },
   queueActionButton: {
     width: 32,
     height: 32,

@@ -146,8 +146,13 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   },
 }));
 
+const guarded = vi.hoisted(() => ({
+  enabled: false, send: vi.fn(), input: (_data: string) => {}, list: vi.fn(),
+}));
+
 vi.mock("@/components/terminal-emulator", () => ({
   default: function MockTerminalEmulator({
+    onInput,
     snapshotText,
     streamKey,
     forceCols,
@@ -155,6 +160,7 @@ vi.mock("@/components/terminal-emulator", () => ({
     allowHorizontalScroll,
     dom,
   }: {
+    onInput: (data: string) => void;
     snapshotText?: string;
     streamKey?: string;
     forceCols?: number;
@@ -165,6 +171,7 @@ vi.mock("@/components/terminal-emulator", () => ({
       style?: { width?: number | string; height?: string };
     };
   }) {
+    guarded.input = onInput;
     emulatorPropsRef.current = {
       streamKey,
       forceCols,
@@ -190,6 +197,11 @@ vi.mock("@/utils/to-xterm-theme", () => ({
 
 vi.mock("@/utils/tmux-rpc", () => ({
   withLiveTmuxClient: async (_serverId: string, fn: (client: unknown) => Promise<unknown>) => {
+    if (guarded.enabled) return fn({
+      getLastServerInfoMessage: () => ({ capabilities: { guardedTmuxInput: true } }),
+      terminal: { tmuxSendInput: guarded.send },
+      tmuxListAgents: guarded.list,
+    });
     const client = { tmuxSendKeys: mockSendKeys, tmuxListAgents: async () => ({ agents: [mockAgent] }) };
     return fn(client);
   },
@@ -241,6 +253,7 @@ import { TmuxPaneXtermScreen } from "./tmux-pane-xterm-screen";
 
 describe("TmuxPaneXtermScreen", () => {
   afterEach(() => {
+    guarded.enabled = false;
     cleanup();
     useTmuxRecoveryStore.setState({ drafts: {} });
     vi.clearAllMocks();
@@ -293,6 +306,44 @@ describe("TmuxPaneXtermScreen", () => {
     expect(hookArgsRef.current.cols).toBeUndefined();
     fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
     expect(hookArgsRef.current.cols).toBeUndefined();
+  });
+
+  it("checks the pane in one RPC and keeps key names literal in drafts", async () => {
+    guarded.enabled = true;
+    guarded.send.mockResolvedValueOnce({});
+    render(<TmuxPaneXtermScreen />);
+    fireEvent.change(screen.getByTestId("tmux-xterm-input"), { target: { value: "Enter" } });
+    fireEvent.click(screen.getByTestId("tmux-xterm-send-button"));
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledWith({
+      paneId: "%0", panePid: 1234, sessionName: "dev", mode: "text", keys: "Enter", sendEnter: true,
+    }));
+    expect(guarded.list).not.toHaveBeenCalled();
+  });
+
+  it("batches raw keys behind a pending receipt in input order", async () => {
+    guarded.enabled = true;
+    let release!: (receipt: object) => void;
+    guarded.send.mockReturnValueOnce(new Promise((resolve) => { release = resolve; })).mockResolvedValueOnce({});
+    render(<TmuxPaneXtermScreen />);
+    guarded.input("a");
+    guarded.input("b");
+    guarded.input("c");
+    expect(guarded.send).toHaveBeenCalledTimes(1);
+    release({});
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(2));
+    expect(guarded.send).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "raw", keys: "bc" }));
+  });
+
+  it("blocks the remainder of a raw burst after a rejected byte", async () => {
+    guarded.enabled = true;
+    guarded.send.mockResolvedValueOnce({ error: "pane gone" });
+    render(<TmuxPaneXtermScreen />);
+    guarded.input("-");
+    guarded.input("n");
+    guarded.input("\r");
+    await vi.waitFor(() => expect(screen.getByText(/delivery unknown/i)).toBeDefined());
+    expect(guarded.send).toHaveBeenCalledTimes(1);
+    expect(guarded.send).toHaveBeenCalledWith(expect.objectContaining({ mode: "raw", keys: "-" }));
   });
 
   it("sends typed input with Enter when the send button is pressed", async () => {

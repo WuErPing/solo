@@ -54,7 +54,10 @@ type ManagedAgent struct {
 	// turnSeq is incremented on every turn start. A delayed crash-recovery
 	// retry compares against the captured seq so it never fires after a newer
 	// turn has begun.
-	turnSeq uint64
+	turnSeq     uint64
+	runDone     chan struct{} // closed when the provider has released its turn guard
+	submitMu    sync.Mutex    // serialize admission and turn finalization
+	interrupted bool          // guarded by submitMu
 
 	// crashRetryUsed is true once the single automatic crash-recovery retry
 	// has been consumed for the current turn generation. Reset when a new
@@ -284,7 +287,7 @@ func (a *ManagedAgent) ToSnapshot() protocol.AgentSnapshotPayload {
 		ThinkingOptionID:          thinkingOptionID,
 		EffectiveThinkingOptionID: effectiveThinkingOptionID,
 		CreatedAt:                 a.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt:                 a.UpdatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:                 a.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		LastUserMessageAt:         lastUserMessageAt,
 		Status:                    protocol.AgentLifecycleStatus(a.Lifecycle),
 		Capabilities:              a.Capabilities,
@@ -424,11 +427,27 @@ func (a *ManagedAgent) tryStartTurn(isRecovery bool) (uint64, bool) {
 	}
 	a.Lifecycle = protocol.AgentRunning
 	a.turnSeq++
+	a.LastError = nil
+	a.LastFinalText = ""
+	now := time.Now()
+	a.LastUserMessageAt = &now
 	if !isRecovery {
 		a.crashRetryUsed = false
 	}
 	a.UpdatedAt = time.Now()
 	return a.turnSeq, true
+}
+
+func (a *ManagedAgent) ownsTurn(seq uint64) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return seq == a.turnSeq && a.Lifecycle != protocol.AgentClosed
+}
+
+func (a *ManagedAgent) staleEvent(event AgentStreamEvent) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.turnSeq > 0 && (a.Lifecycle == protocol.AgentClosed || (a.LastUserMessageAt != nil && !event.Timestamp.IsZero() && event.Timestamp.Before(*a.LastUserMessageAt)))
 }
 
 // claimCrashRetry returns true at most once per turn generation, granting the

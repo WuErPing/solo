@@ -213,6 +213,16 @@ func (s *Session) handleFetchAgentTimeline(m *protocol.FetchAgentTimelineRequest
 	}))
 }
 
+func (s *Session) handleAgentMessageStatus(m *protocol.AgentMessageStatusRequest) {
+	accepted := s.agentMgr.HasMessageReceipt(m.AgentID, m.MessageID)
+	if !accepted {
+		if id, err := s.resolveAgentIdentifier(m.AgentID); err == nil && id != m.AgentID {
+			accepted = s.agentMgr.HasMessageReceipt(id, m.MessageID)
+		}
+	}
+	s.sendSendAgentMessageResponse(m.RequestID, m.AgentID, accepted, "")
+}
+
 func (s *Session) handleSendAgentMessage(m *protocol.SendAgentMessageRequest) {
 	logger := s.logger.With(
 		"requestId", m.RequestID,
@@ -222,7 +232,6 @@ func (s *Session) handleSendAgentMessage(m *protocol.SendAgentMessageRequest) {
 	)
 	logger.Info(
 		"send_agent_message_request received",
-		"textPrefix", textPrefix(m.Text, 80),
 		"textLen", len(m.Text),
 		"imageCount", len(m.Images),
 		"attachmentCount", len(m.Attachments),
@@ -239,11 +248,13 @@ func (s *Session) handleSendAgentMessage(m *protocol.SendAgentMessageRequest) {
 		logger.Info("send_agent_message_request resolved agent identifier")
 	}
 
-	if s.memoryBridge != nil {
-		s.memoryBridge.OnUserTurn(s.clientID, agentID, m.Text)
+	onAccepted := func() {
+		if s.memoryBridge != nil {
+			s.memoryBridge.OnUserTurn(s.clientID, agentID, m.Text)
+		}
 	}
 
-	if err := s.agentMgr.SendAgentMessage(context.Background(), agentID, m.Text, m.Images, m.Attachments, stringPtrValue(m.MessageID)); err != nil {
+	if err := s.agentMgr.AdmitMessage(context.Background(), agentID, m.Text, m.Images, m.Attachments, stringPtrValue(m.MessageID), onAccepted); err != nil {
 		logger.Warn("send_agent_message_request rejected", "error", err)
 		s.sendSendAgentMessageResponse(m.RequestID, agentID, false, err.Error())
 		return

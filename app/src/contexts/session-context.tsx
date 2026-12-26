@@ -7,6 +7,9 @@ import { prefetchProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import type { AgentAttachment } from "@server/shared/messages";
 import type { AgentLifecycleStatus } from "@server/shared/agent-lifecycle";
 import type { DaemonClient } from "@server/client/daemon-client";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createOutboxStorage } from "@/stores/outbox-storage";
+import { attachOutbox, reconcileReceipts } from "./agent-outbox";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useDraftStore } from "@/stores/draft-store";
@@ -131,6 +134,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         message: string,
         images?: AttachmentMetadata[],
         attachments?: AgentAttachment[],
+        messageId?: string,
       ) => Promise<void>)
     | null
   >(null);
@@ -178,7 +182,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         setAgents,
         setAgentLastActivity,
         setPendingPermissions,
-        setQueuedMessages,
         sendAgentMessageRef,
         previousAgentStatusRef,
       })(...args),
@@ -188,7 +191,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       setAgentLastActivity,
       setAgents,
       setPendingPermissions,
-      setQueuedMessages,
     ],
   );
 
@@ -259,6 +261,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     initializeSession(serverId, client);
   }, [serverId, client, initializeSession]);
+
+  useEffect(() => attachOutbox(serverId, createOutboxStorage(AsyncStorage), () =>
+    toast.error("Cannot save outgoing messages on this device.")), [serverId, toast]);
+
+  useEffect(() => {
+    if (isConnected) void reconcileReceipts(serverId, client);
+  }, [serverId, client, isConnected]);
 
   useEffect(() => {
     updateSessionClient(serverId, client);

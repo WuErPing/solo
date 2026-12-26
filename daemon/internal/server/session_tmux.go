@@ -181,23 +181,30 @@ func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, 
 	}))
 }
 
+func (s *Session) handleTmuxSendInput(m *protocol.TmuxSendInputRequest) {
+	s.finishPaneInput(m.RequestID, m.Keys, m.SendEnter, sendPaneInput(m))
+}
+
 func (s *Session) handleTmuxSendKeys(m *protocol.TmuxSendKeysRequest) {
 	sendEnter := m.SendEnter == nil || *m.SendEnter
-	err := sendKeysToTmuxPane(m.PaneID, m.Keys, sendEnter)
+	s.finishPaneInput(m.RequestID, m.Keys, sendEnter, sendKeysToTmuxPane(m.PaneID, m.Keys, sendEnter))
+}
+
+func (s *Session) finishPaneInput(requestID, keys string, sendEnter bool, err error) {
 	if err != nil {
 		errMsg := err.Error()
-		s.sendTmuxSendKeysResponse(m.RequestID, &errMsg)
+		s.sendTmuxSendKeysResponse(requestID, &errMsg)
 		return
 	}
 	// Record submitted text inputs (sendEnter=true) for frequency ranking.
 	// Pure key presses (arrows, Esc, ^C, ...) arrive with sendEnter=false and
 	// are excluded.
 	if sendEnter && s.cfg.SoloHome != "" {
-		if text := strings.TrimSpace(m.Keys); text != "" {
+		if text := strings.TrimSpace(keys); text != "" {
 			NewInputHistoryStore(s.cfg.SoloHome).Record(text)
 		}
 	}
-	s.sendTmuxSendKeysResponse(m.RequestID, nil)
+	s.sendTmuxSendKeysResponse(requestID, nil)
 }
 
 func (s *Session) sendTmuxSendKeysResponse(requestID string, errMsg *string) {

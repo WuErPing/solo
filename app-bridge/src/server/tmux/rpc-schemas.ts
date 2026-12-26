@@ -81,6 +81,17 @@ export const TmuxCapturePaneResponseSchema = z.object({
   }),
 });
 
+export const TmuxSendInputRequestSchema = z.object({
+  type: z.literal("tmux/send_input"),
+  paneId: z.string(),
+  panePid: z.number().int().positive(),
+  sessionName: z.string(),
+  mode: z.enum(["text", "key", "raw"]),
+  keys: z.string(),
+  sendEnter: z.boolean(),
+  requestId: z.string(),
+});
+
 export const TmuxSendKeysRequestSchema = z.object({
   type: z.literal("tmux/send_keys"),
   paneId: z.string(),

@@ -67,11 +67,14 @@ func (q *sendQueue) Push(item sendQueueItem) bool {
 	}
 	q.buf = append(q.buf, item)
 	daemonmetrics.SendQueueDepth.Inc()
-	q.mu.Unlock()
+	// Publish the wakeup under the same lock as the item. Otherwise popOne
+	// can drain this item using an earlier signal before we send ours. That
+	// stale wakeup looks like EOF to the socket writer on its next Pop.
 	select {
 	case q.ready <- struct{}{}:
 	default:
 	}
+	q.mu.Unlock()
 	return true
 }
 

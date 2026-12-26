@@ -1,0 +1,90 @@
+package server
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WuErPing/solo/protocol"
+)
+
+func TestGuardedPaneInput(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("requires tmux")
+	}
+	root, err := os.MkdirTemp("/tmp", "solo-input-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("TMUX", "")
+	output := filepath.Join(root, "bytes")
+	cmd := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa", "stty raw -echo && cat >"+output)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	defer exec.Command("tmux", "kill-session", "-t", "qa").Run()
+	input := protocol.TmuxSendInputRequest{SessionName: "qa", Mode: "text", SendEnter: true}
+	if _, err := fmt.Sscan(string(out), &input.PaneID, &input.PanePID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(output); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	input.Keys = "must never arrive"
+	input.PanePID++
+	if err := sendPaneInput(&input); err == nil {
+		t.Fatal("accepted recycled pane")
+	}
+	input.PanePID--
+	input.SessionName = "stale"
+	if err := sendPaneInput(&input); err == nil {
+		t.Fatal("accepted stale session")
+	}
+	input.SessionName = "qa"
+	var want strings.Builder
+	for _, text := range []string{"Enter", "C-c", "Tab", "Up", "-review", "中文", "a; #{}", " \nend;"} {
+		input.Keys = text
+		if err := sendPaneInput(&input); err != nil {
+			t.Fatal(err)
+		}
+		want.WriteString(text + "\r")
+	}
+	input.Mode = "raw"
+	input.Keys = "\x00\x1b[A"
+	input.SendEnter = false
+	if err := sendPaneInput(&input); err != nil {
+		t.Fatal(err)
+	}
+	want.WriteString(input.Keys)
+	input.Mode = "key"
+	input.Keys = "Tab"
+	if err := sendPaneInput(&input); err != nil {
+		t.Fatal(err)
+	}
+	want.WriteString("\t")
+	input.Keys = "Tab ; display-message"
+	if err := sendPaneInput(&input); err == nil {
+		t.Fatal("accepted invalid shortcut")
+	}
+	var got []byte
+	for i := 0; i < 100; i++ {
+		got, _ = os.ReadFile(output)
+		if len(got) >= want.Len() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if string(got) != want.String() {
+		t.Fatalf("want %q got %q", want.String(), got)
+	}
+}

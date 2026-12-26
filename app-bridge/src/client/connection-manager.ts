@@ -699,6 +699,20 @@ export class ConnectionManager {
     select: (msg: SessionOutboundMessage) => T | null;
     options?: { skipQueue?: boolean };
   }): Promise<T> {
+    // Never replay an interactive write after reconnect. Other startup
+    // requests retain their existing connection queue semantics.
+    const strict = params.message.type === "send_agent_message_request" ||
+      params.message.type === "agent_message_status_request" ||
+      params.message.type === "cancel_agent_request" ||
+      params.message.type === "resume_agent_request" ||
+      params.message.type === "tmux/new_session" ||
+      params.message.type === "tmux/kill_session" ||
+      params.message.type === "tmux/send_input" || params.message.type === "tmux/send_keys";
+    if (strict && (!this.transport || this.connectionState.status !== "connected")) {
+      const error = new Error("Host not connected. Reconnect before sending.");
+      error.name = "NotDispatchedError";
+      throw error;
+    }
     const { promise, cancel } = this.waitForWithCancel<RpcWaitResult<T>>(
       (msg) => {
         if (msg.type === "rpc_error" && msg.payload.requestId === params.requestId) {
@@ -723,7 +737,8 @@ export class ConnectionManager {
     );
 
     try {
-      await this.sendSessionMessageOrThrow(params.message);
+      if (strict) this.sendSessionMessageStrict(params.message);
+      else await this.sendSessionMessageOrThrow(params.message);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       cancel(err);

@@ -74,7 +74,7 @@ describe("createSendAgentMessage", () => {
     const { deps, sendAgentMessage } = createMockDeps({ client: null });
     const send = createSendAgentMessage(deps);
 
-    await send("agent-1", "Hello");
+    await expect(send("agent-1", "Hello")).rejects.toThrow();
 
     expect(sendAgentMessage).not.toHaveBeenCalled();
   });
@@ -120,7 +120,7 @@ describe("createSendAgentMessage", () => {
     const { deps, setAgentStreamTail, onError } = createMockDeps({ client: null });
     const send = createSendAgentMessage(deps);
 
-    await send("agent-1", "Hello");
+    await expect(send("agent-1", "Hello")).rejects.toThrow();
 
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0][0]).toBeInstanceOf(Error);
@@ -142,7 +142,7 @@ describe("createSendAgentMessage", () => {
     });
     const send = createSendAgentMessage(deps);
 
-    await send("agent-1", "Hello");
+    await expect(send("agent-1", "Hello")).rejects.toThrow();
     await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
     expect(onError).toHaveBeenCalledWith(sendError);
 

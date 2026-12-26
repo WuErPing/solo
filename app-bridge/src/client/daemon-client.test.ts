@@ -329,6 +329,14 @@ describe("DaemonClient — resource caps", () => {
       }
     ).connection;
 
+    // Mutating requests must never sit in the reconnect queue.
+    await expect(client.sendMessage("agent-1", "do not replay")).rejects.toThrow(/not connected/);
+    await expect(client.cancelAgent("agent-1")).rejects.toThrow(/not connected/);
+    await expect(client.terminal.tmuxSendInput({
+      paneId: "%1", panePid: 100, sessionName: "qa", mode: "key", keys: "Enter", sendEnter: false,
+    })).rejects.toThrow(/not connected/);
+    expect(internals.pendingSendQueue).toHaveLength(0);
+
     const message = {
       type: "client_heartbeat",
       payload: {

@@ -92,7 +92,7 @@ func (s *Session) handleStreamEvent(evt agent.AgentStreamEvent) {
 
 	case protocol.AttentionRequiredStreamEvent:
 		// Enrich notification with assistant message from timeline and compute shouldNotify
-		e.Timestamp = evt.Timestamp.UTC().Format(time.RFC3339)
+		e.Timestamp = evt.Timestamp.UTC().Format(time.RFC3339Nano)
 		if s.activityTracker != nil {
 			notification := attentionPayload(s.timelineStore, s.cfg.ServerID, evt.AgentID, e)
 			states := s.activityTracker.GetAllStates()
@@ -149,7 +149,7 @@ func (s *Session) sendAgentStream(agentID string, event interface{}, timestamp t
 		Payload: protocol.AgentStreamPayload{
 			AgentID:   agentID,
 			Event:     event,
-			Timestamp: timestamp.UTC().Format(time.RFC3339),
+			Timestamp: timestamp.UTC().Format(time.RFC3339Nano),
 			Seq:       seq,
 			Epoch:     epoch,
 		},
@@ -162,7 +162,7 @@ func (s *Session) sendProviderSnapshot() {
 		Type: "providers_snapshot_update",
 		Payload: protocol.ProvidersSnapshotPayload{
 			Entries:     entries,
-			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+			GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		},
 	}))
 }
@@ -174,7 +174,7 @@ func (s *Session) handleGetProvidersSnapshot(m *protocol.GetProvidersSnapshotReq
 		Payload: protocol.GetProvidersSnapshotResponsePayload{
 			RequestID:   m.RequestID,
 			Entries:     entries,
-			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+			GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		},
 	}))
 }

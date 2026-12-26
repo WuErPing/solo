@@ -459,6 +459,12 @@ export function processAgentStreamEvent(
   const sideEffects: AgentStreamReducerSideEffect[] = [];
 
   // ------------------------------------------------------------------
+  // An old terminal event must not flush the next turn’s stream or change its status.
+  const terminal = event.type === "turn_completed" || event.type === "turn_canceled" || event.type === "turn_failed";
+  if (terminal && currentAgent && timestamp.getTime() < currentAgent.updatedAt.getTime()) {
+    shouldApplyStreamEvent = false;
+  }
+
   // Timeline sequencing gate
   // ------------------------------------------------------------------
   if (event.type === "timeline" && typeof seq === "number" && typeof epoch === "string") {
@@ -519,12 +525,7 @@ export function processAgentStreamEvent(
   let agentPatch: AgentPatch | null = null;
   let agentChanged = false;
 
-  if (
-    currentAgent &&
-    (event.type === "turn_completed" ||
-      event.type === "turn_canceled" ||
-      event.type === "turn_failed")
-  ) {
+  if (currentAgent && terminal && shouldApplyStreamEvent) {
     const optimisticStatus = deriveOptimisticLifecycleStatus(currentAgent.status, event);
     if (optimisticStatus) {
       const nextUpdatedAtMs = Math.max(currentAgent.updatedAt.getTime(), timestamp.getTime());

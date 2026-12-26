@@ -450,6 +450,29 @@ export class AgentRpc {
   // Agent Interaction
   // ============================================================================
 
+  async hasMessageReceipt(agentId: string, messageId: string): Promise<boolean> {
+    const requestId = this.client.createRequestId();
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent_message_status_request",
+      requestId,
+      agentId,
+      messageId,
+    });
+    const payload = await this.client.sendRequest({
+      requestId,
+      message,
+      timeout: 5000,
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "send_agent_message_response" &&
+        msg.payload.requestId === requestId &&
+        msg.payload.agentId === agentId
+          ? msg.payload
+          : null,
+    });
+    return payload.accepted;
+  }
+
   async sendAgentMessage(
     agentId: string,
     text: string,
@@ -482,7 +505,9 @@ export class AgentRpc {
       },
     });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "sendAgentMessage rejected");
+      const error = new Error(payload.error ?? "sendAgentMessage rejected");
+      error.name = "AgentMessageRejectedError";
+      throw error;
     }
   }
 
@@ -497,7 +522,7 @@ export class AgentRpc {
       agentId,
       requestId,
     });
-    await this.client.sendRequest({
+    const payload = await this.client.sendRequest({
       requestId,
       message,
       timeout: 15000,
@@ -512,6 +537,7 @@ export class AgentRpc {
         return msg.payload;
       },
     });
+    if (payload.error) throw new Error(payload.error);
   }
 
   async setAgentMode(agentId: string, modeId: string): Promise<void> {

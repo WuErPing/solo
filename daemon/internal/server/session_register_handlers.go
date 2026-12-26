@@ -28,6 +28,7 @@ func (s *Session) registerHandlers() {
 	r.Register("fetch_agents_request", typeHandler(s.handleFetchAgents))
 	r.Register("fetch_agent_request", typeHandler(s.handleFetchAgent))
 	r.Register("fetch_agent_timeline_request", typeHandler(s.handleFetchAgentTimeline))
+	r.Register("agent_message_status_request", typeHandler(s.handleAgentMessageStatus))
 	r.Register("send_agent_message_request", typeHandler(s.handleSendAgentMessage))
 	r.Register("cancel_agent_request", typeHandler(s.handleCancelAgent))
 	r.Register("delete_agent_request", typeHandler(s.handleDeleteAgent))
@@ -125,6 +126,7 @@ func (s *Session) registerHandlers() {
 	// --- Tmux handlers (session_tmux.go) ---
 	r.Register("tmux/list_agents", typeHandler(s.handleTmuxListAgents))
 	r.Register("tmux/capture_pane", typeHandler(s.handleTmuxCapturePane))
+	r.Register("tmux/send_input", typeHandler(s.handleTmuxSendInput))
 	r.Register("tmux/send_keys", typeHandler(s.handleTmuxSendKeys))
 	r.Register("tmux/new_session", typeHandler(s.handleTmuxNewSession))
 	r.Register("tmux/kill_session", typeHandler(s.handleTmuxKillSession))

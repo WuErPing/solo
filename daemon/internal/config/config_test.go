@@ -89,7 +89,7 @@ func TestLoad_PersistedConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SOLO_HOME", home)
 
-	configData := []byte(`{"daemon":{"listen":"127.0.0.1:7777","hostnames":["h1"],"mcp":{"injectIntoAgents":true},"cors":{"origins":["http://example.com"]},"relay":{"enabled":false,"endpoint":"persisted.endpoint","publicEndpoint":"persisted.pub"},"providers":{"customModels":{"claude":[{"id":"custom1","label":"Custom"}]}}},"app":{"baseUrl":"http://persisted.app"}}`)
+	configData := []byte(`{"daemon":{"listen":"127.0.0.1:7777","hostnames":["h1"],"mcp":{"injectIntoAgents":true},"cors":{"origins":["http://example.com"]},"relay":{"enabled":false,"endpoint":"persisted.endpoint","fallbackIP":"192.0.2.1","publicEndpoint":"persisted.pub"},"providers":{"customModels":{"claude":[{"id":"custom1","label":"Custom"}]}}},"app":{"baseUrl":"http://persisted.app"}}`)
 	_ = os.WriteFile(filepath.Join(home, "config.json"), configData, 0644)
 
 	cfg, err := Load()
@@ -110,6 +110,14 @@ func TestLoad_PersistedConfig(t *testing.T) {
 	}
 	if cfg.RelayEnabled {
 		t.Error("expected persisted RelayEnabled to be false")
+	}
+	if cfg.RelayFallbackIP != "192.0.2.1" {
+		t.Fatal("missing fallback IP")
+	}
+	t.Setenv("SOLO_RELAY_ENDPOINT", "test.invalid")
+	override, err := Load()
+	if err != nil || override.RelayFallbackIP != "" {
+		t.Fatal("should clear fallback when relay endpoint changes")
 	}
 	if cfg.RelayEndpoint != "persisted.endpoint" {
 		t.Errorf("persisted RelayEndpoint: got %q", cfg.RelayEndpoint)

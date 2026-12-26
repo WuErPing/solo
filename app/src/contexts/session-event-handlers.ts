@@ -179,9 +179,8 @@ export function subscribeToSessionEvents(deps: SubscribeToSessionEventsDeps): ()
         timestamp: parsedTimestamp,
       });
 
-      // NOTE: We don't update lastActivityAt on every stream event to prevent
-      // cascading rerenders. The agent_update handler updates agent.lastActivityAt
-      // on status changes, which is sufficient for sorting and display purposes.
+      // The coalesced activity slice does not change the whole session object.
+      useSessionStore.getState().setAgentLastActivity(agentId, parsedTimestamp);
     }),
   );
 

@@ -250,6 +250,7 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			logger.Warn("daemon keypair not found, E2EE disabled", "error", err)
 		}
 		d.relayClient = relayclient.NewClient(cfg.ServerID, cfg.RelayEndpoint, ws, logger, keyPair, cfg.RelayDisableControlKeepalive)
+		d.relayClient.SetFallbackIP(cfg.RelayFallbackIP)
 		ws.SetRelayRTTProvider(d.relayClient.RelayLegRTT)
 	}
 
@@ -752,6 +753,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
+				GuardedTmuxInput: true, AgentMessageReceipts: true,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},
 					Voice:     protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

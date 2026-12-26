@@ -134,6 +134,12 @@ const {
     },
     setQueuedMessages: hoistedSetQueuedMessagesMock,
   };
+  hoistedSetQueuedMessagesMock.mockImplementation(
+    (serverId: string, updater: (prev: Map<string, unknown[]>) => Map<string, unknown[]>) => {
+      const session = hoistedMockSessionState.sessions[serverId];
+      session.queuedMessages = updater(session.queuedMessages);
+    },
+  );
   const hoistedSetAgentStreamTailMock = vi.fn(
     (serverId: string, updater: (prev: Map<string, unknown[]>) => Map<string, unknown[]>) => {
       const session = hoistedMockSessionState.sessions[serverId];
@@ -676,6 +682,19 @@ function countMessageInputRenders(): number {
 }
 
 describe("Composer keyboard shortcuts", () => {
+  it("keeps the next message paused and re-enables stop on a failed interrupt", async () => {
+    mockSessionState.sessions.server.agents.set("agent", { status: "running", lastUsage: null });
+    mockSessionState.sessions.server.queuedMessages.set("agent", [{ id: "q1", text: "later", attachments: [] }]);
+    mockClient.cancelAgent.mockRejectedValueOnce(new Error("Interrupt failed"));
+    renderComposer({ initialText: "new input" });
+    const button = document.querySelector('[aria-label="Stop current turn"]');
+    expect(button).not.toBeNull();
+    click(button!);
+    await flushAsyncWork();
+    expect(document.body.textContent).toContain("Interrupt failed");
+    expect(mockSessionState.sessions.server.queuedMessages.get("agent")?.[0]).toMatchObject({ status: "paused" });
+  });
+
   it("interrupts a running agent without clearing a filled draft", async () => {
     mockSessionState.sessions.server.agents = new Map([
       ["agent", { status: "running", lastUsage: null }],

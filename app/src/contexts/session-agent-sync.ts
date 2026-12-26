@@ -14,7 +14,7 @@ import { clearArchiveAgentPending } from "@/hooks/use-archive-agent";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/utils/project-placement";
 import { getInitKey, getInitDeferred } from "@/utils/agent-initialization";
-import { splitComposerAttachmentsForSubmit } from "@/components/composer-attachments";
+import { deliverMessage, pauseQueuedMessages } from "./agent-outbox";
 import { isNative } from "@/constants/platform";
 import { processTimelineResponse } from "@/contexts/session-stream-reducers";
 import {
@@ -45,6 +45,7 @@ type SendAgentMessageFn = (
   message: string,
   images?: AttachmentMetadata[],
   attachments?: AgentAttachment[],
+  messageId?: string,
 ) => Promise<void>;
 
 // ---------------------------------------------------------------------------
@@ -110,7 +111,6 @@ export interface ApplyAuthoritativeAgentSnapshotDeps {
   setAgents: SessionStoreActions["setAgents"];
   setAgentLastActivity: SessionStoreActions["setAgentLastActivity"];
   setPendingPermissions: SessionStoreActions["setPendingPermissions"];
-  setQueuedMessages: SessionStoreActions["setQueuedMessages"];
   sendAgentMessageRef: { current: SendAgentMessageFn | null };
   previousAgentStatusRef: { current: Map<string, AgentLifecycleStatus> };
 }
@@ -119,9 +119,11 @@ export function createApplyAuthoritativeAgentSnapshot(
   deps: ApplyAuthoritativeAgentSnapshotDeps,
 ) {
   return (agent: Agent) => {
+    let stale = false;
     deps.setAgents(deps.serverId, (prev) => {
       const current = prev.get(agent.id);
       if (current && agent.updatedAt.getTime() < current.updatedAt.getTime()) {
+        stale = true;
         const hasUsageUpdate = hasAgentUsageChanged(agent.lastUsage, current.lastUsage);
         if (hasUsageUpdate) {
           const next = new Map(prev);
@@ -137,6 +139,8 @@ export function createApplyAuthoritativeAgentSnapshot(
       next.set(agent.id, agent);
       return next;
     });
+
+    if (stale) return;
 
     if (agent.archivedAt) {
       clearArchiveAgentPending({
@@ -201,29 +205,22 @@ export function createApplyAuthoritativeAgentSnapshot(
     });
 
     const prevStatus = deps.previousAgentStatusRef.current.get(agent.id);
-    if (prevStatus === "running" && agent.status !== "running") {
-      const session = useSessionStore.getState().sessions[deps.serverId];
-      const queue = session?.queuedMessages.get(agent.id);
-      if (queue && queue.length > 0) {
-        const [next, ...rest] = queue;
-        if (deps.sendAgentMessageRef.current) {
-          const wirePayload = splitComposerAttachmentsForSubmit(next.attachments);
-          void deps.sendAgentMessageRef.current(
-            agent.id,
-            next.text,
-            wirePayload.images,
-            wirePayload.attachments,
-          );
-        }
-        deps.setQueuedMessages(deps.serverId, (prev) => {
-          const updated = new Map(prev);
-          updated.set(agent.id, rest);
-          return updated;
-        });
-      }
-    }
-
     deps.previousAgentStatusRef.current.set(agent.id, agent.status);
+    if (prevStatus !== "running" || agent.status === "running") return;
+    // An idle snapshot also follows a cancellation from another device.
+    // Only an explicit completion can advance unattended work.
+    if (agent.status !== "idle" || agent.attentionReason !== "finished" ||
+        agent.archivedAt || agent.pendingPermissions.length) {
+      pauseQueuedMessages(deps.serverId, agent.id);
+      return;
+    }
+    const head = useSessionStore.getState().sessions[deps.serverId]?.queuedMessages.get(agent.id)?.[0];
+    const send = deps.sendAgentMessageRef.current;
+    if (head && !head.status && send) {
+      void deliverMessage(deps.serverId, agent.id, head, send).catch(() => {
+        // Delivery failures remain visible in the outbox.
+      });
+    }
   };
 }
 

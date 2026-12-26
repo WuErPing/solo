@@ -239,8 +239,15 @@ export interface SessionState {
   // Queued messages
   queuedMessages: Map<
     string,
-    { id: string; text: string; attachments: ComposerAttachment[] }[]
+    QueuedMessage[]
   >;
+}
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  attachments: ComposerAttachment[];
+  status?: "stopping" | "sending" | "failed" | "unknown" | "paused";
 }
 
 // Global store state
@@ -350,10 +357,10 @@ interface SessionStoreActions {
   setQueuedMessages: (
     serverId: string,
     value:
-      | Map<string, { id: string; text: string; attachments: ComposerAttachment[] }[]>
+      | Map<string, QueuedMessage[]>
       | ((
-          prev: Map<string, { id: string; text: string; attachments: ComposerAttachment[] }[]>,
-        ) => Map<string, { id: string; text: string; attachments: ComposerAttachment[] }[]>),
+          prev: Map<string, QueuedMessage[]>,
+        ) => Map<string, QueuedMessage[]>),
   ) => void;
 
   // Hydration

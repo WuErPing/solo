@@ -164,6 +164,16 @@ func (m *ClearAgentAttention) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// AgentMessageStatusRequest is read-only and reuses SendAgentMessageResponse.
+type AgentMessageStatusRequest struct {
+	Type      string `json:"type"`
+	RequestID string `json:"requestId"`
+	AgentID   string `json:"agentId"`
+	MessageID string `json:"messageId"`
+}
+
+func (m *AgentMessageStatusRequest) MsgType() string { return "agent_message_status_request" }
+
 // SendAgentMessageRequest
 type SendAgentMessageRequest struct {
 	Type        string            `json:"type"`
