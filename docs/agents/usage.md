@@ -1,0 +1,126 @@
+# Solo usage guide for AI agents
+
+Use this guide to operate Solo for a user. For code changes, read the [repository instructions](../../AGENTS.md) and [technical reference](technical-reference.md).
+
+## Start with the requested host
+
+1. Identify the computer, project directory, and intended action. A saved draft, an immediate prompt, and a recurring job have different effects. Preserve the user’s choice.
+2. On an existing installation, inspect the daemon and available providers. The CLI defaults to the local daemon. Run these checks on the selected host, in the intended workspace.
+3. Reuse the matching session when continuing a conversation. If the daemon is unavailable, check the connection and process state before starting another instance.
+
+```sh
+solo-cli daemon status
+solo-cli provider ls
+solo-cli agent ls --cwd "$PWD" --json
+```
+
+Keep pairing links, QR codes, credentials, and private conversation content out of logs and reports. Summarize the host, directory, session or task ID, and observed result.
+
+## First-time setup
+
+### Start a host and open the web app
+
+Run these commands from the repository root on **Apple silicon**. Use Go 1.25.6 or later, Node.js 22.x (22.13 or later), npm, and Make. Install and sign in to at least one supported coding CLI as the user who will run the daemon.
+
+```sh
+npm ci
+make darwin
+export PATH="$PWD/output/darwin:$PATH"
+solo-cli onboard
+make dev-web
+```
+
+`solo-cli onboard` starts the daemon if needed and prints pairing instructions when Relay is enabled. Keep the pairing link and QR code private. Open [localhost:19000](http://localhost:19000) on the same computer. The web app checks for a local daemon at `127.0.0.1:17612` by default. For Linux builds and other ways to start Solo, see [build targets](technical-reference.md#build-and-run).
+
+Open **Projects** on a host card, choose a workspace, and start an agent. Solo supports **Claude Code, Codex, Kimi, OpenCode, and Pi**. Run `solo-cli provider ls` to check what the daemon can use. Install tmux on the host if you also want to control terminal sessions.
+
+### Connect Android or another computer
+
+1. On the host, run `solo-cli daemon pair` to display the pairing code again. This requires Relay to be enabled.
+2. In [Solo for Android](../release/mobile-app.md), choose **Scan QR code** or **Paste pairing link**. A paired phone using Relay can also [approve a browser sign-in](../design/web-qr-login.md).
+3. To add another computer, start its daemon and pair it separately. Hosts can share a Relay endpoint. Each host keeps its own projects, credentials, and task queue.
+
+For a direct connection, use an address the client can reach. On a phone, `localhost` refers to the phone. See [connection settings](../configuration.md) and the [deployment guide](../architecture/deployment.md) for host and Relay configuration.
+
+## Run or continue an agent from the CLI
+
+For a new task, select an installed provider and pass the absolute workspace path. This example starts a real session and may use provider quota.
+
+```sh
+solo-cli agent run --provider codex --cwd "$PWD" --detach 'Review the parser tests and list uncovered edge cases. Leave the files unchanged.'
+```
+
+Use the returned ID for follow-up actions. Replace `<id>` in each command. Inspect the session before sending a follow-up or stopping a run.
+
+| Action | Command |
+| --- | --- |
+| Inspect the session | `solo-cli agent inspect <id> --json` |
+| Read the activity timeline | `solo-cli agent logs <id>` |
+| Continue the conversation | `solo-cli agent send <id> "<message>"` |
+| Wait for a result | `solo-cli agent wait <id>` |
+| Stop the current run | `solo-cli agent stop <id>` |
+
+Check `solo-cli agent --help` and `solo-cli loop --help` for the installed version. Use the Web or Android UI for Ideas and Schedules.
+
+## Navigate Web and Android
+
+On **Home**, **Continue** reopens the last workspace when it is available. Host cards show the computer’s hostname or your saved alias. Select a host name to manage its connections.
+
+| Where to go | What you can do |
+| --- | --- |
+| **Inbox** | Find approvals, failed runs, running agents, and new replies across hosts or on one computer. |
+| **Usage** | Compare reported quotas, balances, and reset times. Cached results remain visible during reconnects. |
+| **Ideas** | Save instructions on a host, edit them, or queue a run for later. |
+| **Schedules** | Review scheduled runs across hosts and open the Idea task queue. |
+| **Projects** and **Recent** | Open a project, expand its workspaces, or return to a recent session. Projects and the sidebar share the same list and ordering. |
+| **Tmux** and **Loops** | Control live panes or run a task iteratively on the selected host. |
+
+On Android, the menu opens the host sidebar. Press Back to close it in place. On the web, press **Cmd/Ctrl + K** to find an approval, tab, agent, project, or tmux session.
+
+### Messages, approvals, and changes
+
+- If a message is **Unconfirmed**, reconnect and check its receipt or read the conversation before retrying. Solo checks supported hosts without resending the prompt. A receipt confirms that the host accepted the message. [Message delivery and recovery](../architecture/agent-message-delivery.md) explains queued, paused, and interrupted turns.
+- Review the host and requested operation before approving. If the result is unclear, use **Check status**. Android has separate approval, error, and completion notifications under **Settings → General → Notifications**. Completion previews are off by default. [Notification settings](../architecture/push-notifications.md)
+- **Review changes** opens the workspace diff, which may include your own edits. Check test results separately. From a Markdown preview, use **Draft** to edit a prompt or **Start in tmux…** to inspect the command and directory. The default **Reference** mode leaves the prompt unsent.
+
+**Reconnection.** Solo retries immediately, stays quiet for three seconds, then shows a reconnecting indicator. The offline warning requires both 15 seconds without a connection and at least three failed probe rounds. Direct and Relay failures in the same round count once. Returning to the foreground, changing networks, or selecting **Retry** starts a fresh check.
+
+### Tmux dashboard
+
+**Agents** shows detected coding tools. **Other Panes** lists shells, editors, and other processes. Each tab keeps its own search and filters. Open a pane for text output or use the monitor icon for xterm. **History** lists detected agent launch commands across the host, even when you opened Tmux from a project. Review the host and command before choosing **Run** to start a new session.
+
+Solo checks the pane identity before restoring an input draft or sending text. If you see **Delivery unknown**, inspect the pane before choosing **I checked** and deciding whether to resend. [Tmux controls and recovery](../architecture/tmux-pane-content-loading.md)
+
+## Automation
+
+| Goal | Choose | How it works |
+| --- | --- | --- |
+| Run once overnight or repeat when quota allows | **Ideas → Task queue** | Pick a start window and a minimum remaining quota for Kimi or Codex. |
+| Run at a set time or interval | **Schedules** | Preview upcoming runs and review the UTC expression for cron schedules. The optional [Schedule Assistant](../architecture/schedule-assistant.md) proposes changes for you to confirm. |
+| Iterate until a check passes or a limit is reached | **Loops** | Set a working directory, provider, permissions, verification step, and iteration limit. Each run has its own history. |
+
+### Queue an overnight review
+
+1. Open **Usage** on the intended host. Check that usage reporting and the coding CLI refer to the same account.
+2. In **Ideas → New**, enter a title and instructions such as “Review the parser tests and list uncovered edge cases. Leave the files unchanged.” **Save idea** stores a draft without starting an agent.
+3. Choose **Schedule**, select the project directory, then choose tomorrow, **Once**, **00:00–08:00**, and **Auto**. Select **Add to queue**. For recurring work choose **Daily**, **Weekdays**, or **Weekly**.
+4. Check **Task queue → Run history** for the provider, result, or error. **Edit** changes the title and instructions for the next run while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
+
+To change the time or project, choose **Cancel schedule** and schedule the saved Idea again.
+
+The window controls when a run can **start**. Solo saves the time zone shown in the form. Keep the host awake and its daemon running. The phone and browser can disconnect. Each host runs one queued Idea at a time, with a five-minute timeout per run.
+
+**Auto** compares each available provider’s lowest remaining percentage across applicable quota windows. It chooses the provider with the most headroom above the threshold, **20%** by default. If no provider has enough verified quota, Solo checks again about every five minutes within the window. This check cannot cap spending. See [Ideas and task queue](../product/ideas.md) for missed windows and interrupted runs.
+
+### Usage tracking
+
+The commands below use `solo-usage`, which ships in the Darwin build. If `~/.solo/usage.json` already exists, preserve its entries. Otherwise, preview the starter file with `solo-usage init --print` and create it with `solo-usage init`. Enable the required providers on the host. Check the result with `solo-usage fetch --json`.
+
+| Usage provider | Account or credential on the host |
+| --- | --- |
+| Codex | The Codex CLI’s ChatGPT login |
+| Kimi, DeepSeek | The corresponding provider’s API key |
+| Qoder | A signed-in `qodercli` and the Qoder SDK, or organization credentials |
+| Xiaomi MiMo | A Token Plan key or the key used by MiMo Code |
+
+Usage providers and coding agents are configured separately. The [Usage configuration guide](../configuration.md#use-local-accounts-for-usage) covers local logins, the optional SDK, and key rotation. You can reference secrets with `${VAR}` or `${file:/path}` in the configuration.

@@ -2,15 +2,23 @@
 
 > **Purpose**: Persistent context base for Solo development, CI/CD, and architecture decisions.
 > **Organizing principle**: PADD (Product & Architecture Driven Development) — all context as code, co-located with the repo.
-> **Last updated**: 2026-12-25
+> **Last updated**: 2026-12-26
 
 ---
+
+## Guides for AI agents
+
+- [Use Solo](agents/usage.md) to pair a host, run an agent, check delivery or schedule a task.
+- [Technical reference](agents/technical-reference.md) covers the stack, source directories, build commands and verification.
 
 ## Directory Structure
 
 ```
 docs/
 ├── README.md                              ← You are here (master index / SSOT entry point)
+├── agents/
+│   ├── usage.md                           # Operating Solo on behalf of a user
+│   └── technical-reference.md             # Stack, implementation, build and verification
 ├── configuration.md                       # ~/.solo/ config files reference
 ├── examples/                              ← Config file examples
 │   └── config.json.example

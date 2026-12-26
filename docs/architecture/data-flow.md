@@ -166,28 +166,25 @@ Client          Relay           Daemon
 
 ### Key Exchange
 
+This flow applies to the app’s encrypted Relay connection after scanning the [host pairing code](#pairing-link-flow). The phone gets the daemon’s persistent public key from the pairing offer. The [client](../../app-bridge/src/relay/encrypted-channel.ts) creates a fresh key pair for each connection. The [daemon](../../daemon/internal/relayclient/e2ee.go) uses its existing private key.
+
+```text
+Phone                         Relay                     Host daemon
+  |                             |                             |
+  |                             |<--- outbound connection ----|
+  |---- connect by serverId --->|                             |
+  |                             |<--- outbound data socket ---|
+  |---- e2ee_hello ------------>|---- client public key ----->|
+  |                             |                             |
+  |     Derive a session key    |    Derive the same key      |
+  |     using host public key   |    using client public key  |
+  |     and phone private key   |    and host private key     |
+  |                             |                             |
+  |<--- e2ee_ready -------------|<--- e2ee_ready -------------|
+  |<===== authenticated and encrypted session messages ======>|
 ```
-Client                                          Daemon
-  │                                              │
-  │  1. Generate ephemeral key pair (X25519)     │
-  │                                              │
-  │  2. Send public key (via Relay data channel) │
-  │─────────────────────────────────────────────►│
-  │                                              │
-  │                                              │  3. Generate ephemeral key pair
-  │                                              │
-  │                                              │  4. Send public key
-  │◄─────────────────────────────────────────────│
-  │                                              │
-  │  5. Compute shared secret                    │
-  │     (X25519 key exchange)                    │
-  │                                              │
-  │                                              │  6. Compute shared secret
-  │                                              │
-  │  7. Derive encryption key (XSalsa20-Poly1305)│
-  │                                              │
-  │                                              │  8. Derive encryption key
-```
+
+Both endpoints use NaCl box with X25519 and XSalsa20-Poly1305. The private keys and the shared session key stay at the endpoints. The handshake and routing information are visible to Relay. Each endpoint checks the integrity of encrypted messages before delivering their contents to the application.
 
 ### Encrypted Transmission
 
@@ -212,67 +209,35 @@ Client                      Relay                      Daemon
 
 ## Pairing Link Flow
 
-The Pairing Link is how a mobile/desktop client bootstraps a connection to a Daemon: it packages the network configuration and the Daemon's public key into a single URL, which then feeds directly into the E2EE handshake above.
+The pairing offer tells the app which Relay to contact, which host to reach and which public key to use. This flow covers **scanning a host’s code**. A paired phone can also [approve a browser sign-in](../design/web-qr-login.md) through a separate flow.
 
 ### Generation
 
-```
-User ──► solo pair (CLI) ──► GeneratePairingOffer (cli/internal/client)
-                                    │
-                                    ▼
-                  ConnectionOfferV2 (JSON)
-                  {
-                    "v": 2,
-                    "serverId": "75df32ee",
-                    "daemonPublicKeyB64": "LbDipkESA0+8Mzs57k0EnIW8...",
-                    "relay": { "endpoint": "solo.up2ai.top:443" }
-                  }
-                                    │
-                                    ▼  Base64URL encode
-        https://solo.up2ai.top/#offer=eyJ2IjoyLCJzZXJ2ZXJJZCI6...
-                                    │
-                                    ▼
-                          QR Code (shown in terminal)
-```
+Run `solo-cli daemon pair` on the trusted host. The [CLI](../../cli/cmd/daemon_pair.go) displays a QR code and the corresponding link. It encodes the following [offer](../../app-bridge/src/shared/connection-offer.ts) as Base64URL in the `#offer=` fragment. The placeholders below are illustrative.
 
-| Component | Location | Responsibility |
-|-----------|----------|----------------|
-| CLI `pair` command | `cli/cmd/daemon_pair.go` | User entry point, reads config |
-| Pairing logic | `cli/internal/client/pairing.go` | Generate/parse pairing link |
-| Key management | `cli/internal/client/pairing.go` | Curve25519 key pair |
-| Offer schema | `app-bridge/src/shared/connection-offer.ts` | Type definition and validation |
+```json
+{
+  "v": 2,
+  "serverId": "<host-id>",
+  "daemonPublicKeyB64": "<base64-encoded-host-public-key>",
+  "relay": { "endpoint": "relay.example.com:443" }
+}
+```
 
 ### Usage Sequence
 
-```
-Daemon (server)        User             Mobile App (client)
-     │                  │                       │
-     │  1. solo pair    │                       │
-     │◄─────────────────│                       │
-     │                  │                       │
-     │  2. Generate Pairing Link + QR           │
-     │─────────────────►│                       │
-     │                  │                       │
-     │                  │  3. Scan QR / paste link
-     │──────────────────────────────────────────►│
-     │                  │                       │  4. Parse offer
-     │                  │                       │  5. Connect to Relay
-     │                  │                       │  6. E2EE handshake
-     │◄──────────────────────────────────────────│
-     │                  │                       │
-     │  7. Establish data channel               │
-     │  8. Normal communication                 │
-     │◄────────────────────────────────────────►│
-```
+1. The [app](../../app/src/runtime/host-runtime.ts) reads the offer from the QR code or pasted link and saves the Relay address and host public key with the host profile.
+2. The [host service](../../daemon/internal/relayclient/client.go) connects out to Relay. When the phone connects, Relay assigns a connection ID and the daemon opens the corresponding outbound data connection. No public inbound port is required on the host.
+3. The phone and daemon perform the [key exchange](#key-exchange). The phone encrypts each request before it reaches Relay. Relay routes the encrypted payload by host and connection ID.
+4. The daemon verifies and decrypts the message before handling it. It encrypts the response and sends it back through Relay. The phone verifies and decrypts the response.
 
 ### Security
 
-1. **E2EE**: the Pairing Link carries the Daemon public key used for end-to-end encryption.
-2. **ServerID validation**: uniquely identifies the Daemon and prevents MITM attacks.
-3. **TLS transport**: Relay communication uses WSS (WebSocket over TLS).
-4. **Key persistence**: the Daemon key pair is stored at `~/.solo/daemon-keypair.json`.
+- **Trust the source of the code.** Scan only a code displayed by the intended host. Keep the QR code and link private. Base64URL is reversible, and the offer contains the information needed to initiate a connection. The host ID serves as a routing identifier. Trust in the host’s public key comes from the pairing offer.
+- **Keep the host key local.** The [pairing code generator](../../cli/internal/client/pairing.go) reads or creates `~/.solo/daemon-keypair.json`. The private key stays on the host. The [daemon](../../daemon/internal/server/daemon.go) loads the key pair at startup. If it logs `daemon keypair not found, E2EE disabled`, restore or generate the key pair and restart the daemon before relying on encryption. Refresh pairing on clients if the public key changed.
+- **Distinguish transport and session encryption.** The app and daemon select WSS for Relay port 443. Session encryption protects the payload across Relay even where TLS terminates. Relay can still see routing IDs and connection activity. Direct connections use a separate transport, and a host’s calls to an AI provider are outside this session.
 
-Configuration details (Relay endpoint, `app.baseUrl`, etc.) are documented in [Deployment Architecture](deployment.md#pairing-link-配置).
+See [deployment settings](deployment.md#pairing-link-配置) for the public Relay endpoint and `app.baseUrl`.
 
 ## Agent Message Flow
 

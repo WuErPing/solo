@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" lang="en" width="332" height="644" viewBox="0 0 332 644" role="img" aria-labelledby="title desc">
+  <title id="title">From scan to host · End-to-end encryption via Relay</title>
+  <desc id="desc">Scan a trusted host’s private pairing code to get its ID, public key, and Relay address. The private key stays on your host. Your phone encrypts messages before sending them. Relay sees routing IDs but cannot read the content. The host service verifies and decrypts requests and encrypts replies. It connects to Relay without opening a public port.</desc>
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="0.62" y2="1">
+      <stop stop-color="#798481"/>
+      <stop offset=".08" stop-color="#252e2c"/>
+      <stop offset=".49" stop-color="#111817"/>
+      <stop offset=".82" stop-color="#46504f"/>
+      <stop offset="1" stop-color="#141b19"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-5%" width="120%" height="110%">
+      <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#062d23" flood-opacity=".17"/>
+    </filter>
+    <clipPath id="screen"><rect x="26" y="19" width="280" height="602" rx="31"/></clipPath>
+    <linearGradient id="green" x2="1" y2="0.7">
+      <stop stop-color="#0c4a38"/>
+      <stop offset="1" stop-color="#157953"/>
+    </linearGradient>
+  </defs>
+  <rect x="19" y="12" width="294" height="616" rx="38" fill="url(#rim)" filter="url(#shadow)" stroke="#73817d"/>
+  <g fill="#3d4845">
+    <rect x="312" y="117" width="4" height="59" rx="2"/>
+    <rect x="312" y="201" width="4" height="33" rx="2"/>
+  </g>
+  <rect x="21" y="14" width="290" height="612" rx="36" fill="#0c1110"/>
+  <g clip-path="url(#screen)">
+    <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif">
+      <rect x="26" y="19" width="280" height="602" fill="#f6faf8"/>
+      <rect x="26" y="19" width="280" height="91" fill="url(#green)"/>
+      <g transform="translate(272 60)" fill="none" stroke="#98f2c4" stroke-opacity=".2">
+        <circle r="25"/><circle r="34"/><circle r="44"/>
+      </g>
+      <path d="M272 43q8 5 14 6v10q0 12-14 19-14-7-14-19V49q6-1 14-6Z" fill="#d5fae5"/>
+      <path d="m265 60 5 5 9-10" fill="none" stroke="#116548" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="43" y="65" font-size="21" font-weight="700" fill="#fff">From scan to host</text>
+      <text x="43" y="91" font-size="13.5" fill="#e1faec">End-to-end encryption via Relay</text>
+
+      <!-- The offer goes to the phone. Requests and replies travel both ways. -->
+      <g fill="none" stroke="#58a788" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M53 169v64m-4-4 4 4 4-4"/>
+        <path d="M49 285l4-4 4 4m-4-4v64m-4-4 4 4 4-4"/>
+        <path d="M49 397l4-4 4 4m-4-4v64m-4-4 4 4 4-4"/>
+      </g>
+      <g transform="translate(0 110)">
+        <circle cx="53" cy="35" r="17" fill="#dcf1e5"/>
+        <g transform="translate(43 25) scale(.8333)" fill="none" stroke="#13744d" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 2H2v4M18 2h4v4M2 18v4h4M22 18v4h-4"/><path d="M6 6h4v4H6zM14 6h4v4h-4zM6 14h4v4H6zM14 14h1v1h-1zM18 14v4h-4"/>
+        </g>
+        <text x="79" y="26" font-size="16.5" font-weight="650" fill="#142f26">Scan to pair</text>
+        <text fill="#395448" font-size="14.5">
+          <tspan x="79" y="50">Scan a trusted host’s code</tspan>
+          <tspan x="79" y="70">for its ID, public key and Relay</tspan>
+          <tspan x="79" y="90">address. Don’t share the code.</tspan>
+        </text>
+      </g>
+      <g transform="translate(0 222)">
+        <circle cx="53" cy="35" r="17" fill="#dcf1e5"/>
+        <g transform="translate(43 25) scale(.8333)" fill="none" stroke="#13744d" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="1" width="16" height="22" rx="3"/><path d="M10 20h4M9.5 10V8a2.5 2.5 0 0 1 5 0v2"/><rect x="8" y="10" width="8" height="6" rx="1.2"/>
+        </g>
+        <text x="79" y="26" font-size="16.5" font-weight="650" fill="#142f26">Encrypt on the phone</text>
+        <text fill="#395448" font-size="14.5">
+          <tspan x="79" y="50">Your phone uses the host’s</tspan>
+          <tspan x="79" y="70">public key to set up a session</tspan>
+          <tspan x="79" y="90">key and encrypts each request.</tspan>
+        </text>
+      </g>
+      <g transform="translate(0 334)">
+        <circle cx="53" cy="35" r="17" fill="#e4f0f8"/>
+        <g transform="translate(43 25) scale(.8333)" fill="none" stroke="#22658a" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 8h18l-5-5m5 13H3l5 5"/><circle cx="3" cy="8" r="1.5"/><circle cx="21" cy="16" r="1.5"/>
+        </g>
+        <text x="79" y="26" font-size="16.5" font-weight="650" fill="#142f26">Relay forwards ciphertext</text>
+        <text fill="#395448" font-size="14.5">
+          <tspan x="79" y="50">Relay sees routing IDs but</tspan>
+          <tspan x="79" y="70">can’t read your commands,</tspan>
+          <tspan x="79" y="90">code or replies.</tspan>
+        </text>
+      </g>
+      <g transform="translate(0 446)">
+        <circle cx="53" cy="35" r="17" fill="#dcf1e5"/>
+        <g transform="translate(43 25) scale(.8333)" fill="none" stroke="#13744d" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="1" y="3" width="22" height="15" rx="2.5"/><path d="m8 10 3 3 5-6M12 18v3m-5 0h10"/>
+        </g>
+        <text x="79" y="26" font-size="16.5" font-weight="650" fill="#142f26">Verify on the host</text>
+        <text fill="#395448" font-size="14.5">
+          <tspan x="79" y="50">The host verifies and decrypts</tspan>
+          <tspan x="79" y="70">requests and encrypts replies.</tspan>
+          <tspan x="79" y="90">Its private key stays local.</tspan>
+        </text>
+      </g>
+      <rect x="26" y="558" width="280" height="63" fill="#dff2e8"/>
+      <g text-anchor="middle" font-size="14" font-weight="600" fill="#115a40">
+        <text x="166" y="578">Your host connects to Relay</text>
+        <text x="166" y="596">without opening a public port.</text>
+      </g>
+    </g>
+    <circle cx="166" cy="29" r="4" fill="#151b1c"/>
+    <circle cx="166" cy="29" r="1.8" fill="#293840"/>
+    <rect x="123" y="610" width="86" height="3.5" rx="1.75" fill="#151b1c"/>
+  </g>
+</svg>
