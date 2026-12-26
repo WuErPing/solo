@@ -2,6 +2,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useCallback, useRef, useSyncExternalStore } from "react";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
+import { availabilityLabel, hostAvailability, type HostAvailability } from "@/runtime/host-recovery";
 import { fetchUsage, usageQueryKey } from "./use-usage";
 
 export interface AggregatedUsageGroup {
@@ -14,7 +15,7 @@ export interface AggregatedUsageGroup {
 
 export interface AggregatedUsageResult {
   groups: AggregatedUsageGroup[];
-  configuredHosts: { serverId: string; serverLabel: string; isConnected: boolean }[];
+  configuredHosts: UsageHost[];
   connectedHosts: { serverId: string; serverLabel: string }[];
   isLoading: boolean;
   isInitialLoad: boolean;
@@ -23,16 +24,18 @@ export interface AggregatedUsageResult {
   refreshAll: (options?: { forceRefresh?: boolean }) => void;
 }
 
-interface ConnectedHost {
+interface UsageHost {
+  isConnected: boolean;
+  availability: HostAvailability;
   serverId: string;
   serverLabel: string;
   clientGeneration: number;
 }
 
-function useConnectedHostsSnapshot(
+function useUsageHosts(
   hosts: { serverId: string; label: string }[],
-): ConnectedHost[] {
-  const lastSnapshot = useRef<ConnectedHost[]>([]);
+): UsageHost[] {
+  const lastSnapshot = useRef<UsageHost[]>([]);
 
   const subscribe = useCallback(
     (callback: () => void) => {
@@ -47,33 +50,37 @@ function useConnectedHostsSnapshot(
     subscribe,
     () => {
       const store = getHostRuntimeStore();
-      const connected: ConnectedHost[] = [];
+      const current: UsageHost[] = [];
       for (const host of hosts) {
         const snapshot = store.getSnapshot(host.serverId);
-        if (snapshot?.client && isHostRuntimeConnected(snapshot)) {
-          connected.push({
-            serverId: host.serverId,
-            serverLabel: host.label,
-            clientGeneration: snapshot.clientGeneration,
-          });
-        }
+        const availability = hostAvailability(snapshot);
+        const suffix = availability === "online" ? "" : availabilityLabel[availability];
+        current.push({
+          serverId: host.serverId,
+          serverLabel: suffix ? host.label + " · " + suffix : host.label,
+          availability,
+          isConnected: Boolean(snapshot?.client && isHostRuntimeConnected(snapshot)),
+          clientGeneration: snapshot?.clientGeneration ?? 0,
+        });
       }
 
       const previous = lastSnapshot.current;
       if (
-        previous.length === connected.length &&
+        previous.length === current.length &&
         previous.every(
           (host, index) =>
-            host.serverId === connected[index]?.serverId &&
-            host.serverLabel === connected[index]?.serverLabel &&
-            host.clientGeneration === connected[index]?.clientGeneration,
+            host.serverId === current[index]?.serverId &&
+            host.serverLabel === current[index]?.serverLabel &&
+            host.availability === current[index]?.availability &&
+            host.isConnected === current[index]?.isConnected &&
+            host.clientGeneration === current[index]?.clientGeneration,
         )
       ) {
         return previous;
       }
 
-      lastSnapshot.current = connected;
-      return connected;
+      lastSnapshot.current = current;
+      return current;
     },
     () => [],
   );
@@ -84,20 +91,11 @@ export function useAggregatedUsage(): AggregatedUsageResult {
   const queryClient = useQueryClient();
   const forceRefreshRef = useRef(false);
 
-  const connectedHosts = useConnectedHostsSnapshot(hosts);
+  const configuredHosts = useUsageHosts(hosts);
+  const connectedHosts = useMemo(() => configuredHosts.filter((host) => host.isConnected), [configuredHosts]);
   const connectedHostIds = useMemo(
     () => new Set(connectedHosts.map((host) => host.serverId)),
     [connectedHosts],
-  );
-
-  const configuredHosts = useMemo(
-    () =>
-      hosts.map((host) => ({
-        serverId: host.serverId,
-        serverLabel: host.label,
-        isConnected: connectedHostIds.has(host.serverId),
-      })),
-    [hosts, connectedHostIds],
   );
 
   const queries = useQueries({
@@ -119,7 +117,7 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       const query = queries[i];
       if (!query) continue;
 
-      const host = hosts[i];
+      const host = configuredHosts[i];
       if (!host) continue;
 
       if (query.isLoading) {
@@ -137,7 +135,7 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       if (query.data) {
         groups.push({
           serverId: host.serverId,
-          serverLabel: online ? host.label : `${host.label} · Offline`,
+          serverLabel: host.serverLabel,
           snapshots: query.data.snapshots ?? [],
           errors: query.data.errors ?? {},
           cachedAt: query.data.cachedAt ?? null,
@@ -156,12 +154,15 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       isRevalidating,
       error: anyError,
     };
-  }, [queries, hosts, connectedHostIds]);
+  }, [queries, connectedHostIds, configuredHosts]);
 
   const refreshAll = useCallback(
     (options?: { forceRefresh?: boolean }) => {
       if (options?.forceRefresh) {
         forceRefreshRef.current = true;
+        for (const host of configuredHosts) {
+          if (!host.isConnected) void getHostRuntimeStore().retryConnection(host.serverId);
+        }
       }
       // Re-enabling a host may already have started a fetch. Only a user
       // refresh should supersede an in-flight read.
@@ -175,7 +176,7 @@ export function useAggregatedUsage(): AggregatedUsageResult {
         forceRefreshRef.current = false;
       });
     },
-    [connectedHosts, queryClient],
+    [connectedHosts, configuredHosts, queryClient],
   );
 
   return {

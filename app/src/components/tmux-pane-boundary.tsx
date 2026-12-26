@@ -3,7 +3,7 @@ import { ActivityIndicator, Text, View } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import { goHome } from "@/utils/home-navigation";
 import { router } from "expo-router";
-import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { resolveLivePane } from "@/hooks/use-tmux-pane-input";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
@@ -35,6 +35,7 @@ function useVerifiedPane() {
   const host = useHosts().find((profile) => profile.serverId === serverId);
   const label = host?.label ?? "Host";
   const connected = useHostRuntimeIsConnected(serverId);
+  const availability = useHostAvailability(serverId);
   const client = useHostRuntimeClient(serverId);
   const visible = useAppVisible();
   const check = useMemo(() => ({ key, client, connected, visible, attempt }),
@@ -62,21 +63,21 @@ function useVerifiedPane() {
     return () => { cancelled = true; };
   }, [ready, target, connected, client, serverId, label, check]);
 
-  const error = paneUnavailable(Boolean(target), connected && Boolean(client), label)
+  const error = paneUnavailable(Boolean(target), Boolean(host) && availability !== "offline", label)
     ?? (verified ? result?.error : undefined);
 
   function retry() {
-    if (!connected) client?.ensureConnected();
+    if (!connected) void getHostRuntimeStore().retryConnection(serverId);
     setResult(undefined);
     setAttempt((count) => count + 1);
   }
 
-  return { ready, error, verified, key, label, target, host, retry };
+  return { ready, error, verified: verified && connected && !!client, key, label, target, host, retry, availability };
 }
 
 export function TmuxPaneBoundary({ children }: { children: ReactNode }) {
   const { theme } = useUnistyles();
-  const { ready, error, verified, key, label, target, host, retry } = useVerifiedPane();
+  const { ready, error, verified, key, label, target, host, retry, availability } = useVerifiedPane();
   const draft = useTmuxRecoveryStore((state) => state.drafts[key]);
 
   if (ready && !error && verified) {
@@ -96,7 +97,7 @@ export function TmuxPaneBoundary({ children }: { children: ReactNode }) {
       ) : (
         <>
           <ActivityIndicator />
-          <Text style={{ color: theme.colors.foregroundMuted }}>Checking pane…</Text>
+          <Text style={{ color: theme.colors.foregroundMuted }}>{availability === "reconnecting" ? "Reconnecting…" : "Checking pane…"}</Text>
         </>
       )}
       <PaneAction label="Home" onPress={goHome} />

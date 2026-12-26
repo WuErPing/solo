@@ -22,9 +22,10 @@ import { ScreenHeader } from "@/components/headers/screen-header";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { SoloLogo } from "@/components/icons/solo-logo";
+import { availabilityLabel } from "@/runtime/host-recovery";
 import {
   getHostRuntimeStore,
-  useHostRuntimeConnectionStatus,
+  useHostAvailability,
   useHosts,
 } from "@/runtime/host-runtime";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
@@ -86,10 +87,10 @@ function Shortcut({
 
 const HostCard = memo(function HostCard({ host }: { host: HostProfile }) {
   const { theme } = useUnistyles();
-  const status = useHostRuntimeConnectionStatus(host.serverId);
+  const status = useHostAvailability(host.serverId);
   const [retrying, setRetrying] = useState(false);
   const online = status === "online";
-  const connecting = status === "connecting" || retrying;
+  const label = retrying && !online ? "Retrying…" : availabilityLabel[status];
   const transports = Array.from(
     new Set(host.connections.map(({ type }) => (type === "relay" ? "Relay" : "Direct"))),
   ).join(" + ");
@@ -119,15 +120,13 @@ const HostCard = memo(function HostCard({ host }: { host: HostProfile }) {
           <Text style={styles.name}>{host.label}</Text>
           <View style={styles.status}>
             <View style={[styles.dot, { backgroundColor: color }]} />
-            <Text style={styles.muted}>
-              {online ? "Online" : connecting ? "Connecting" : "Offline"}
-            </Text>
+            {label ? <Text style={styles.muted}>{label}</Text> : null}
             {!online && transports ? <Text style={styles.muted}>{transports}</Text> : null}
           </View>
         </View>
         <ChevronRight size={18} color={theme.colors.foregroundMuted} />
       </Pressable>
-      {!online && !connecting ? (
+      {status === "offline" && !retrying ? (
         <Pressable
           accessibilityRole="button"
           testID={`home-retry-${host.serverId}`}

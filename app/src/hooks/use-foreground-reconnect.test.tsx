@@ -10,6 +10,15 @@ const { listeners, ensureConnectedAll } = vi.hoisted(() => ({
   ensureConnectedAll: vi.fn(),
 }));
 
+type NetworkUpdate = { type: string; isConnected: boolean; isInternetReachable?: boolean };
+const network = vi.hoisted(() => new Set<(state: NetworkUpdate) => void>());
+vi.mock("expo-network", () => ({
+  addNetworkStateListener: (cb: (state: NetworkUpdate) => void) => {
+    network.add(cb);
+    return { remove: () => network.delete(cb) };
+  },
+}));
+
 vi.mock("react-native", () => ({
   AppState: {
     currentState: "active",
@@ -76,6 +85,32 @@ describe("useForegroundReconnect", () => {
     emit("background");
     emit("inactive");
     expect(ensureConnectedAll).not.toHaveBeenCalled();
+  });
+
+  it("probes once per network change and ignores loss notifications", () => {
+    act(() => {
+      root = createRoot(container);
+      root.render(<Harness />);
+    });
+    const notify = (type: string, isInternetReachable?: boolean) => {
+      for (const cb of network) cb({ type, isConnected: type !== "NONE", isInternetReachable });
+    };
+    notify("WIFI");
+    ensureConnectedAll.mockClear();
+    notify("WIFI");
+    notify("CELLULAR");
+    notify("CELLULAR");
+    notify("NONE");
+    expect(ensureConnectedAll).toHaveBeenCalledTimes(1);
+    notify("CELLULAR");
+    expect(ensureConnectedAll).toHaveBeenCalledTimes(2);
+    notify("CELLULAR", false);
+    notify("CELLULAR", true);
+    notify("CELLULAR", true);
+    expect(ensureConnectedAll).toHaveBeenCalledTimes(3);
+    act(() => root?.unmount());
+    root = null;
+    expect(network.size).toBe(0);
   });
 
   it("stops probing after unmount", () => {

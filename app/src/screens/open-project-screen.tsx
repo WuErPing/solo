@@ -3,7 +3,8 @@ import { View, Text, Pressable, FlatList } from "react-native";
 import { router } from "expo-router";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
-import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { availabilityLabel } from "@/runtime/host-recovery";
+import { useHosts, useHostAvailability } from "@/runtime/host-runtime";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { groupWorkbench, recentWorkspaces } from "@/utils/workbench";
@@ -34,7 +35,8 @@ import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
 
 function ProjectWorkbench({ serverId }: { serverId: string }) {
   const hosts = useHosts();
-  const online = useHostRuntimeIsConnected(serverId);
+  const status = useHostAvailability(serverId);
+  const label = status === "offline" ? "Offline snapshot" : availabilityLabel[status];
   const host = hosts.find((h) => h.serverId === serverId);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
   const { agents } = useAggregatedAgents();
@@ -56,7 +58,7 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
   return (
     <View style={styles.workbench}>
       <Text style={styles.subtitle}>
-        {host?.label ?? "Host"} · {online ? "Online" : "Offline snapshot"}
+        {host?.label ?? "Host"}{label && " · " + label}
       </Text>
       <Pressable
         accessibilityRole="button"

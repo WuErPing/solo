@@ -126,7 +126,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "server", label: "Test server" }],
   useHostRuntimeClient: () => runtimeClient,
   useHostRuntimeIsConnected: () => runtimeIsConnected.current,
-  useHostRuntimeConnectionStatus: () => (runtimeIsConnected.current ? "online" : "offline"),
+  useHostAvailability: () => (runtimeIsConnected.current ? "online" : "offline"),
   useHostRuntimeLastError: () => null,
 }));
 

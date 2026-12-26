@@ -1,7 +1,7 @@
 import { MenuHeader } from "@/components/headers/menu-header";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { Button } from "@/components/ui/button";
-import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHosts, useHostAvailability } from "@/runtime/host-runtime";
 import { groupWorkbench, WORKBENCH_LABELS, WORKBENCH_ORDER } from "@/utils/workbench";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, Pressable, ScrollView, RefreshControl } from "react-native";
@@ -75,7 +75,7 @@ function StatusCard({
 function AgentCard({ agent }: { agent: AggregatedAgent }) {
   const { theme } = useUnistyles();
   const bucket = deriveSidebarStateBucket(agent);
-  const online = useHostRuntimeIsConnected(agent.serverId);
+  const status = useHostAvailability(agent.serverId);
   const statusColor = getStatusDotColor({ theme, bucket }) ?? theme.colors.foregroundMuted;
   const timeAgo = formatTimeAgo(agent.lastActivityAt);
   const projectPath = shortenPath(agent.cwd);
@@ -104,7 +104,7 @@ function AgentCard({ agent }: { agent: AggregatedAgent }) {
           <Terminal size={12} color={theme.colors.foregroundMuted} />
           <Text style={styles.metaText} numberOfLines={1}>
             {agent.serverLabel}
-            {online ? "" : " · Offline snapshot"}
+            {status === "offline" ? " · Offline snapshot" : ""}
           </Text>
         </View>
         <View style={styles.metaRow}>

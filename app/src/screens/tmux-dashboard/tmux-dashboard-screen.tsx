@@ -32,7 +32,8 @@ import { useStoreReady } from "@/app/_layout";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
 import { useConnectedHostsSnapshot } from "@/hooks/use-connected-hosts";
 import { useIsFocused } from "@/hooks/use-is-focused";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { availabilityLabel } from "@/runtime/host-recovery";
+import { getHostRuntimeStore, useHostGroupAvailability, useHosts } from "@/runtime/host-runtime";
 import { shortenPath } from "@/utils/shorten-path";
 import { matchesWorkingDir } from "@/utils/tmux-project-matcher";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -100,6 +101,8 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   );
   const connected = useConnectedHostsSnapshot(hosts);
   const online = connected.length > 0;
+  const availability = useHostGroupAvailability(hosts);
+  const offline = availability === "offline";
   const focused = useIsFocused();
   const list = useRef<FlatList<DashboardItem>>(null);
   const queryClient = useQueryClient();
@@ -174,7 +177,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   const statusLines = useTmuxStatusLines(focused && online ? activeAgents : []);
   const titles = new Map(statusLines.map((s) => [s.serverId + ":" + s.sessionName, s.statusRight]));
   const projectScoped = Boolean(dir) && (tab !== "history" || showNewSessionInput);
-  const loading = !storeReady || (online && isInitialLoad);
+  const loading = !storeReady || (online && isInitialLoad) || (!online && !offline && !items.length);
   const actionError =
     (showNewSessionInput || tab === "history" ? createError : null) ||
     (tab === "history" ? deleteError : closeError);
@@ -326,12 +329,12 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
         }
       />
 
-      {storeReady && !online && (
+      {storeReady && !online && availability !== "silent" && (
         <View style={styles.scope}>
           <Text style={[styles.label, styles.flex]} numberOfLines={1}>
-            {!hosts.length ? "No paired hosts" : serverId ? "Host offline" : "No hosts online"}
+            {!offline ? availabilityLabel[availability] : !hosts.length ? "No paired hosts" : serverId ? "Host offline" : "No hosts online"}
           </Text>
-          {hosts.length > 0 && (
+          {offline && hosts.length > 0 && (
             <Pressable
               accessibilityRole="button"
               style={styles.button}

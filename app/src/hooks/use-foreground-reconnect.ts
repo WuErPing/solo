@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { addNetworkStateListener } from "expo-network";
 import { AppState } from "react-native";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 
@@ -13,7 +14,24 @@ export function useForegroundReconnect(): void {
       }
       getHostRuntimeStore().ensureConnectedAll();
     });
+    let lastNetwork: string | undefined;
+    let internetLost = false;
+    const network = addNetworkStateListener(({ isConnected, type, isInternetReachable }) => {
+      if (!isConnected) {
+        lastNetwork = undefined;
+        internetLost = false;
+        return;
+      }
+      // Direct connections can work on a LAN without Internet access.
+      const route = type ?? "unknown";
+      const restored = internetLost && isInternetReachable === true;
+      if (isInternetReachable !== undefined) internetLost = !isInternetReachable;
+      if (route === lastNetwork && !restored) return;
+      lastNetwork = route;
+      if (AppState.currentState === "active") getHostRuntimeStore().ensureConnectedAll();
+    });
     return () => {
+      network.remove();
       subscription.remove();
     };
   }, []);

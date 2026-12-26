@@ -18,6 +18,7 @@ const { mockClient, runtime } = vi.hoisted(() => {
   const runtime = {
     client: mockClient,
     online: true,
+    recoveryPhase: undefined as string | undefined,
     generation: 1,
     hosts: [{ serverId: "server-1", label: "Local" }],
     listeners: new Set<() => void>(),
@@ -29,6 +30,7 @@ const { mockClient, runtime } = vi.hoisted(() => {
     getSnapshot: () => ({
       connectionStatus: runtime.online ? "online" : "offline",
       client: runtime.client,
+      recoveryPhase: runtime.recoveryPhase,
       clientGeneration: runtime.generation,
     }),
   };
@@ -141,10 +143,21 @@ describe("Usage connection changes", () => {
     await waitFor(() => expect(result.current.error).not.toBeNull());
     act(() => {
       runtime.online = false;
+      runtime.recoveryPhase = "silent";
       runtime.listeners.forEach((notify) => notify());
     });
     expect(result.current.error).toBeNull();
     expect(result.current.groups[0]?.cachedAt).toBe("old");
+    expect(result.current.groups[0]?.serverLabel).toBe("Local");
+    act(() => {
+      runtime.recoveryPhase = "reconnecting";
+      runtime.listeners.forEach((notify) => notify());
+    });
+    expect(result.current.groups[0]?.serverLabel).toBe("Local · Reconnecting…");
+    act(() => {
+      runtime.recoveryPhase = undefined;
+      runtime.listeners.forEach((notify) => notify());
+    });
     expect(result.current.groups[0]?.serverLabel).toBe("Local · Offline");
     const replacement = vi.fn().mockResolvedValue(current);
     act(() => {

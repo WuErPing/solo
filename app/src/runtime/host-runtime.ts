@@ -1,4 +1,5 @@
 import { useSyncExternalStore, useMemo } from "react";
+import { HostRecovery, hostAvailability, type RecoveryPhase } from "./host-recovery";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import equal from "fast-deep-equal/es6";
 import {
@@ -61,6 +62,7 @@ export interface HostRuntimeSnapshot {
   activeConnectionId: string | null;
   activeConnection: ActiveConnection | null;
   connectionStatus: HostRuntimeConnectionStatus;
+  recoveryPhase?: RecoveryPhase;
   client: DaemonClient | null;
   lastError: string | null;
   lastOnlineAt: string | null;
@@ -507,6 +509,8 @@ export class HostRuntimeController {
   private activeClient: DaemonClient | null = null;
   private unsubscribeClientStatus: (() => void) | null = null;
   private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
+  private recovery?: HostRecovery;
+  private autoProbe = false;
   private started = false;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
@@ -567,7 +571,12 @@ export class HostRuntimeController {
       return;
     }
     this.started = true;
+    this.autoProbe = options?.autoProbe !== false;
     this.trackConnectionFirstSeen();
+    if (this.autoProbe && this.host.connections.length) {
+      this.beginRecovery(false);
+      this.updateSnapshot({ recoveryPhase: this.recovery?.phase });
+    }
     if (options?.initialConnection) {
       await this.switchToConnection({
         connectionId: options.initialConnection.connectionId,
@@ -575,17 +584,22 @@ export class HostRuntimeController {
       });
     }
     await this.runProbeCycleNow();
-    if (options?.autoProbe !== false) {
-      this.probeIntervalHandle = setInterval(() => {
-        void this.runProbeCycleNow();
-      }, PROBE_TICK_MS);
-    }
+    if (this.started && this.autoProbe) this.restartProbeTimer();
+  }
+
+  private restartProbeTimer(): void {
+    if (this.probeIntervalHandle) clearInterval(this.probeIntervalHandle);
+    this.probeIntervalHandle = setInterval(() => {
+      void this.runProbeCycleNow();
+    }, PROBE_TICK_MS);
   }
 
   async stop(): Promise<void> {
     this.switchRequestVersion += 1;
-    this.probeRequestVersion += 1;
+    this.retireProbeCycle();
     this.started = false;
+    this.autoProbe = false;
+    this.finishRecovery();
     this.connectionConsecutiveUnavailable.clear();
     if (this.probeIntervalHandle) {
       clearInterval(this.probeIntervalHandle);
@@ -617,8 +631,29 @@ export class HostRuntimeController {
     await this.runProbeCycleNow();
   }
 
+  private resetProbeBackoff(): void {
+    this.connectionFirstSeenAt.clear();
+    this.connectionLastProbedAt.clear();
+    this.trackConnectionFirstSeen();
+  }
+
+  private beginRecovery(wasOnline: boolean): void {
+    this.resetProbeBackoff();
+    this.recovery = new HostRecovery(wasOnline, (recoveryPhase) => {
+      this.updateSnapshot({ recoveryPhase });
+    });
+  }
+
+  private finishRecovery(): void {
+    this.recovery?.dispose();
+    this.recovery = undefined;
+  }
+
+  // A resume or network change can leave a socket looking connected. Ping it
+  // without waiting for the old backoff or opening a second active connection.
   ensureConnected(): void {
-    this.activeClient?.ensureConnected();
+    if (!this.started) return;
+    void this.retryConnection();
   }
 
   markAgentDirectorySyncLoading(): void {
@@ -670,8 +705,10 @@ export class HostRuntimeController {
   }
 
   retryConnection(): Promise<void> {
-    // A user request should bypass the automatic probe backoff.
-    this.connectionLastProbedAt.clear();
+    // A manual retry or a new network must not wait on the previous network.
+    this.retireProbeCycle();
+    this.resetProbeBackoff();
+    if (this.autoProbe) this.restartProbeTimer();
     return this.runProbeCycleNow();
   }
 
@@ -703,6 +740,7 @@ export class HostRuntimeController {
       return;
     }
 
+    const recovery = this.recovery;
     const now = performance.now();
     const isOnline = this.snapshot.connectionStatus === "online";
     const activeConnectionId = this.snapshot.activeConnectionId;
@@ -751,7 +789,10 @@ export class HostRuntimeController {
       connectionId: string,
       client: DaemonClient,
     ): Promise<boolean> => {
-      while (!this.snapshot.activeConnectionId) {
+      // After a socket loss adopt the first verified route, even if the old
+      // connection id is still present. A healthy connection keeps its hysteresis.
+      while (!this.snapshot.activeConnectionId || (recovery && this.recovery === recovery &&
+        this.snapshot.connectionStatus !== "online" && client !== this.activeClient)) {
         if (!activationLock) {
           activationLock = this.switchToConnection({
             connectionId,
@@ -773,6 +814,16 @@ export class HostRuntimeController {
         return;
       }
 
+      if (this.recovery && this.recovery !== recovery) return;
+      if (recovery && this.recovery === recovery) {
+        // Parallel failures are one failed round, never one per transport.
+        recovery.failedRound();
+        if (!this.snapshot.activeConnectionId) {
+          this.applyConnectionEvent({ type: "no_connections" });
+          this.updateSnapshot(toSnapshotConnectionPatch(this.connectionMachineState));
+        }
+        return;
+      }
       const currentActiveConnectionId = this.snapshot.activeConnectionId;
       const activeProbe = currentActiveConnectionId
         ? probeByConnectionId.get(currentActiveConnectionId)
@@ -799,6 +850,7 @@ export class HostRuntimeController {
       }
 
       if (activeProbe?.status === "unavailable") {
+        if (!connectionsToProbe.some((route) => route.id === currentActiveConnectionId)) return;
         const hits =
           (this.connectionConsecutiveUnavailable.get(currentActiveConnectionId) ?? 0) + 1;
         this.connectionConsecutiveUnavailable.set(currentActiveConnectionId, hits);
@@ -813,9 +865,16 @@ export class HostRuntimeController {
               connectionId: nextConnectionId,
               expectedProbeVersion: requestVersion,
             });
+          } else if (this.autoProbe && this.snapshot.connectionStatus === "online") {
+            this.applyConnectionEvent({ type: "connect_failed", message: "Host ping timed out" });
+            this.updateSnapshot(toSnapshotConnectionPatch(this.connectionMachineState));
+            await this.disposePreviousActiveClient();
           }
           this.switchCandidateConnectionId = null;
           this.switchCandidateHitCount = 0;
+        } else {
+          // Confirm a potentially half-open socket on the next tick.
+          this.connectionLastProbedAt.delete(currentActiveConnectionId);
         }
         return;
       }
@@ -952,6 +1011,10 @@ export class HostRuntimeController {
 
   private updateSnapshot(patch: HostRuntimeSnapshotPatch): void {
     const preservedPatch: HostRuntimeSnapshotPatch = { ...patch };
+    if (patch.connectionStatus) {
+      if (patch.connectionStatus === "online") this.finishRecovery();
+      preservedPatch.recoveryPhase = this.recovery?.phase;
+    }
     let hasChanged = this.host.serverId !== this.snapshot.serverId;
     for (const key of Object.keys(patch) as (keyof HostRuntimeSnapshotPatch)[]) {
       const incomingValue = patch[key];
@@ -981,10 +1044,31 @@ export class HostRuntimeController {
       event,
     });
     this.connectionMachineState = nextState;
+    if (this.autoProbe && !this.recovery && this.host.connections.length &&
+        (nextState.tag === "offline" || nextState.tag === "error")) {
+      this.beginRecovery(true);
+      this.restartProbeTimer();
+      this.probeAfterDisconnect();
+    }
     this.logConnectionTransition({
       from: previousState.tag,
       to: nextState.tag,
       event,
+    });
+  }
+
+  private retireProbeCycle(): void {
+    this.probeRequestVersion++;
+    this.probeCycleInFlight = null;
+  }
+
+  private probeAfterDisconnect(): void {
+    const incident = this.recovery;
+    // Invalidate the old ping. Waiting for a slow alternate route here could
+    // delay the first real retry by an entire connection timeout.
+    this.retireProbeCycle();
+    void Promise.resolve().then(() => {
+      if (this.started && incident === this.recovery) void this.runProbeCycleNow();
     });
   }
 
@@ -2151,6 +2235,22 @@ export function useHostRuntimeConnectionStatus(serverId: string): HostRuntimeCon
     () => store.getSnapshot(serverId)?.connectionStatus ?? "connecting",
     () => store.getSnapshot(serverId)?.connectionStatus ?? "connecting",
   );
+}
+
+export function useHostAvailability(serverId: string) {
+  const store = getHostRuntimeStore();
+  const read = () => hostAvailability(store.getSnapshot(serverId));
+  return useSyncExternalStore((notify) => store.subscribe(serverId, notify), read, read);
+}
+
+export function useHostGroupAvailability(hosts: readonly { serverId: string }[]) {
+  const store = getHostRuntimeStore();
+  const read = () => {
+    const states = hosts.map(({ serverId }) => hostAvailability(store.getSnapshot(serverId)));
+    return states.find((state) => state === "online") ??
+      states.find((state) => state !== "offline") ?? "offline";
+  };
+  return useSyncExternalStore((notify) => store.subscribeAll(notify), read, read);
 }
 
 export function useHostRuntimeLastError(serverId: string): string | null {

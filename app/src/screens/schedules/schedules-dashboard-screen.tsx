@@ -25,6 +25,7 @@ import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule-assistant-panel";
+import { useHostGroupAvailability } from "@/runtime/host-runtime";
 import { useAggregatedSchedules } from "@/hooks/use-aggregated-schedules";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { buildHostScheduleCreateRoute, buildHostSchedulesRoute } from "@/utils/host-routes";
@@ -164,6 +165,7 @@ export function SchedulesDashboardScreen() {
     error,
     refreshAll,
   } = useAggregatedSchedules();
+  const availability = useHostGroupAvailability(configuredHosts);
 
   const [selectedStatus, setSelectedStatus] = useState<ScheduleStatus | null>(null);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
@@ -341,6 +343,8 @@ export function SchedulesDashboardScreen() {
                   Connect to a host to see your schedules
                 </Text>
               </>
+            ) : connectedHosts.length === 0 && availability !== "offline" ? (
+              <Text style={styles.emptyTitle}>Connecting to hosts…</Text>
             ) : connectedHosts.length === 0 ? (
               <>
                 <Text style={styles.emptyTitle}>Hosts are offline</Text>
@@ -377,7 +381,11 @@ export function SchedulesDashboardScreen() {
         visible={choosingHost}
         onClose={() => setChoosingHost(false)}
       >
-        {connectedHosts.length === 0 ? <Text style={styles.emptySubtitle}>No hosts online</Text> : null}
+        {connectedHosts.length === 0 && (
+          <Text style={styles.emptySubtitle}>
+            {availability === "offline" ? "No hosts online" : "Connecting to hosts…"}
+          </Text>
+        )}
         {connectedHosts.map(({ serverId, serverLabel }) => (
           <Button
             key={serverId}

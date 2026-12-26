@@ -12,7 +12,7 @@ const navigate = vi.hoisted(() => vi.fn());
 vi.mock("expo-router", () => ({ router: { navigate } }));
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "alpha", label: "Studio.local" }],
-  useHostRuntimeIsConnected: () => true,
+  useHostAvailability: () => "online",
 }));
 vi.mock("@/hooks/use-aggregated-agents", () => ({ useAggregatedAgents: () => ({ agents: [] }) }));
 vi.mock("@/hooks/use-is-local-daemon", () => ({ useIsLocalDaemon: () => false }));

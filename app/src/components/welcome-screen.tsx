@@ -4,6 +4,7 @@ import { useRouter, type Href } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { QrCode, Link2, ClipboardPaste, ExternalLink, Settings } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { hostAvailability } from "@/runtime/host-recovery";
 import type { HostProfile } from "@/types/host-connection";
 import {
   getHostRuntimeStore,
@@ -212,7 +213,7 @@ function SavedHost({ host }: { host: HostProfile }) {
     () => router.push(buildSettingsHostRoute(host.serverId)),
     [host.serverId, router],
   );
-  const connecting = !retryFailed && (!snapshot || snapshot.connectionStatus === "connecting");
+  const connecting = !retryFailed && hostAvailability(snapshot) !== "offline";
   const hasRelay = host.connections.some((c) => c.type === "relay");
   const types = Array.from(
     new Set(host.connections.map((c) => (c.type === "relay" ? "Relay" : "Direct"))),

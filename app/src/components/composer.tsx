@@ -46,8 +46,11 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { Autocomplete } from "@/components/ui/autocomplete";
 import { useAgentAutocomplete } from "@/hooks/use-agent-autocomplete";
+import { availabilityLabel } from "@/runtime/host-recovery";
 import {
   useHostRuntimeClient,
+  useHostAvailability,
+  getHostRuntimeStore,
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
 import {
@@ -161,6 +164,7 @@ function AgentProgress({ serverId, agentId, connected, stopping, showStop, onSto
   const status = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.status);
   const pending = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.pendingPermissions?.length);
   const lastError = useSessionStore((state) => state.sessions[serverId]?.agents.get(agentId)?.lastError);
+  const availability = useHostAvailability(serverId);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (hidden || !connected || status !== "running") return;
@@ -173,7 +177,7 @@ function AgentProgress({ serverId, agentId, connected, stopping, showStop, onSto
   const last = store.agentLastActivity?.get(agentId) ?? agent?.lastActivityAt;
   const age = last ? Math.max(0, Math.floor((now - last.getTime()) / 1000)) : 0;
   let label = "Online · Ready";
-  if (!connected) label = "Offline · Reconnecting…";
+  if (!connected) label = availabilityLabel[availability];
   else if (stopping) label = "Stopping…";
   else if (pending) label = "Waiting for approval";
   else if (status === "error") label = lastError || "Agent stopped with an error";
@@ -183,6 +187,11 @@ function AgentProgress({ serverId, agentId, connected, stopping, showStop, onSto
   return (
     <View style={styles.progressRow}>
       <Text numberOfLines={1} style={styles.progressText} accessibilityLabel={label}>{label}</Text>
+      {availability === "offline" && (
+        <Pressable accessibilityRole="button" onPress={() => void getHostRuntimeStore().retryConnection(serverId)} hitSlop={6}>
+          <Text style={styles.stopLabel}>Retry</Text>
+        </Pressable>
+      )}
       {connected && status === "running" && showStop && !stopping ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Stop current turn" hitSlop={6} onPress={onStop}>
           <Text style={styles.stopLabel}>Stop</Text>

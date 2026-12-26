@@ -385,7 +385,9 @@ function HostIdeas({
             placeholderTextColor={theme.colors.foregroundMuted}
           />
         )}
-        {state.loading && <Text style={styles.meta}>Loading ideas…</Text>}
+        {state.reconnecting ? <Text style={styles.meta}>Reconnecting…</Text> :
+          state.loading && <Text style={styles.meta}>Loading ideas…</Text>}
+        {state.offline && <Button variant="secondary" onPress={() => void state.refresh()}>Retry</Button>}
         {state.issue && <Text style={styles.error}>{state.issue}</Text>}
         {!editor && state.error && <Text style={styles.error}>{state.error}</Text>}
         {!state.issue && !state.loading && !visible.length && (
@@ -407,6 +409,8 @@ function HostIdeas({
           host={host}
           disabled={state.disabled}
           error={state.error ?? state.issue}
+          reconnecting={state.reconnecting}
+          retry={state.offline ? state.refresh : undefined}
           close={() => open(null)}
           save={save}
         />

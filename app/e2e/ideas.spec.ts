@@ -77,3 +77,47 @@ test("capture an idea, schedule it, then pause, resume and remove it", async ({ 
   await page.getByTestId("idea-confirm").click();
   await expect(page.getByText("Review JSON parser", { exact: true })).toHaveCount(0);
 });
+
+test("an interrupted draft survives host retries and can be saved after reconnect", async ({ page }) => {
+  let blocked = false;
+  let failedAttempts = 0;
+  let disconnect: () => Promise<void> = async () => { throw new Error("No test socket"); };
+  await page.routeWebSocket(new RegExp(`:${process.env.E2E_DAEMON_PORT}\\b`), async (ws) => {
+    if (blocked) {
+      failedAttempts++;
+      await ws.close({ code: 1012, reason: "Test outage" });
+      return;
+    }
+    const server = ws.connectToServer();
+    disconnect = async () => {
+      await ws.close({ code: 1012, reason: "Test interruption" });
+      await server.close();
+    };
+  });
+  await gotoAppShell(page);
+  await page.goto("/ideas");
+  await page.getByTestId("idea-new").click();
+  await page.getByTestId("idea-title").fill("Transient outage");
+  const prompt = page.getByTestId("idea-prompt");
+  const save = page.getByTestId("idea-save");
+  await prompt.fill("Keep my instructions");
+  await expect(save).toBeEnabled();
+  blocked = true;
+  await disconnect();
+  await expect(save).toBeDisabled();
+  await expect.poll(() => failedAttempts).toBeGreaterThan(0);
+  await expect(page.getByText(/Host offline/)).toHaveCount(0);
+  await prompt.fill("Keep my  edited instructions");
+  await expect(page.getByText(/Your draft is still here/)).toBeVisible();
+  await expect(page.getByText(/Host offline/)).toHaveCount(0);
+  blocked = false;
+  await expect(save).toBeEnabled();
+  await expect(prompt).toHaveValue("Keep my  edited instructions");
+  await expect(page.getByText(/Your draft is still here/)).toHaveCount(0);
+  await save.click();
+  const item = page.getByText("Transient outage", { exact: true });
+  await expect(item).toBeVisible();
+  await page.getByTestId("idea-delete").click();
+  await page.getByTestId("idea-confirm").click();
+  await expect(item).toHaveCount(0);
+});

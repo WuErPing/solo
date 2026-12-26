@@ -1973,3 +1973,136 @@ it("retries unavailable connections immediately after a user request", async () 
     await controller.stop();
   }
 });
+
+describe("host recovery", () => {
+  function setup() {
+    vi.useFakeTimers();
+    const host = makeSingleConnectionHost("recover");
+    const path = host.connections[0]!.id;
+    const latencies: Record<string, number | Error> = { [path]: 10 };
+    const clients: FakeDaemonClient[] = [];
+    const deps = makeDeps(latencies, clients);
+    const connect = vi.spyOn(deps, "connectToDaemon");
+    const controller = new HostRuntimeController({ host, deps });
+    function drop() {
+      latencies[path] = new Error("no route");
+      clients[0]!.setConnectionState({ status: "disconnected", reason: "transport closed" });
+    }
+    return { controller, connect, clients, drop, restore: () => { latencies[path] = 10; } };
+  }
+
+  it("bypasses old backoff and restores a brief interruption silently", async ({ onTestFinished }) => {
+    const { controller, connect, drop, restore } = setup();
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    await controller.start();
+    await vi.advanceTimersByTimeAsync(65_000);
+    connect.mockClear();
+    drop();
+    expect(controller.getSnapshot()).toMatchObject({ connectionStatus: "error", recoveryPhase: "silent" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    restore();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().recoveryPhase).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(controller.getSnapshot().recoveryPhase).toBeUndefined();
+  });
+
+  it("waits for both the grace period and failed checks, then keeps retrying", async ({ onTestFinished }) => {
+    const { controller, connect, drop, restore } = setup();
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    await controller.start();
+    drop();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(controller.getSnapshot().recoveryPhase).toBe("silent");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.getSnapshot().recoveryPhase).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(connect.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(controller.getSnapshot().recoveryPhase).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.getSnapshot().recoveryPhase).toBe("offline");
+    restore();
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+  });
+
+  it("counts failed rounds across routes, not individual errors or pending probes", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    const host = makeHost();
+    const deps = makeDeps({}, []);
+    const controller = new HostRuntimeController({ host, deps });
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    expect(host.connections.length).toBeGreaterThan(1);
+    const blocked = createDeferred<void>();
+    await controller.start();
+    deps.connectToDaemon = async () => {
+      await blocked.promise;
+      throw new Error("timeout");
+    };
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(controller.getSnapshot().recoveryPhase).toBe("reconnecting");
+    blocked.resolve();
+    await controller.runProbeCycleNow();
+    expect(controller.getSnapshot().recoveryPhase).toBe("reconnecting");
+    await controller.retryConnection();
+    expect(controller.getSnapshot().recoveryPhase).toBe("offline");
+    await controller.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not wait for an old network probe or let its late result replace the new socket", async ({ onTestFinished }) => {
+    const { controller, clients, connect, drop, restore } = setup();
+    const blocked = createDeferred<void>();
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    await controller.start();
+    connect.mockImplementationOnce(async ({ host }) => {
+      await blocked.promise;
+      return { client: makeConnectedProbeClient(10) as unknown as DaemonClient, serverId: host.serverId, hostname: null };
+    });
+    drop();
+    await vi.advanceTimersByTimeAsync(1);
+    restore();
+    controller.ensureConnected();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    const replacement = clients.at(-1);
+    blocked.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.getSnapshot().client).toBe(replacement);
+    expect(replacement?.closeCalls).toBe(0);
+  });
+
+  it("replaces a half-open socket after two actual failed pings on resume", async ({ onTestFinished }) => {
+    const { controller, clients, connect } = setup();
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    await controller.start();
+    const stale = clients[0]!;
+    const ping = vi.spyOn(stale, "ping").mockRejectedValue(new Error("ping timeout"));
+    controller.ensureConnected();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ping).toHaveBeenCalledTimes(1);
+    expect(stale.closeCalls).toBe(0);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(ping).toHaveBeenCalledTimes(2);
+    expect(stale.closeCalls).toBe(1);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().client).not.toBe(stale);
+  });
+
+  it("uses a working alternate immediately after losing the active socket", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    const host = makeHost();
+    const clients: FakeDaemonClient[] = [];
+    const routes: Record<string, number | Error> = { "direct:lan:6767": 8, "relay:relay.solo.sh:443": 40 };
+    const controller = new HostRuntimeController({ host, deps: makeDeps(routes, clients) });
+    onTestFinished(async () => { await controller.stop(); vi.useRealTimers(); });
+    await controller.start();
+    routes["direct:lan:6767"] = new Error("no lan");
+    clients[0]!.setConnectionState({ status: "disconnected", reason: "network changed" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.getSnapshot()).toMatchObject({ connectionStatus: "online", activeConnectionId: "relay:relay.solo.sh:443" });
+  });
+});

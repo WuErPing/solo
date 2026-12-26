@@ -238,6 +238,7 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => mockClient,
   useHostRuntimeIsConnected: () => true,
+  useHostAvailability: () => "online",
   useHostRuntimeAgentDirectoryStatus: () => agentDirectoryStatusMock(),
 }));
 

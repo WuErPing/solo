@@ -15,6 +15,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "a", label: "Local" }],
   useHostRuntimeClient: () => client,
   useHostRuntimeIsConnected: () => connection.connected,
+  useHostAvailability: () => connection.connected ? "online" : "offline",
 }));
 vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => connection.visible }));
 vi.mock("expo-router", () => ({ router: { replace: vi.fn() } }));

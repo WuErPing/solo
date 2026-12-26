@@ -34,6 +34,7 @@ export function UsageDashboardScreen() {
     refreshAll({ forceRefresh: true });
   }, [refreshAll]);
 
+  const recovering = configuredHosts.some((host) => !host.isConnected && host.availability !== "offline");
   const hasSnapshots = groups.some((group) => group.snapshots.length > 0);
   const hasProviderErrors = groups.some((group) => Object.keys(group.errors).length > 0);
 
@@ -88,12 +89,15 @@ export function UsageDashboardScreen() {
                   Add a host to see usage dashboards
                 </Text>
               </>
+            ) : recovering && configuredHosts.every((host) => !host.isConnected) ? (
+              <Text style={styles.emptyTitle}>Connecting to hosts…</Text>
             ) : configuredHosts.every((host) => !host.isConnected) ? (
               <>
                 <Text style={styles.emptyTitle}>Hosts are offline</Text>
                 <Text style={styles.emptySubtitle}>
-                  Connect to a host to see usage dashboards
+                  Solo will keep trying to reconnect.
                 </Text>
+                <Button onPress={handleRefresh}>Retry</Button>
               </>
             ) : (
               <>

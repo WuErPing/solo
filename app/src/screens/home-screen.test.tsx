@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { HomeScreen } from "./home-screen";
 
 const state = vi.hoisted(() => ({
+  phase: "offline",
   navigate: vi.fn(),
   closeDrawer: vi.fn(),
   retryConnection: vi.fn(async () => {}),
@@ -20,7 +21,7 @@ vi.mock("@/stores/panel-store", () => ({
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => state.hosts,
   getHostRuntimeStore: () => state,
-  useHostRuntimeConnectionStatus: (id: string) => (id === "alpha" ? "online" : "offline"),
+  useHostAvailability: (id: string) => (id === "alpha" ? "online" : state.phase),
 }));
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
   useLastNavigationWorkspaceRouteSelection: () => ({ serverId: "alpha", workspaceId: "src" }),
@@ -81,6 +82,7 @@ vi.mock("lucide-react-native", () =>
 );
 
 afterEach(() => {
+  state.phase = "offline";
   cleanup();
   state.navigate.mockClear();
   state.closeDrawer.mockClear();
@@ -112,6 +114,20 @@ it("links to the saved workspace and the cross-host tools without probing the ne
     expect(state.navigate).toHaveBeenLastCalledWith(path);
   }
   expect(state.closeDrawer).toHaveBeenCalledTimes(6);
+});
+
+it("keeps brief outages quiet and only offers retry after confirmation", () => {
+  state.phase = "silent";
+  const { rerender } = render(<HomeScreen />);
+  expect(screen.queryByText(/Offline|Reconnecting|Retry/)).toBeNull();
+  state.phase = "reconnecting";
+  rerender(<HomeScreen key={state.phase} />);
+  expect(screen.getByText("Reconnecting…")).toBeTruthy();
+  expect(screen.queryByText("Retry")).toBeNull();
+  state.phase = "offline";
+  rerender(<HomeScreen key={state.phase} />);
+  expect(screen.getByText("Offline")).toBeTruthy();
+  expect(screen.getByText("Retry")).toBeTruthy();
 });
 
 it("offers retry only on the disconnected host", async () => {

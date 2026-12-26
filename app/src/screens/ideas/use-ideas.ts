@@ -1,9 +1,10 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { IdeasAction } from "./idea-model";
 
 export function useIdeas(serverId: string, focused: boolean) {
+  const availability = useHostAvailability(serverId);
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = client?.getLastServerInfoMessage()?.capabilities?.ideas;
@@ -51,14 +52,15 @@ export function useIdeas(serverId: string, focused: boolean) {
       busy.current = false;
     }
   }
-  const issue = !connected
-    ? "Host offline. Reconnect to manage ideas."
-    : !supported
-      ? "Update Solo on this host to use Ideas."
-      : query.error?.message;
+  const offline = availability === "offline";
+  const issue = connected
+    ? supported ? query.error?.message : "Update Solo on this host to use Ideas."
+    : offline ? "Host offline. Retrying automatically." : undefined;
   return {
     items: query.data ?? [],
-    loading: query.isLoading,
+    loading: query.isLoading || (!connected && !offline && !query.data),
+    reconnecting: availability === "reconnecting",
+    offline,
     issue,
     disabled: !enabled || mutation.isPending,
     saving: mutation.isPending,
@@ -67,6 +69,6 @@ export function useIdeas(serverId: string, focused: boolean) {
     reset: () => {
       if (!busy.current) mutation.reset();
     },
-    refresh: query.refetch,
+    refresh: () => connected ? query.refetch() : getHostRuntimeStore().retryConnection(serverId),
   };
 }

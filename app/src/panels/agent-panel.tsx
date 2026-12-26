@@ -13,7 +13,7 @@ import { Composer } from "@/components/composer";
 import { FileDropZone } from "@/components/file-drop-zone";
 import type { ImageAttachment } from "@/components/message-input";
 import { getProviderIcon } from "@/components/provider-icons";
-import { ToastViewport, useToastHost } from "@/components/toast-host";
+import type { HostAvailability } from "@/runtime/host-recovery";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePanelStore } from "@/stores/panel-store";
 import { isNative } from "@/constants/platform";
@@ -32,9 +32,8 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import type { PanelDescriptor, PanelRegistration } from "@/panels/panel-registry";
 import {
-  type HostRuntimeConnectionStatus,
   useHostRuntimeClient,
-  useHostRuntimeConnectionStatus,
+  useHostAvailability,
   useHostRuntimeIsConnected,
   useHostRuntimeLastError,
   useHosts,
@@ -366,7 +365,7 @@ function AgentPanelContent({
   const runtimeServerId = resolvedServerId ?? "";
   const runtimeClient = useHostRuntimeClient(runtimeServerId);
   const runtimeIsConnected = useHostRuntimeIsConnected(runtimeServerId);
-  const runtimeConnectionStatus = useHostRuntimeConnectionStatus(runtimeServerId);
+  const runtimeConnectionStatus = useHostAvailability(runtimeServerId);
   const runtimeLastError = useHostRuntimeLastError(runtimeServerId);
 
   const connectionServerId = resolvedServerId ?? null;
@@ -375,7 +374,7 @@ function AgentPanelContent({
     : null;
   const serverLabel = daemon?.label ?? connectionServerId ?? "Selected host";
   const isUnknownDaemon = Boolean(connectionServerId && !daemon);
-  const connectionStatus: HostRuntimeConnectionStatus =
+  const connectionStatus: HostAvailability =
     isUnknownDaemon && runtimeConnectionStatus === "connecting"
       ? "offline"
       : runtimeConnectionStatus;
@@ -399,7 +398,6 @@ function AgentPanelContent({
       isPaneFocused={isPaneFocused}
       client={runtimeClient}
       isConnected={runtimeIsConnected}
-      connectionStatus={connectionStatus}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
     />
   );
@@ -411,7 +409,6 @@ function AgentPanelBody({
   isPaneFocused,
   client,
   isConnected,
-  connectionStatus,
   onOpenWorkspaceFile,
 }: {
   serverId: string;
@@ -419,7 +416,6 @@ function AgentPanelBody({
   isPaneFocused: boolean;
   client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
   isConnected: boolean;
-  connectionStatus: HostRuntimeConnectionStatus;
   onOpenWorkspaceFile?: (input: { filePath: string }) => void;
 }) {
   const { isArchivingAgent: _isArchivingAgent } = useArchiveAgent();
@@ -569,7 +565,6 @@ function AgentPanelBody({
       isPaneFocused={isPaneFocused}
       client={client}
       isConnected={isConnected}
-      connectionStatus={connectionStatus}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
     />
   );
@@ -581,7 +576,6 @@ function ChatAgentContent({
   isPaneFocused,
   client,
   isConnected,
-  connectionStatus,
   onOpenWorkspaceFile,
 }: {
   serverId: string;
@@ -589,16 +583,13 @@ function ChatAgentContent({
   isPaneFocused: boolean;
   client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
   isConnected: boolean;
-  connectionStatus: HostRuntimeConnectionStatus;
   onOpenWorkspaceFile?: (input: { filePath: string }) => void;
 }) {
-  const panelToast = useToastHost();
   const { isArchivingAgent } = useArchiveAgent();
   const streamViewRef = useRef<AgentStreamViewHandle>(null);
   const addImagesRef = useRef<((images: ImageAttachment[]) => void) | null>(null);
   const clearOnAgentBlurRef = useRef<() => void>(() => {});
   const wasPaneFocusedRef = useRef(isPaneFocused);
-  const reconnectToastArmedRef = useRef(false);
   const initAttemptTokenRef = useRef(0);
   const routeBottomAnchorRequestRef = useRef<{
     routeKey: string;
@@ -708,23 +699,6 @@ function ChatAgentContent({
     },
     [agentId, ensureAgentIsInitialized, handleHistorySyncFailure],
   );
-
-  useEffect(() => {
-    if (connectionStatus === "online") {
-      reconnectToastArmedRef.current = false;
-      return;
-    }
-    if (connectionStatus === "idle") {
-      return;
-    }
-    if (!reconnectToastArmedRef.current) {
-      reconnectToastArmedRef.current = true;
-      panelToast.api.show("Reconnecting...", {
-        durationMs: 2200,
-        testID: "agent-reconnecting-toast",
-      });
-    }
-  }, [connectionStatus, panelToast.api]);
 
   useEffect(() => {
     if (!isPaneFocused || !agentId || !isConnected || !hasSession) {
@@ -1006,11 +980,6 @@ function ChatAgentContent({
             </View>
           ) : null}
 
-          <ToastViewport
-            toast={panelToast.toast}
-            onDismiss={panelToast.dismiss}
-            placement="panel"
-          />
         </View>
       </FileDropZone>
 
@@ -1417,7 +1386,7 @@ function AgentSessionUnavailableState({
   isUnknownDaemon = false,
 }: {
   serverLabel: string;
-  connectionStatus: HostRuntimeConnectionStatus;
+  connectionStatus: HostAvailability;
   lastError: string | null;
   isUnknownDaemon?: boolean;
 }) {
@@ -1436,7 +1405,7 @@ function AgentSessionUnavailableState({
     );
   }
 
-  const isConnecting = connectionStatus === "connecting";
+  const isConnecting = connectionStatus !== "offline" && connectionStatus !== "online";
   const isPreparingSession = connectionStatus === "online";
 
   return (
@@ -1458,7 +1427,7 @@ function AgentSessionUnavailableState({
           </>
         ) : (
           <>
-            <Text style={styles.offlineTitle}>Reconnecting to {serverLabel}...</Text>
+            <Text style={styles.offlineTitle}>{serverLabel} is offline</Text>
             <Text style={styles.offlineDescription}>
               We will show this agent again as soon as the host is reachable.
             </Text>

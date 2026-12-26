@@ -179,7 +179,15 @@ function useIdeaDraft(item?: Idea) {
   return { draft, valid, change };
 }
 
+function ConnectionNotice({ reconnecting, retry }: { reconnecting: boolean; retry?: () => void }) {
+  if (retry) return <Button variant="secondary" onPress={retry}>Retry connection</Button>;
+  if (reconnecting) return <Text style={styles.meta}>Reconnecting… Your draft is still here.</Text>;
+  return null;
+}
+
 export function IdeaEditor({
+  reconnecting,
+  retry,
   editor,
   conflict,
   saving,
@@ -191,6 +199,8 @@ export function IdeaEditor({
   save,
 }: {
   editor: Editor;
+  reconnecting: boolean;
+  retry?: () => void;
   conflict: boolean;
   saving: boolean;
   serverId: string;
@@ -288,6 +298,7 @@ export function IdeaEditor({
             </Text>
           )}
           {warning || error ? <Text style={styles.error}>{warning || error}</Text> : null}
+          <ConnectionNotice reconnecting={reconnecting} retry={retry} />
           {conflict ? (
             <View style={styles.stack}>
               <Text style={styles.error}>

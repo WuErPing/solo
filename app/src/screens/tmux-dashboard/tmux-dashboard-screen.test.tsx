@@ -252,6 +252,7 @@ vi.mock("@/hooks/use-tmux-delete-command-history", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => configured,
+  useHostGroupAvailability: () => online ? "online" : "offline",
   getHostRuntimeStore: () => ({ retryConnection: mockRetry }),
 }));
 

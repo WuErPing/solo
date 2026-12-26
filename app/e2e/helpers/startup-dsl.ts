@@ -147,7 +147,9 @@ class StartupAssertions {
   async expectsSavedHostStatus(input: { label: string }): Promise<this> {
     const card = this.page.getByTestId(/^home-card-/).filter({ hasText: input.label });
     await expect(card).toContainText("Direct");
-    await expect(card).toContainText("Offline", { timeout: 15_000 });
+    await expect(card).toContainText("Reconnecting", { timeout: 8_000 });
+    await expect(card.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(card).toContainText("Offline", { timeout: 20_000 });
     await card.getByRole("button", { name: "Retry" }).click();
     await expect(card).toContainText("Offline", { timeout: 15_000 });
     return this;
