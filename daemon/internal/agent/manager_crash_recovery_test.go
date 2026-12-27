@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WuErPing/solo/protocol"
@@ -50,7 +51,7 @@ func (s *crashingAgentSession) Run(_ context.Context, text string, _ []protocol.
 	}
 	return &AgentRunResult{SessionID: "crash-session", FinalText: "recovered: " + text}, nil
 }
-func (s *crashingAgentSession) StartTurn(ctx context.Context, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment) (<-chan AgentStreamEvent, error) {
+func (s *crashingAgentSession) StartTurn(_ context.Context, _ string, _ []protocol.ImageAttachment, _ []protocol.AgentAttachment) (<-chan AgentStreamEvent, error) {
 	ch := make(chan AgentStreamEvent)
 	close(ch)
 	return ch, nil
@@ -229,4 +230,30 @@ func TestCrashRecovery_SkippedWhenUserTurnStarted(t *testing.T) {
 	if status := ag.ToSnapshot().Status; status != protocol.AgentIdle {
 		t.Fatalf("final status = %q, want idle", status)
 	}
+}
+
+func TestCancelDuringCrashBackoff(t *testing.T) {
+	client := &crashingAgentClient{crashCount: 1}
+	manager := newCrashTestManager(t, client)
+	manager.crashRecoveryDelay = 100 * time.Millisecond
+	ag, err := manager.CreateAgent(t.Context(), &protocol.AgentSessionConfig{Provider: "crashing", Cwd: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.DeleteAgent(ag.ID)
+	synctest.Test(t, func(t *testing.T) {
+		updates := subscribeStatuses(t, manager, ag.ID)
+		if err := manager.SendAgentMessage(t.Context(), ag.ID, "stop before retry", nil, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		awaitStatus(t, updates, protocol.AgentError, 2*time.Second)
+		if err := manager.CancelAgentRun(t.Context(), ag.ID); err != nil {
+			t.Fatal(err)
+		}
+		<-time.After(2 * manager.crashRecoveryDelay)
+		synctest.Wait()
+		if calls := client.session.runCalls.Load(); calls != 1 {
+			t.Fatalf("canceled turn ran %d times", calls)
+		}
+	})
 }

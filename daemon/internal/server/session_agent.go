@@ -581,33 +581,12 @@ func (s *Session) handleAgentPermissionResponse(m *protocol.AgentPermissionRespo
 }
 
 func (s *Session) handleSetAgentMode(m *protocol.SetAgentModeRequest) {
-	ag := s.agentMgr.GetAgent(m.AgentID)
-	if ag == nil {
-		s.sendRPCError(m.RequestID, "set_agent_mode_request", "agent not found or no session", nil)
-		return
-	}
-	sess := ag.GetSession()
-	if sess == nil {
-		s.sendRPCError(m.RequestID, "set_agent_mode_request", "agent not found or no session", nil)
-		return
-	}
-	if err := sess.SetMode(m.ModeID); err != nil {
+	err := s.agentMgr.UpdateSettings(m.AgentID, func(session agent.AgentSession) error {
+		return session.SetMode(m.ModeID)
+	})
+	if err != nil {
 		s.sendRPCError(m.RequestID, "set_agent_mode_request", err.Error(), nil)
 		return
-	}
-	// Update agent state and broadcast to all clients
-	ag.CurrentModeID = &m.ModeID
-	ag.TouchUpdatedAt()
-	agentUpdateMsg := protocol.NewSessionMessage(&protocol.AgentUpdateMessage{
-		Type: "agent_update",
-		Payload: protocol.AgentUpdatePayload{
-			Kind:    "upsert",
-			Agent:   snapshotPtr(ag.ToSnapshot()),
-			Project: s.projectPlacementForAgent(ag),
-		},
-	})
-	if s.broadcast != nil {
-		s.broadcast(agentUpdateMsg)
 	}
 	s.sendMessage(protocol.NewSessionMessage(&protocol.SetAgentModeResponse{
 		Type: "set_agent_mode_response",
@@ -620,21 +599,14 @@ func (s *Session) handleSetAgentMode(m *protocol.SetAgentModeRequest) {
 }
 
 func (s *Session) handleSetAgentModel(m *protocol.SetAgentModelRequest) {
-	ag := s.agentMgr.GetAgent(m.AgentID)
-	if ag == nil {
-		s.sendRPCError(m.RequestID, "set_agent_model_request", "agent not found or no session", nil)
-		return
-	}
-	sess := ag.GetSession()
-	if sess == nil {
-		s.sendRPCError(m.RequestID, "set_agent_model_request", "agent not found or no session", nil)
-		return
-	}
 	modelID := ""
 	if m.ModelID != nil {
 		modelID = *m.ModelID
 	}
-	if err := sess.SetModel(modelID); err != nil {
+	err := s.agentMgr.UpdateSettings(m.AgentID, func(session agent.AgentSession) error {
+		return session.SetModel(modelID)
+	})
+	if err != nil {
 		s.sendRPCError(m.RequestID, "set_agent_model_request", err.Error(), nil)
 		return
 	}
@@ -1032,21 +1004,14 @@ func (s *Session) handleFetchAgentHistory(m *protocol.FetchAgentHistoryRequest) 
 }
 
 func (s *Session) handleSetAgentThinking(m *protocol.SetAgentThinkingRequest) {
-	ag := s.agentMgr.GetAgent(m.AgentID)
-	if ag == nil {
-		s.sendRPCError(m.RequestID, m.MsgType(), "agent not found or no session", nil)
-		return
-	}
-	sess := ag.GetSession()
-	if sess == nil {
-		s.sendRPCError(m.RequestID, m.MsgType(), "agent not found or no session", nil)
-		return
-	}
 	optionID := ""
 	if m.ThinkingOptionID != nil {
 		optionID = *m.ThinkingOptionID
 	}
-	if err := sess.SetThinkingOption(optionID); err != nil {
+	err := s.agentMgr.UpdateSettings(m.AgentID, func(session agent.AgentSession) error {
+		return session.SetThinkingOption(optionID)
+	})
+	if err != nil {
 		s.sendRPCError(m.RequestID, m.MsgType(), err.Error(), nil)
 		return
 	}

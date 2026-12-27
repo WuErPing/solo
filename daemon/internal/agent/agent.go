@@ -2,6 +2,8 @@
 package agent
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -54,10 +56,12 @@ type ManagedAgent struct {
 	// turnSeq is incremented on every turn start. A delayed crash-recovery
 	// retry compares against the captured seq so it never fires after a newer
 	// turn has begun.
-	turnSeq     uint64
-	runDone     chan struct{} // closed when the provider has released its turn guard
-	submitMu    sync.Mutex    // serialize admission and turn finalization
-	interrupted bool          // guarded by submitMu
+	turnSeq          uint64
+	settingsRevision uint64             // guarded by mu, invalidates stale metadata reads
+	runDone          chan struct{}      // closed when the provider has released its turn guard
+	submitMu         sync.Mutex         // serialize admission and turn finalization
+	interrupted      bool               // guarded by submitMu
+	cancelRun        context.CancelFunc // published before launching Run, guarded by submitMu
 
 	// crashRetryUsed is true once the single automatic crash-recovery retry
 	// has been consumed for the current turn generation. Reset when a new
@@ -190,6 +194,32 @@ func (a *ManagedAgent) ClearAttentionUnlessPermission() bool {
 	a.Attention = AttentionState{}
 	a.UpdatedAt = time.Now()
 	return true
+}
+
+// Some providers publish a terminal event before releasing the previous
+// process and turn guard. The caller holds submitMu through admission.
+func (a *ManagedAgent) waitForPreviousTurn(ctx context.Context) error {
+	if a.runDone == nil {
+		return nil
+	}
+	select {
+	case <-a.runDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(2 * time.Second):
+		return errors.New("previous agent turn is still closing")
+	}
+}
+
+// stopTurn is called under submitMu. Interrupt alone cannot stop a goroutine
+// that has been admitted but has not installed its provider cancel function.
+func (a *ManagedAgent) stopTurn() {
+	a.interrupted = true
+	if a.cancelRun != nil {
+		a.cancelRun()
+		a.cancelRun = nil
+	}
 }
 
 // TouchUpdatedAt updates the UpdatedAt timestamp.

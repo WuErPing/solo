@@ -27,7 +27,11 @@ Web and Android use local AsyncStorage records keyed by host, agent and message.
 
 The daemon waits up to two seconds for the previous provider invocation to return after a terminal event. A turn sequence guards delayed cleanup, watchdogs and crash recovery. Stale terminal events keep their history boundary but cannot finish a newer turn. The app ignores older status snapshots and prevents canceled or unsuccessful turns from advancing the queue.
 
-An interrupt acknowledgement confirms the provider received a stop request. The UI waits for the resulting state and lets the user retry on rejection or timeout. Running agents show recent activity and indicate a quiet period after one minute. A quiet period can occur during a long tool call. See [agent stall detection](agent-stall-detection.md) for daemon intervention.
+The daemon registers cancellation before handing an accepted turn to the provider. A successful Stop also cancels a pending crash retry. Stopping, deleting or archiving the agent before Kimi Code starts prevents that scheduled invocation. A stop cannot undo work already performed by a running process. The UI waits for the resulting state and lets the user retry on rejection or timeout. Running agents show recent activity and indicate a quiet period after one minute. A quiet period can occur during a long tool call. See [agent stall detection](agent-stall-detection.md) for daemon intervention.
+
+When several ordinary schedules are due together, the executor checks each slot again immediately before dispatch. Pausing, deleting or rescheduling a waiting job invalidates the old slot. If a plan changes during execution, the result stays attributed to the original slot and the new plan keeps its next start time. [Ideas](../product/ideas.md) performs its own version and quota checks.
+
+Each session keeps one inbound processor across socket reconnects. The last socket leaving starts the grace timer. A reconnect cancels that timer and queues the backlog before live messages. An earlier timer or a slow writer finishing cleanup cannot expire a later connection. Terminal output subscriptions are released on unsubscribe or session cleanup.
 
 Interactive sends, cancels, resumes and tmux writes require a connected transport. The socket writer publishes queue entries and wakeups under the same lock so an empty wakeup cannot prematurely terminate the writer. [Tmux pane input](tmux-pane-content-loading.md#132-send-once-and-reconcile-the-result) has separate delivery semantics.
 

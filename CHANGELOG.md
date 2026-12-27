@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Idea run history** — See what ran and the outcome of each attempt, including elapsed time, errors and retained output. Reports use the same agent turn. A missing result is now explicit, including on older runs.
+
 - **Host reconnection** — Retry immediately after a disconnect or network change. Brief interruptions stay quiet. Show the offline warning only after 15 seconds and three failed checks.
 - **Ideas and task queue** — Save instructions on a host, schedule a single or recurring run, and review its result on Web or Android. Edit the title or instructions before the next run while keeping the schedule and history. Solo checks Kimi and Codex usage before starting a task. See [Ideas](docs/product/ideas.md).
 
@@ -17,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Android and daemon** — Separate approval, error and completion channels, a local test alert and opt-in completion previews per device. Reconnect each updated host to apply the preference.
 
 ### Changed
+
+- **Kimi scheduling** — Ideas and new scheduled agents prefer Kimi Code ACP. Queued Ideas use the host's model and thinking settings with Ask When Needed permissions. A blocked or interrupted turn ends without a second submission to the legacy CLI.
 
 - **Web and Android** — Inbox loads 30 rows at a time. Ideas renders visible rows on demand. Tasks and usage keep the last successful result during refresh and offer a retry after failure. Recent now has a visible archive action with confirmation.
 - **Projects and settings** — Keep edits on the selected host across a disconnect. Protect form input while saving, and ignore results from a dismissed picker.

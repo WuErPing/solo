@@ -241,10 +241,14 @@ func (m *AgentManager) Initialize(_ context.Context) error {
 
 // prepareAgent initializes a session privately, before other clients can send to it.
 func (m *AgentManager) prepareAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
+	return m.prepareWithClient(ctx, config, labels, m.registry.Get)
+}
+
+func (m *AgentManager) prepareWithClient(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string, resolve func(string) (AgentClient, error)) (*ManagedAgent, error) {
 	agentID := uuid.New().String()
 	provider := config.Provider
 
-	client, err := m.registry.Get(provider)
+	client, err := resolve(provider)
 	if err != nil {
 		return nil, fmt.Errorf("provider %s not available: %w", provider, err)
 	}
@@ -293,7 +297,19 @@ func (m *AgentManager) publishAgent(agent *ManagedAgent) {
 
 // CreateAgent creates an idle agent without an initial turn.
 func (m *AgentManager) CreateAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
-	agent, err := m.prepareAgent(ctx, config, labels)
+	return m.publishIdleAgent(m.prepareAgent(ctx, config, labels))
+}
+
+// CreateScheduledAgent explicitly selects a single-use transport. Client-supplied
+// labels on interactive agents must never opt them into unattended execution.
+func (m *AgentManager) CreateScheduledAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
+	if !m.registry.Enabled(config.Provider) {
+		return nil, fmt.Errorf("provider %s disabled", config.Provider)
+	}
+	return m.publishIdleAgent(m.prepareWithClient(ctx, config, labels, m.registry.GetScheduled))
+}
+
+func (m *AgentManager) publishIdleAgent(agent *ManagedAgent, err error) (*ManagedAgent, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -493,6 +509,7 @@ func (m *AgentManager) DeleteAgent(agentID string) error {
 	defer agent.submitMu.Unlock()
 
 	m.stallMonitor.UnregisterAgent(agentID)
+	agent.stopTurn()
 
 	var closeErr error
 	if sess := agent.GetSession(); sess != nil {
@@ -523,6 +540,7 @@ func (m *AgentManager) ArchiveAgent(agentID string) error {
 	defer agent.submitMu.Unlock()
 
 	m.stallMonitor.UnregisterAgent(agentID)
+	agent.stopTurn()
 
 	var closeErr error
 	if sess := agent.GetSession(); sess != nil {
@@ -611,6 +629,37 @@ func (m *AgentManager) RestoreArchivedAgent(ctx context.Context, agentID string)
 	return ag, nil
 }
 
+// UpdateSettings serializes provider changes with admission and removal.
+// Publish a fresh snapshot without changing data held by previous readers.
+func (m *AgentManager) UpdateSettings(agentID string, apply func(AgentSession) error) error {
+	ag, err := m.lockAgent(agentID)
+	if err != nil {
+		return err
+	}
+	defer ag.submitMu.Unlock()
+	session := ag.GetSession()
+	if session == nil {
+		return fmt.Errorf("agent %s has no active session", agentID)
+	}
+	if err := apply(session); err != nil {
+		return err
+	}
+	info, infoErr := session.GetRuntimeInfo(context.Background())
+	mode, modeErr := session.GetCurrentMode(context.Background())
+	ag.mu.Lock()
+	ag.settingsRevision++
+	if infoErr == nil && info != nil {
+		ag.RuntimeInfo = info
+	}
+	if modeErr == nil {
+		ag.CurrentModeID = mode
+	}
+	ag.UpdatedAt = time.Now()
+	ag.mu.Unlock()
+	m.emitState(ag)
+	return nil
+}
+
 // CancelAgentRun interrupts the currently running turn.
 func (m *AgentManager) CancelAgentRun(ctx context.Context, agentID string) error {
 	agent, err := m.lockAgent(agentID)
@@ -625,7 +674,7 @@ func (m *AgentManager) CancelAgentRun(ctx context.Context, agentID string) error
 	if err := sess.Interrupt(ctx); err != nil {
 		return err
 	}
-	agent.interrupted = true
+	agent.stopTurn()
 	return nil
 }
 
@@ -668,7 +717,7 @@ func (m *AgentManager) AdmitMessage(ctx context.Context, agentID string, text st
 	return m.startTurn(ctx, agent, text, images, attachments, messageID, false, receipt, onAccepted, nil)
 }
 
-type scheduledResult struct {
+type turnResult struct {
 	text string
 	err  error
 }
@@ -685,7 +734,7 @@ func (m *AgentManager) RunScheduledTurn(ctx context.Context, agentID, prompt str
 		ag.submitMu.Unlock()
 		return "", fmt.Errorf("provider %s disabled", ag.Provider)
 	}
-	completion := make(chan scheduledResult, 1)
+	completion := make(chan turnResult, 1)
 	err = m.startTurn(ctx, ag, prompt, nil, nil, "", false, nil, nil, completion)
 	ag.submitMu.Unlock()
 	if err != nil {
@@ -708,22 +757,14 @@ func (m *AgentManager) RunScheduledTurn(ctx context.Context, agentID, prompt str
 // startTurn marks the agent running and executes one turn in the background.
 // isCrashRecovery indicates an automatic retry after a provider crash; such
 // turns inherit the exhausted retry budget so at most one retry happens.
-func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func(), completion chan<- scheduledResult) error {
+func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func(), completion chan<- turnResult) error {
 	session := agent.GetSession()
 	if session == nil {
 		return fmt.Errorf("agent %s has no active session", agent.ID)
 	}
 
-	// Some providers publish a terminal event before Run releases its
-	// process and turn guard. Wait for that boundary before admitting more work.
-	if agent.runDone != nil {
-		select {
-		case <-agent.runDone:
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-			return fmt.Errorf("previous agent turn is still closing")
-		}
+	if err := agent.waitForPreviousTurn(ctx); err != nil {
+		return err
 	}
 	seq, ok := agent.tryStartTurn(isCrashRecovery)
 	if !ok {
@@ -748,118 +789,131 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 
 	m.stallMonitor.RegisterAgent(agent.ID)
 
-	// Run in background
+	// Publish cancellation before releasing submitMu, even if the worker
+	// has not yet reached the provider's own interrupt registration.
+	runCtx, cancel := context.WithCancel(ctx)
+	agent.cancelRun = cancel
 	done := make(chan struct{})
 	agent.runDone = done
 	go func() {
-		var outcome scheduledResult
+		defer cancel()
+		var outcome turnResult
 		if completion != nil {
 			defer func() { completion <- outcome }()
 		}
-		defer func() {
-			if r := recover(); r != nil {
-				agent.submitMu.Lock()
-				defer agent.submitMu.Unlock()
-				if !agent.ownsTurn(seq) {
-					return
-				}
-				m.stallMonitor.UnregisterAgent(agent.ID)
-				outcome.err = fmt.Errorf("agent run panic: %v", r)
-				m.logger.Error("agent run panic recovered, setting error state",
-					"agentId", agent.ID, "panic", r)
-				agent.SetError(fmt.Sprintf("internal panic: %v", r))
-				if err := m.storage.ApplySnapshot(agent); err != nil {
-					m.logger.Warn("failed to persist agent panic state", "agentId", agent.ID, "error", err)
-				}
-				m.emitState(agent)
-			}
-		}()
-		watchdog := time.AfterFunc(time.Duration(maxAgentRunDuration.Load()), func() {
-			agent.submitMu.Lock()
-			defer agent.submitMu.Unlock()
-			if !agent.ownsTurn(seq) || agent.GetLifecycle() != protocol.AgentRunning {
-				return
-			}
-			m.logger.Warn("agent run watchdog fired, interrupting",
-				"agentId", agent.ID, "maxDuration", time.Duration(maxAgentRunDuration.Load()))
-			if err := session.Interrupt(context.Background()); err != nil {
-				m.logger.Warn("watchdog interrupt failed", "agentId", agent.ID, "error", err)
-			}
-		})
-		defer watchdog.Stop()
+		defer m.recoverTurnPanic(agent, seq, &outcome)
+
 		result, err := func() (*AgentRunResult, error) {
 			defer close(done)
-			return session.Run(ctx, text, images, attachments, messageID)
-		}()
-		watchdog.Stop()
-		if completion != nil {
-			outcome.err = err
-			if result != nil {
-				outcome.text = result.FinalText
-				if result.Canceled {
-					outcome.err = context.Canceled
-				}
+			if err := runCtx.Err(); err != nil {
+				return nil, err
 			}
+			watchdog := m.turnWatchdog(agent, session, seq)
+			defer watchdog.Stop()
+			return session.Run(runCtx, text, images, attachments, messageID)
+		}()
+		if result != nil {
+			outcome.text = result.FinalText
+		}
+		outcome.err = err
+		if result != nil && result.Canceled {
+			outcome.err = context.Canceled
+		}
+		// An interactive provider may return final text after its terminal
+		// event, even when the caller has stopped waiting. For scheduled
+		// runs, a canceled context always overrides a partial result.
+		if stopErr := runCtx.Err(); completion != nil && stopErr != nil {
+			outcome.err = stopErr
 		}
 		if !agent.ownsTurn(seq) {
 			return
 		}
 		m.refreshTurnMetadata(ctx, agent, session, seq)
-		// A terminal event can unlock the next turn while Run is unwinding.
-		// Recheck after metadata I/O and serialize finalization with admission.
+		// A terminal event can admit the next turn while Run is unwinding.
 		agent.submitMu.Lock()
 		defer agent.submitMu.Unlock()
 		if !agent.ownsTurn(seq) {
 			return
 		}
+		agent.cancelRun = nil
 		m.stallMonitor.UnregisterAgent(agent.ID)
-		// Some providers report cancellation as a successful Run with a
-		// canceled result. Never publish a completion for that outcome.
-		if (result != nil && result.Canceled) || errors.Is(err, context.Canceled) || agent.interrupted {
+		if agent.interrupted {
 			outcome.err = context.Canceled
-			if agent.GetLifecycle() == protocol.AgentRunning {
-				agent.SetLifecycle(protocol.AgentIdle)
-				if err := m.storage.ApplySnapshot(agent); err != nil {
-					m.logger.Warn("failed to persist agent canceled state", "agentId", agent.ID, "error", err)
-				}
-				m.emitState(agent)
-			}
+		}
+		// A scheduled prompt may already have caused external side effects.
+		if completion == nil && errors.Is(outcome.err, ErrProviderCrashed) && agent.claimCrashRetry() {
+			m.handleProviderCrash(ctx, agent, seq, text, images, attachments, messageID, outcome.err)
 			return
 		}
-		if err != nil {
-			// Provider crash: notify the app via the error state, then retry the
-			// turn once after a short backoff.
-			if completion == nil && errors.Is(err, ErrProviderCrashed) && agent.claimCrashRetry() {
-				m.handleProviderCrash(ctx, agent, seq, text, images, attachments, messageID, err)
-				return
-			}
-			// If the event stream path already applied a terminal state (idle or
-			// error), don't overwrite it. This prevents the Run-return path from
-			// racing with applyTerminalStreamState.
-			if agent.GetLifecycle() == protocol.AgentRunning {
-				agent.SetError(err.Error())
-				if err := m.storage.ApplySnapshot(agent); err != nil {
-					m.logger.Warn("failed to persist agent error state", "agentId", agent.ID, "error", err)
-				}
-				m.emitState(agent)
-			}
+		m.finishTurn(agent, outcome)
+	}()
+	return nil
+}
+
+func (m *AgentManager) turnWatchdog(agent *ManagedAgent, session AgentSession, seq uint64) *time.Timer {
+	return time.AfterFunc(time.Duration(maxAgentRunDuration.Load()), func() {
+		agent.submitMu.Lock()
+		defer agent.submitMu.Unlock()
+		if !agent.ownsTurn(seq) || agent.GetLifecycle() != protocol.AgentRunning {
 			return
 		}
-		if agent.GetLifecycle() == protocol.AgentError {
+		m.logger.Warn("agent run watchdog fired, interrupting", "agentId", agent.ID, "maxDuration", time.Duration(maxAgentRunDuration.Load()))
+		if err := session.Interrupt(context.Background()); err != nil {
+			m.logger.Warn("watchdog interrupt failed", "agentId", agent.ID, "error", err)
 			return
 		}
+		agent.stopTurn()
+	})
+}
+
+func (m *AgentManager) recoverTurnPanic(agent *ManagedAgent, seq uint64, outcome *turnResult) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	outcome.err = fmt.Errorf("agent run panic: %v", r)
+	agent.submitMu.Lock()
+	defer agent.submitMu.Unlock()
+	if !agent.ownsTurn(seq) {
+		return
+	}
+	agent.cancelRun = nil
+	m.stallMonitor.UnregisterAgent(agent.ID)
+	m.logger.Error("agent run panic recovered, setting error state", "agentId", agent.ID, "panic", r)
+	agent.SetError(fmt.Sprintf("internal panic: %v", r))
+	if err := m.storage.ApplySnapshot(agent); err != nil {
+		m.logger.Warn("failed to persist agent panic state", "agentId", agent.ID, "error", err)
+	}
+	m.emitState(agent)
+}
+
+// Called with submitMu held. A terminal stream event may already have
+// finalized the state, but final text can arrive later in the Run result.
+func (m *AgentManager) finishTurn(agent *ManagedAgent, outcome turnResult) {
+	state := agent.GetLifecycle()
+	switch {
+	case outcome.err != nil:
+		if state != protocol.AgentRunning {
+			return
+		}
+		if errors.Is(outcome.err, context.Canceled) {
+			agent.SetLifecycle(protocol.AgentIdle)
+		} else {
+			agent.SetError(outcome.err.Error())
+		}
+	case state == protocol.AgentError:
+		return
+	default:
 		agent.SetLifecycle(protocol.AgentIdle)
-		if result != nil && result.FinalText != "" {
-			agent.SetFinalText(result.FinalText)
+		if outcome.text != "" {
+			agent.SetFinalText(outcome.text)
 		}
 		agent.SetAttention(true, "finished")
-		if err := m.storage.ApplySnapshot(agent); err != nil {
-			m.logger.Warn("failed to persist agent idle state", "agentId", agent.ID, "error", err)
-		}
-		m.emitState(agent)
-	}()
-
-	return nil
+	}
+	if err := m.storage.ApplySnapshot(agent); err != nil {
+		m.logger.Warn("failed to persist final agent state", "agentId", agent.ID, "error", err)
+	}
+	m.emitState(agent)
 }
 
 // handleProviderCrash transitions the agent to the error state (which pushes
@@ -878,7 +932,7 @@ func (m *AgentManager) handleProviderCrash(ctx context.Context, agent *ManagedAg
 	time.AfterFunc(retryAfter, func() {
 		agent.submitMu.Lock()
 		defer agent.submitMu.Unlock()
-		if !agent.readyForCrashRetry(seq) {
+		if agent.interrupted || ctx.Err() != nil || !agent.readyForCrashRetry(seq) {
 			m.logger.Debug("crash recovery skipped: agent state changed", "agentId", agent.ID)
 			return
 		}
@@ -962,7 +1016,11 @@ func (m *AgentManager) refreshTurnMetadata(ctx context.Context, agent *ManagedAg
 		return
 	}
 	// Collect values outside the lock to avoid holding agent.mu during slow I/O.
-	persistence := attachPersistenceMetadata(session.DescribePersistence(), agent.Cwd, agent.Config)
+	agent.mu.RLock()
+	config := agent.Config
+	revision := agent.settingsRevision
+	agent.mu.RUnlock()
+	persistence := attachPersistenceMetadata(session.DescribePersistence(), agent.Cwd, config)
 	ri, riErr := session.GetRuntimeInfo(ctx)
 	modes, modesErr := session.GetAvailableModes(ctx)
 	modeID, modeIDErr := session.GetCurrentMode(ctx)
@@ -970,13 +1028,13 @@ func (m *AgentManager) refreshTurnMetadata(ctx context.Context, agent *ManagedAg
 	// Write under the agent's lock to prevent races with concurrent ToSnapshot() calls.
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
-	if seq != 0 && agent.turnSeq != seq {
+	if seq != 0 && (agent.turnSeq != seq || agent.Lifecycle == protocol.AgentClosed) {
 		return
 	}
 	if persistence != nil {
 		agent.Persistence = persistence
 	}
-	if riErr == nil && ri != nil {
+	if revision == agent.settingsRevision && riErr == nil && ri != nil {
 		agent.RuntimeInfo = ri
 		if agent.Persistence == nil && ri.SessionID != nil && *ri.SessionID != "" {
 			agent.Persistence = attachPersistenceMetadata(&protocol.AgentPersistenceHandle{
@@ -988,7 +1046,7 @@ func (m *AgentManager) refreshTurnMetadata(ctx context.Context, agent *ManagedAg
 	if modesErr == nil {
 		agent.AvailableModes = modes
 	}
-	if modeIDErr == nil {
+	if revision == agent.settingsRevision && modeIDErr == nil {
 		agent.CurrentModeID = modeID
 	}
 }
@@ -1333,6 +1391,10 @@ func (m *AgentManager) forwardCriticalEventAsync(agent *ManagedAgent, event Agen
 	}()
 }
 
+// ProviderActivity reports real provider progress without publishing private
+// tool output or thought chunks to the timeline or persistent storage.
+type ProviderActivity struct{}
+
 // handleStreamEvent processes a stream event from an agent session.
 func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamEvent) {
 	// Keep historical timeline events, but never apply stale turn state.
@@ -1347,6 +1409,12 @@ func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamE
 		default:
 			return
 		}
+	}
+	if _, activity := event.Event.(ProviderActivity); activity {
+		if agent.GetLifecycle() == protocol.AgentRunning {
+			m.stallMonitor.RecordEvent(agent.ID, event)
+		}
+		return
 	}
 	// Feed progress tracker so stall detection knows the agent is alive.
 	m.stallMonitor.RecordEvent(agent.ID, event)
@@ -1442,7 +1510,7 @@ func (m *AgentManager) applyTerminalStreamState(agent *ManagedAgent, event Agent
 		agent.SetError(errMsg)
 		m.emitAttentionRequired(agent, "error", "")
 	case protocol.TurnCanceledStreamEvent:
-		agent.interrupted = true
+		agent.stopTurn()
 		m.stallMonitor.UnregisterAgent(agent.ID)
 		agent.SetLifecycle(protocol.AgentIdle)
 	default:

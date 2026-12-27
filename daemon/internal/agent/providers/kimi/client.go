@@ -1,4 +1,4 @@
-// Package kimi implements the Kimi Code CLI Wire mode agent provider.
+// Package kimi supports Wire chat sessions and Kimi Code ACP scheduled tasks.
 package kimi
 
 import (
@@ -652,21 +652,42 @@ func (t *kimiWireTranslator) flushPendingToolCall(b *streamevents.Builder, emit 
 	}
 }
 
+func kimiRequestError(code int, message string) string {
+	lower := strings.ToLower(message)
+	if code == 401 || strings.Contains(lower, "401") || strings.Contains(lower, "invalid_authentication") {
+		return "Kimi authentication failed. Sign in to the Kimi CLI on this host again."
+	}
+	return fmt.Sprintf("Kimi request failed (RPC %d). Check the CLI on this host.", code)
+}
+
 func (t *kimiWireTranslator) Translate(raw []byte, timestamp time.Time) ([]interface{}, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
 	}
 
 	var msg struct {
-		JSONRPC string `json:"jsonrpc"`
-		Method  string `json:"method"`
-		Params  struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Method string `json:"method"`
+		Params struct {
 			Type    string          `json:"type"`
 			Payload json.RawMessage `json:"payload"`
 		} `json:"params"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return nil, false, fmt.Errorf("parse JSON-RPC: %w", err)
+	}
+
+	// JSON-RPC failures can precede TurnEnd. An error response must win
+	// without persisting the provider's raw payload or credential details.
+	if msg.Error != nil && (string(msg.ID) == `"prompt-1"` || string(msg.ID) == `"init-1"`) {
+		reason := kimiRequestError(msg.Error.Code, msg.Error.Message)
+		failed := streamevents.New(kimiProviderName, timestamp).TurnFailed(reason)
+		return failed.Events(), true, nil
 	}
 
 	if msg.Method != "event" && msg.Method != "request" {

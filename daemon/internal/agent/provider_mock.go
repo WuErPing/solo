@@ -159,11 +159,13 @@ func (s *MockAgentSession) RespondPermission(_ string, _ protocol.AgentPermissio
 }
 
 func (s *MockAgentSession) GetRuntimeInfo(_ context.Context) (*protocol.AgentRuntimeInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return &protocol.AgentRuntimeInfo{
 		Provider:  "mock",
 		SessionID: &s.sessionID,
-		Model:     &s.model,
-		ModeID:    &s.mode,
+		Model:     strPtr(s.model),
+		ModeID:    strPtr(s.mode),
 	}, nil
 }
 
@@ -174,7 +176,9 @@ func (s *MockAgentSession) GetAvailableModes(_ context.Context) ([]protocol.Agen
 }
 
 func (s *MockAgentSession) GetCurrentMode(_ context.Context) (*string, error) {
-	return &s.mode, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strPtr(s.mode), nil
 }
 
 func (s *MockAgentSession) SetMode(modeID string) error {

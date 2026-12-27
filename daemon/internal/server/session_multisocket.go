@@ -11,6 +11,8 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+const initialSocketID = "initial"
+
 // socketEntry holds per-socket send state for the multi-socket model.
 type socketEntry struct {
 	id        string
@@ -23,178 +25,109 @@ type socketEntry struct {
 // socketSeqGlobal generates unique socket IDs across all sessions.
 var socketSeqGlobal atomic.Uint64
 
-// startBackgroundLoops starts the session's background goroutines (agent
-// subscription, inbound processor) without entering a connection read loop.
-// This is a prerequisite for the multi-socket model where the session lifecycle
-// is independent of any single WebSocket connection.
-//
-// It is idempotent: calling it more than once is a no-op.
+// The inbound processor and agent subscription belong to the session.
 func (s *Session) startBackgroundLoops() {
-	if s.unsub != nil {
+	s.graceMu.Lock()
+	defer s.graceMu.Unlock()
+	s.startBackgroundLoopsLocked()
+}
+
+func (s *Session) startBackgroundLoopsLocked() {
+	if s.graceExpired || s.unsub != nil {
 		return
 	}
 	s.unsub = s.agentMgr.Subscribe(s.handleAgentEvent)
-	// Register coalescer flush so buffered timeline entries are flushed
-	// even when the agent event pipeline is congested (workCh fallback path).
-	if s.coalescerFlushID == 0 {
-		s.coalescerFlushID = s.agentMgr.RegisterCoalescerFlusher(func(agentID string) {
-			s.coalescer.FlushFor(agentID)
-		})
-	}
+	s.coalescerFlushID = s.agentMgr.RegisterCoalescerFlusher(func(agentID string) {
+		s.coalescer.FlushFor(agentID)
+	})
 	go s.processLoop()
 }
 
-// AttachSocket attaches a WebSocket connection to this session as an additional
-// I/O channel. Multiple concurrent sockets are supported; all outbound messages
-// are broadcast to every attached socket.
-//
-// It:
-//  1. Cancels any in-progress grace timer (reconnect cancels grace).
-//  2. Starts background loops if not already running.
-//  3. Starts a per-socket write pump and ping loop.
-//  4. Pushes current state (active agents + provider snapshot) to this socket.
-//  5. Blocks in a per-socket read loop until the socket disconnects.
-//  6. On last-socket disconnect: starts grace period.
-//
-// This is the multi-socket equivalent of Run(). Existing single-socket code
-// that calls Run() continues to work unchanged.
-func (s *Session) AttachSocket(conn WSConn) {
-	id := fmt.Sprintf("sock-%d", socketSeqGlobal.Add(1))
-	entry := socketEntry{
-		id:        id,
+func newSocketEntry(conn WSConn) socketEntry {
+	return socketEntry{
+		id:        fmt.Sprintf("sock-%d", socketSeqGlobal.Add(1)),
 		conn:      conn,
 		sendQueue: newSendQueue(),
 		writeDone: make(chan struct{}),
-		done:      make(chan struct{}),
 	}
+}
 
-	// Signal that this AttachSocket call is in progress. This prevents a
-	// concurrent handleNewConnection from calling shutdownForReplacement
-	// during the window between grace cancellation and socket registration.
-	s.attachingCount.Add(1)
-	defer s.attachingCount.Add(-1)
+// AttachSocket supports concurrent sockets. ReplaceConn additionally
+// requires an unexpired grace interval at the point of registration.
+func (s *Session) AttachSocket(conn WSConn) {
+	if !s.serveSocket(newSocketEntry(conn), false) {
+		closeWSConn(conn)
+	}
+}
 
-	// Store the attaching conn so shutdownForReplacement can close it,
-	// forcing the subsequent readLoopFor to unblock and exit cleanly.
-	s.attachingConnMu.Lock()
-	s.attachingConn = conn
-	s.attachingConnMu.Unlock()
-	defer func() {
-		s.attachingConnMu.Lock()
-		s.attachingConn = nil
-		s.attachingConnMu.Unlock()
-	}()
+func (s *Session) ReplaceConn(conn WSConn) error {
+	if !s.serveSocket(newSocketEntry(conn), true) {
+		return fmt.Errorf("session not in grace period or grace expired")
+	}
+	return nil
+}
 
-	// Cancel grace timer if session is in grace (reconnect cancels grace).
+// Registration, replay ownership and grace cancellation are one transition.
+// No socket I/O or waiting for handlers takes place under graceMu.
+func (s *Session) serveSocket(entry socketEntry, requireGrace bool) bool {
 	s.graceMu.Lock()
-	if s.graceTimer != nil && !s.graceExpired {
+	if s.graceExpired || (requireGrace && s.graceTimer == nil) {
+		s.graceMu.Unlock()
+		return false
+	}
+	if s.graceTimer != nil {
 		s.graceTimer.Stop()
 		s.graceTimer = nil
-		s.logger.Info("grace cancelled by new socket attach", "socketId", id)
+		s.graceExtensions = 0
 	}
-	s.graceMu.Unlock()
-
-	// If this session went through the legacy Run() path, inboundQueue,
-	// processDone and sendQueue were closed when the previous connection
-	// disconnected. Recreate them so readLoopFor and SendBinaryFrame can
-	// safely operate.
-	//
-	// There is a narrow race window: runReadLoop closes inboundQueue and sets
-	// inboundClosed=true *before* <-processDone completes (processLoop may still
-	// be draining in-flight handlers via wg.Wait). If AttachSocket runs during
-	// this window, processDone is not yet closed (default branch), but inboundQueue
-	// is already closed. readLoopFor sending to a closed channel would panic.
-	//
-	// Fix: if inboundClosed is set, wait for processDone to ensure the old
-	// processLoop has fully exited before rebuilding the channels.
-	if s.inboundClosed.Load() {
-		// runReadLoop closed inboundQueue but processLoop hasn't exited yet.
-		// Wait for it to finish so we can safely rebuild.
-		<-s.processDone
-	}
-	select {
-	case <-s.processDone:
-		// processDone is closed — previous processLoop has exited; recreate channels.
-		s.inboundQueue = make(chan inboundQueueItem, 64)
-		s.processDone = make(chan struct{})
-		s.inboundClosed.Store(false)
-		// Recreate the legacy sendQueue so sendMessage() can enqueue items
-		// during the brief window before the socket is registered below.
-		// Do NOT restart writePump here: writePump writes to s.conn (the old
-		// dead pre-grace connection) and spawns pingLoop on it, which causes
-		// "ping failed, closing connection" 5s after every multi-socket attach.
-		// In the multi-socket path, writePumpFor/pingLoopFor handle each socket.
-		s.sendQueue = newSendQueue()
-		s.writeDone = make(chan struct{})
-		go s.processLoop()
-	default:
-		// processLoop is still running (either never used Run(), or startBackgroundLoops
-		// started it) — no need to recreate.
-	}
-
-	// Register this socket.
-	s.socketsMu.Lock()
+	s.startBackgroundLoopsLocked()
 	if s.sockets == nil {
 		s.sockets = make(map[string]socketEntry)
 	}
-	s.sockets[id] = entry
-	s.socketsMu.Unlock()
-
-	// Ensure background loops are running (idempotent).
-	s.startBackgroundLoops()
-
-	// Configure pong handler and initial read deadline.
-	s.setupPingPongFor(entry)
-
-	// Start per-socket write pump.
-	go s.writePumpFor(entry)
-
-	// Push current state to the newly attached socket.
-	s.pushActiveAgentsTo(entry)
-	// sendProviderSnapshotTo may block while fetching live models (e.g. ListModels
-	// for OpenCode makes an HTTP request). Run it in a goroutine so readLoopFor
-	// starts immediately and can process inbound messages without delay.
-	go s.sendProviderSnapshotTo(entry.sendQueue)
-
-	// Replay any critical messages that were buffered during grace period.
-	// This matches ReplaceConn's behavior for the legacy single-socket path.
-	// Use non-blocking sends: if the sendQueue is already full (e.g. the writePump
-	// hasn't drained yet), drop the overflow item rather than stalling AttachSocket
-	// for criticalSendTimeout. The client will receive live state from agent events.
-	s.graceMu.Lock()
-	replay := s.graceCriticalBuf
+	s.sockets[entry.id] = entry
+	if entry.id != initialSocketID {
+		s.attachingCount.Add(1)
+	}
+	// Queue the backlog before any live event can overtake it. Push never
+	// waits for I/O, and a fresh state snapshot follows the buffered events.
+	for _, item := range s.graceCriticalBuf {
+		entry.sendQueue.Push(item)
+	}
 	s.graceCriticalBuf = nil
 	s.graceMu.Unlock()
 
-	for _, item := range replay {
-		entry.sendQueue.Push(item)
+	s.setupPingPongFor(entry)
+	go s.writePumpFor(entry)
+	s.pushActiveAgentsTo(entry)
+	go s.sendProviderSnapshotTo(entry.sendQueue)
+	s.readLoopFor(entry)
+	if entry.id == initialSocketID {
+		s.drainInbound()
+		s.coalescer.FlushAll()
 	}
 
-	// Block in read loop until this socket disconnects.
-	s.readLoopFor(entry)
-
-	// Socket disconnected — remove from map.
-	s.socketsMu.Lock()
-	delete(s.sockets, id)
-	empty := len(s.sockets) == 0
-	s.socketsMu.Unlock()
-
-	// Stop the write pump and wait for it to drain.
+	// Enter grace as soon as the last socket goes away. A delayed write pump
+	// must never put a newly attached connection back into grace.
+	s.graceMu.Lock()
+	delete(s.sockets, entry.id)
+	if entry.id != initialSocketID {
+		s.attachingCount.Add(-1)
+	}
+	cleanup := s.enterGraceLocked()
+	s.graceMu.Unlock()
+	if cleanup {
+		s.finishGrace()
+	}
 	entry.sendQueue.Close()
 	closeWSConn(entry.conn)
 	if !waitForWritePump(entry.writeDone, writePumpDrainTimeout) {
-		s.logger.Warn("socket write pump did not stop before grace check", "socketId", id)
+		s.logger.Warn("socket write pump did not stop", "socketId", entry.id)
 	}
-
-	if empty {
-		s.enterGrace()
-	}
+	return true
 }
 
 // readLoopFor is the per-socket read loop. Returns when the socket errors or closes.
 func (s *Session) readLoopFor(entry socketEntry) {
-	defer func() { _ = entry.conn.Close() }()
-
 	for {
 		msgType, data, err := entry.conn.ReadMessage()
 		if err != nil {
@@ -207,6 +140,8 @@ func (s *Session) readLoopFor(entry socketEntry) {
 		}
 
 		select {
+		case <-s.done:
+			return
 		case s.inboundQueue <- inboundQueueItem{msgType: msgType, data: data}:
 		default:
 			s.logger.Warn("inbound queue full, dropping message", "socketId", entry.id, "type", msgType)
@@ -220,7 +155,7 @@ func (s *Session) writePumpFor(entry socketEntry) {
 	defer close(entry.writeDone)
 
 	// Start a dedicated ping loop for this socket.
-	if pc, ok := entry.conn.(PingableConn); ok {
+	if pc, ok := entry.conn.(PingableConn); ok && !s.isRelay {
 		go s.pingLoopFor(pc, entry)
 	}
 
@@ -275,19 +210,7 @@ func (s *Session) setupPingPongFor(entry socketEntry) {
 	_ = pc.SetReadDeadline(time.Now().Add(time.Duration(pingInterval.Load()) + timeout))
 }
 
-// broadcastToSockets enqueues item to every currently attached socket.
-func (s *Session) broadcastToSockets(item sendQueueItem) {
-	s.socketsMu.RLock()
-	defer s.socketsMu.RUnlock()
-
-	for _, e := range s.sockets {
-		e.sendQueue.Push(item)
-	}
-}
-
-// pushActiveAgentsTo sends agent_update upserts for all active agents directly
-// to a specific socket entry (called on attach, before the socket is publicly
-// registered for broadcast).
+// Push a snapshot only to the newly attached socket.
 func (s *Session) pushActiveAgentsTo(entry socketEntry) {
 	for _, ag := range s.agentMgr.ListAgentsWithPersisted() {
 		snapshot := ag.ToSnapshot()

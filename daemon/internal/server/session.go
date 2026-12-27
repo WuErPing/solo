@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -70,7 +69,10 @@ type Session struct {
 	terminalToSlot map[string]byte
 	slotMu         sync.Mutex
 
-	terminalSubscriptions []func() // cleanup funcs for terminal subscriptions
+	// Guarded by slotMu together with slot assignment.
+	terminalListUnsub     func()
+	terminalSubscriptions map[string]*terminalSubscription
+	terminalsClosed       bool
 
 	// Worktree setup progress tracking
 	setupProgress   map[string]*workspace.SetupProgressEvent // key: workspaceID
@@ -86,10 +88,8 @@ type Session struct {
 	doneOnce         sync.Once
 	cleanupOnce      sync.Once
 
-	// Multi-socket model: sockets holds all currently attached WebSocket connections.
-	// Guarded by socketsMu. Used by AttachSocket / broadcastToSockets.
-	sockets   map[string]socketEntry
-	socketsMu sync.RWMutex
+	// graceMu protects socket membership, replay and timer ownership together.
+	sockets map[string]socketEntry
 
 	// Async send queue (mirrors Node.js ws library behavior: enqueue and return)
 	sendQueue *sendQueue
@@ -99,23 +99,16 @@ type Session struct {
 
 	// Inbound message queue decouples ReadMessage from handler execution
 	inboundQueue chan inboundQueueItem
-	processDone  chan struct{}
-	// inboundClosed is set to true immediately after close(inboundQueue) in
-	// runReadLoop, before <-processDone completes. AttachSocket checks this flag
-	// to detect the window where inboundQueue is closed but processDone is not yet
-	// closed (processLoop still draining). Without this check, readLoopFor would
-	// send to a closed channel and panic.
-	inboundClosed atomic.Bool
 
 	// Grace period: when a client disconnects, the session enters a grace state
 	// instead of being immediately destroyed. If the same client reconnects within
 	// gracePeriod, the session is resumed via ReplaceConn.
-	gracePeriod   time.Duration
-	graceTimer    *time.Timer
-	graceExpired  bool
-	graceMu       sync.Mutex
-	connMu        sync.Mutex
-	onGraceExpire func() // callback to WSServer to remove session from map
+	gracePeriod     time.Duration
+	graceTimer      *time.Timer
+	graceExpired    bool
+	graceMu         sync.Mutex
+	graceGeneration uint64
+	onGraceExpire   func() // callback to WSServer to remove session from map
 
 	// graceCriticalBuf buffers critical messages (turn_completed, agent_update, etc.)
 	// and agent_stream messages that arrive during grace period so they can be
@@ -126,19 +119,8 @@ type Session struct {
 	// due to a running agent. Capped to prevent infinite extension.
 	graceExtensions int
 
-	// attachingCount tracks how many AttachSocket calls are currently between
-	// "grace cancelled" and "socket registered in s.sockets". During this window
-	// IsInGrace() returns false but the session is not yet fully connected.
-	// handleNewConnection checks IsAttaching() to avoid calling
-	// shutdownForReplacement on a session that is in the middle of being resumed.
+	// Count resumed sockets until their read loops exit.
 	attachingCount atomic.Int32
-
-	// attachingConn holds the WebSocket connection that is currently being
-	// attached via AttachSocket (set before grace cancellation, cleared after
-	// socket registration). shutdownForReplacement closes this conn so the
-	// blocking readLoopFor unblocks and AttachSocket can exit cleanly.
-	attachingConn   WSConn
-	attachingConnMu sync.Mutex
 
 	// isRelay indicates the connection is via a relay (E2EE encrypted).
 	// When true, Layer 1 WebSocket ping is skipped to avoid interfering
@@ -174,6 +156,7 @@ type sendQueueItem struct {
 }
 
 type inboundQueueItem struct {
+	drained chan struct{} // optional fence for requests accepted before disconnect
 	msgType int
 	data    []byte
 }
@@ -211,7 +194,6 @@ func NewSession(clientID, clientType string, conn WSConn, cfg *config.Config, lo
 		sendQueue:             newSendQueue(),
 		writeDone:             make(chan struct{}),
 		inboundQueue:          make(chan inboundQueueItem, 64),
-		processDone:           make(chan struct{}),
 	}
 
 	// Load persisted workspaces
@@ -282,100 +264,51 @@ func NewSessionWithConfig(clientID, clientType string, conn WSConn, cfg SessionC
 	return sess
 }
 
-// Run starts reading messages from the WebSocket connection.
+// Run uses the same session processor and socket lifecycle as reconnects.
 func (s *Session) Run() {
-	// Set up server-initiated ping/pong if the connection supports it.
-	// This detects half-open connections (e.g. iOS app backgrounded, NAT timeout).
-	s.setupPingPong()
-
-	// Start async write pump (mirrors Node.js ws library enqueue behavior)
-	go s.writePump()
-
-	// Start message processing loop in a separate goroutine so that slow
-	// handlers (e.g. git metadata queries, OpenCode server cold-start) do not
-	// block subsequent message reads.
-	go s.processLoop()
-
-	// Subscribe to agent manager events
-	s.unsub = s.agentMgr.Subscribe(s.handleAgentEvent)
-	// Register coalescer flush so buffered timeline entries are flushed
-	// even when the agent event pipeline is congested (workCh fallback path).
-	s.coalescerFlushID = s.agentMgr.RegisterCoalescerFlusher(func(agentID string) {
-		s.coalescer.FlushFor(agentID)
-	})
-
-	// Push all currently active agents to the newly connected client so the
-	// App store is pre-populated before any agent_stream events can arrive.
-	// This prevents agent_stream events from being received for agents that
-	// are not yet in the store (which would cause messages to be invisible).
-	s.pushActiveAgents()
-
-	// Model discovery can involve slow provider I/O. Start reading immediately.
-	go s.sendProviderSnapshotTo(s.sendQueue)
-
-	s.runReadLoop()
+	if !s.serveSocket(s.initialSocket(), false) {
+		closeWSConn(s.conn)
+	}
 }
 
-// runReadLoop reads messages from the WebSocket until an error occurs.
-// On disconnect, the session enters the grace period instead of being
-// immediately destroyed. The calling goroutine is freed (Run() returns)
-// while the session waits for a potential reconnect via ReplaceConn().
-func (s *Session) runReadLoop() {
-	defer func() { _ = s.conn.Close() }()
+func (s *Session) initialSocket() socketEntry {
+	return socketEntry{id: initialSocketID, conn: s.conn, sendQueue: s.sendQueue, writeDone: s.writeDone}
+}
 
-	for {
-		s.connMu.Lock()
-		conn := s.conn
-		s.connMu.Unlock()
-
-		msgType, data, err := conn.ReadMessage()
-		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-				s.logger.Info("session read error", "error", err)
-			} else {
-				s.logger.Info("session closed", "reason", "normal closure")
-			}
-			// Stop the read side: signal processLoop to drain and exit.
-			// Set inboundClosed before <-processDone so AttachSocket can detect
-			// the window where inboundQueue is closed but processDone is not yet
-			// closed (processLoop still draining handlers).
-			close(s.inboundQueue)
-			s.inboundClosed.Store(true)
-			<-s.processDone
-			s.inboundClosed.Store(false) // processDone is now closed; reset for AttachSocket
-			// Flush any pending coalesced timeline events BEFORE closing sendQueue
-			s.coalescer.FlushAll()
-			// Mark sendQueue as closed BEFORE closing it so concurrent senders
-			// (e.g. OutputCoalescer flush -> SendBinaryFrame) see the closed
-			// state and return without touching the channel.
-			s.closeSendQueue()
-			closeWSConn(conn)
-			if !waitForWritePump(s.writeDone, writePumpDrainTimeout) {
-				s.logger.Warn("write pump did not stop before grace; continuing cleanup")
-			}
-			// Enter grace period instead of destroying the session
-			s.enterGrace()
-			return
-		}
-
-		select {
-		case s.inboundQueue <- inboundQueueItem{msgType: msgType, data: data}:
-		default:
-			s.logger.Warn("inbound queue full, dropping message", "type", msgType)
-		}
+// Wait for already accepted requests without closing a queue shared by
+// other sockets. Only processLoop adds to and waits on the handler group.
+func (s *Session) drainInbound() {
+	drained := make(chan struct{})
+	select {
+	case s.inboundQueue <- inboundQueueItem{drained: drained}:
+	case <-s.done:
+		return
+	}
+	select {
+	case <-drained:
+	case <-s.done:
 	}
 }
 
 // processLoop drains the inbound queue and dispatches each message to its own
 // goroutine, mirroring the non-blocking behaviour of Solo's async event loop.
-// A WaitGroup ensures that all in-flight handlers finish before processDone is
-// closed, so the shutdown sequence in Run() can safely drain the write pump.
+// One processor lives until session expiry, independent of socket count.
 func (s *Session) processLoop() {
-	defer close(s.processDone)
 	var wg sync.WaitGroup
-	for item := range s.inboundQueue {
+	defer wg.Wait()
+	for {
+		var item inboundQueueItem
+		select {
+		case <-s.done:
+			return
+		case item = <-s.inboundQueue:
+		}
+		if item.drained != nil {
+			wg.Wait()
+			close(item.drained)
+			continue
+		}
 		wg.Add(1)
-		item := item
 		daemonmetrics.MessagesReceivedTotal.Inc()
 		go func() {
 			defer wg.Done()
@@ -392,7 +325,6 @@ func (s *Session) processLoop() {
 			}
 		}()
 	}
-	wg.Wait()
 }
 
 // pingInterval is how often the server sends WebSocket ping frames.
@@ -422,81 +354,12 @@ func (s *Session) effectivePingTimeout() time.Duration {
 	return pingTimeout
 }
 
-// setupPingPong configures server-initiated ping/pong keepalive if the
-// connection supports it. This detects half-open connections where the
-// client (e.g. iOS app backgrounded) has silently disconnected.
 func (s *Session) setupPingPong() {
-	pc, ok := s.conn.(PingableConn)
-	if !ok {
-		return
-	}
-
-	timeout := s.effectivePingTimeout()
-
-	// When a pong is received, extend deadline to allow the next full ping-pong cycle.
-	pc.SetPongHandler(func(_ string) error {
-		_ = pc.SetReadDeadline(time.Now().Add(time.Duration(pingInterval.Load()) + timeout))
-		return nil
-	})
-
-	// Set initial read deadline to allow the first full ping-pong cycle:
-	// pingInterval (time until first ping is sent) + timeout (time for pong to arrive).
-	_ = pc.SetReadDeadline(time.Now().Add(time.Duration(pingInterval.Load()) + timeout))
+	s.setupPingPongFor(s.initialSocket())
 }
 
-// writePump drains the send queue and writes to the WebSocket.
-// If a write fails, it closes the connection so the client can reconnect.
-// Ping/pong keepalive runs in a separate goroutine (pingLoop) so that pings
-// are never starved by a busy sendQueue.
 func (s *Session) writePump() {
-	defer close(s.writeDone)
-
-	// Layer 1 WebSocket ping is skipped for relay (E2EE) connections.
-	// The relay already has its own keepalive mechanism (Layer 2 JSON ping/pong
-	// on the control socket every 10s). Sending protocol-level Ping frames
-	// through the encrypted channel can interfere with the relay's
-	// perMessageDeflate or E2EE state machine, causing premature data socket
-	// closure and cascading client disconnections.
-	if !s.isRelay {
-		if pc, ok := s.conn.(PingableConn); ok {
-			go s.pingLoop(pc)
-		}
-	}
-
-	for {
-		item, ok := s.sendQueue.Pop()
-		if !ok {
-			return // queue closed and drained
-		}
-		if err := writeMessageWithDeadline(s.conn, item.msgType, item.data); err != nil {
-			s.logger.Warn("write error, closing connection to trigger reconnect", "error", err)
-			go func() { _ = s.conn.Close() }()
-			s.sendQueue.Drain()
-			return
-		}
-	}
-}
-
-// pingLoop sends periodic WebSocket ping frames to detect half-open connections.
-// It runs in its own goroutine so it's never starved by a busy sendQueue.
-// WriteControl is explicitly documented as concurrent-safe by gorilla/websocket,
-// so it can be called from this goroutine while writePump calls WriteMessage.
-func (s *Session) pingLoop(pc PingableConn) {
-	ticker := time.NewTicker(time.Duration(pingInterval.Load()))
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			deadline := time.Now().Add(time.Duration(pingInterval.Load()))
-			if err := pc.WriteControl(websocket.PingMessage, nil, deadline); err != nil {
-				s.logger.Warn("ping failed, closing connection", "error", err)
-				go func() { _ = s.conn.Close() }()
-				return
-			}
-		case <-s.done:
-			return
-		}
-	}
+	s.writePumpFor(s.initialSocket())
 }
 
 func (s *Session) handleTextMessage(data []byte) {
@@ -593,19 +456,30 @@ func (s *Session) handlePing(m *protocol.PingMessage) {
 // cleaned up.
 func (s *Session) enterGrace() {
 	s.graceMu.Lock()
-	defer s.graceMu.Unlock()
-	if s.graceExpired {
-		return
+	cleanup := s.enterGraceLocked()
+	s.graceMu.Unlock()
+	if cleanup {
+		s.finishGrace()
+	}
+}
+
+// enterGraceLocked returns true when cleanup must run outside graceMu.
+func (s *Session) enterGraceLocked() bool {
+	if s.graceExpired || s.graceTimer != nil || len(s.sockets) > 0 {
+		return false
 	}
 	if s.gracePeriod <= 0 {
-		// Grace period disabled — destroy immediately
 		s.graceExpired = true
-		s.closeDone()
-		s.fullCleanup()
-		return
+		return true
 	}
-	s.graceTimer = time.AfterFunc(s.gracePeriod, s.expireGrace)
-	s.logger.Info("session entered grace period", "gracePeriod", s.gracePeriod)
+	s.armGraceLocked()
+	return false
+}
+
+func (s *Session) armGraceLocked() {
+	s.graceGeneration++
+	generation := s.graceGeneration
+	s.graceTimer = time.AfterFunc(s.gracePeriod, func() { s.expireGrace(generation) })
 }
 
 // maxGraceExtensions caps the number of grace timer extensions to prevent a
@@ -613,38 +487,32 @@ func (s *Session) enterGrace() {
 // one gracePeriod; 10 extensions at 90s = 15 minutes max extra time.
 const maxGraceExtensions = 10
 
-// expireGrace is called by the grace timer when the reconnect window expires.
-// If any agent is still processing a turn, the grace period is extended rather
-// than expiring. This prevents session cleanup during long-running turns (e.g.
-// git commit helper with multiple tool calls taking >90s).
-func (s *Session) expireGrace() {
+// Stop cannot retract a callback that is already waiting for graceMu.
+func (s *Session) expireGrace(generation uint64) {
 	s.graceMu.Lock()
-
-	// If any agent is still running AND making progress, extend grace instead
-	// of expiring. This prevents session cleanup during long-running turns,
-	// but also prevents a stuck agent (repetitive output, no events) from
-	// keeping the session alive indefinitely.
-	if s.hasRunningAgentsWithProgress() && s.graceExtensions < maxGraceExtensions {
-		s.graceExtensions++
-		s.graceTimer = time.AfterFunc(s.gracePeriod, s.expireGrace)
+	if s.graceTimer == nil || s.graceGeneration != generation || s.graceExpired {
 		s.graceMu.Unlock()
-		s.logger.Info("grace extended — agent still running",
-			"extensions", s.graceExtensions, "maxExtensions", maxGraceExtensions)
 		return
 	}
-
+	if s.graceExtensions < maxGraceExtensions && s.hasRunningAgentsWithProgress() {
+		s.graceExtensions++
+		s.armGraceLocked()
+		s.graceMu.Unlock()
+		return
+	}
 	s.graceExpired = true
 	s.graceTimer = nil
 	s.graceCriticalBuf = nil
 	s.graceMu.Unlock()
+	s.finishGrace()
+}
 
+func (s *Session) finishGrace() {
 	s.closeDone()
 	s.fullCleanup()
-
 	if s.onGraceExpire != nil {
 		s.onGraceExpire()
 	}
-	s.logger.Info("session grace expired, fully cleaned up")
 }
 
 // hasRunningAgentsWithProgress returns true if any agent is
@@ -661,17 +529,12 @@ func (s *Session) hasRunningAgentsWithProgress() bool {
 // expiry or on server shutdown.
 func (s *Session) fullCleanup() {
 	s.cleanupOnce.Do(func() {
-		for _, unsub := range s.terminalSubscriptions {
-			unsub()
-		}
-		s.terminalSubscriptions = nil
+		s.closeTerminalSubscriptions()
 		if s.unsub != nil {
 			s.unsub()
 			s.unsub = nil
-		}
-		if s.coalescerFlushID != 0 {
+			// The first flusher has ID zero, which is also a valid registration.
 			s.agentMgr.UnregisterCoalescerFlusher(s.coalescerFlushID)
-			s.coalescerFlushID = 0
 		}
 		s.cleanupActivityTracker()
 	})
@@ -685,10 +548,7 @@ func (s *Session) IsInGrace() bool {
 	return s.graceTimer != nil && !s.graceExpired
 }
 
-// IsAttaching reports whether an AttachSocket call is currently in progress
-// between cancelling the grace timer and registering the socket in s.sockets.
-// During this window IsInGrace() returns false, but the session is being
-// actively resumed and must not be replaced by a concurrent connection.
+// IsAttaching reports whether a resumed connection is still being served.
 func (s *Session) IsAttaching() bool {
 	return s.attachingCount.Load() > 0
 }
@@ -700,6 +560,8 @@ func (s *Session) closeDone() {
 }
 
 func (s *Session) closeSendQueue() {
+	s.graceMu.Lock()
+	defer s.graceMu.Unlock()
 	s.sendQueue.Close()
 }
 
@@ -711,89 +573,20 @@ func (s *Session) shutdownForReplacement() {
 	}
 	s.graceExpired = true
 	s.graceCriticalBuf = nil
+	sockets := s.sockets
+	s.sockets = nil
 	s.graceMu.Unlock()
-
-	s.closeSendQueue()
-	s.connMu.Lock()
-	conn := s.conn
-	s.connMu.Unlock()
-	closeWSConn(conn)
-	s.closeAttachedSocketsForReplacement()
-
-	// Close the in-flight attaching conn (if any) so the blocking
-	// readLoopFor inside AttachSocket unblocks and the goroutine exits.
-	s.attachingConnMu.Lock()
-	if s.attachingConn != nil {
-		closeWSConn(s.attachingConn)
-		s.attachingConn = nil
-	}
-	s.attachingConnMu.Unlock()
 
 	s.closeDone()
+	s.closeSendQueue()
+	closeWSConn(s.conn)
+	for _, entry := range sockets {
+		entry.sendQueue.Close()
+		if entry.id != initialSocketID {
+			closeWSConn(entry.conn)
+		}
+	}
 	s.fullCleanup()
-}
-
-func (s *Session) closeAttachedSocketsForReplacement() {
-	s.socketsMu.Lock()
-	entries := make([]socketEntry, 0, len(s.sockets))
-	for _, entry := range s.sockets {
-		entries = append(entries, entry)
-	}
-	s.sockets = make(map[string]socketEntry)
-	s.socketsMu.Unlock()
-
-	for _, entry := range entries {
-		closeWSConn(entry.conn)
-	}
-}
-
-// ReplaceConn attempts to resume a grace-period session with a new WebSocket
-// connection. It stops the grace timer, rebuilds internal channels, restarts
-// the write/process pumps, replays buffered critical messages, and enters the
-// read loop with the new connection.
-// Returns an error if the session is not in grace or grace has already expired.
-func (s *Session) ReplaceConn(newConn WSConn) error {
-	s.graceMu.Lock()
-	if s.graceTimer == nil || s.graceExpired {
-		s.graceMu.Unlock()
-		return fmt.Errorf("session not in grace period or grace expired")
-	}
-	s.graceTimer.Stop()
-	s.graceTimer = nil
-	// Capture and clear the buffered critical messages from grace period
-	buf := s.graceCriticalBuf
-	s.graceCriticalBuf = nil
-	s.graceMu.Unlock()
-
-	s.connMu.Lock()
-	s.conn = newConn
-	s.connMu.Unlock()
-
-	// Recreate channels for the new run cycle
-	s.sendQueue = newSendQueue()
-	s.writeDone = make(chan struct{})
-	s.inboundQueue = make(chan inboundQueueItem, 64)
-	s.processDone = make(chan struct{})
-
-	// Start the pumps again
-	go s.writePump()
-	go s.processLoop()
-
-	// Push current state to the reconnected client
-	s.pushActiveAgents()
-	go s.sendProviderSnapshotTo(s.sendQueue)
-
-	// Replay buffered critical messages (turn_completed, agent_update, etc.)
-	// that arrived during grace period. These are enqueued directly into the
-	// sendQueue to avoid going through sendMessage again.
-	for _, item := range buf {
-		s.sendQueue.Push(item)
-	}
-
-	s.logger.Info("session resumed via ReplaceConn", "replayedMessages", len(buf))
-	// Enter read loop with the new connection (blocking)
-	s.runReadLoop()
-	return nil
 }
 
 // --- Push Notification ---

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,7 +180,7 @@ func TestIdeaRecoveryAndDelayedPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	recovered := newIdeas(copyPath, clock)
-	if got := saveIdea(t, recovered, protocol.IdeasRequest{Action: "list"}); got.Task.Status != "interrupted" || got.Runs[0].Status != "interrupted" {
+	if got := saveIdea(t, recovered, protocol.IdeasRequest{Action: "list"}); got.Task.Status != "interrupted" || got.Runs[0].Status != "interrupted" || got.Runs[0].Summary == "" {
 		t.Fatalf("%+v", got)
 	}
 	s.path = filepath.Join(path, "bad")
@@ -344,5 +345,70 @@ func TestIdeaEditWhileCheckingQuota(t *testing.T) {
 	running := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
 	if _, err := s.Apply(protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: running.Version, Title: "Wrong", Prompt: "Too late"}); err == nil {
 		t.Fatal("edited running task")
+	}
+}
+
+func TestIdeaRunReportSurvivesEditAndRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ideas.json")
+	now := moment("2027-01-01T10:00:00Z")
+	s := newIdeas(path, func() time.Time { return now })
+	plan := planFor(t)
+	plan.Repeat = "daily"
+	i := addIdea(t, s, plan)
+	now = moment("2027-01-01T16:00:00Z")
+	at, end, err := currentSlot(*i.Task, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.claim(i, at, end, "codex")
+	if err != nil || job == nil {
+		t.Fatal("could not claim first run", err)
+	}
+	out := strings.Repeat("工作中", 1800) + "进度SOLO_RUN: 检查了项目依赖。\nSOLO_RESULT: 发现一个过期包，测试通过。\n"
+	if err := s.finish(i.ID, RunResult{Output: &out}); err != nil {
+		t.Fatal(err)
+	}
+	got := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	saveIdea(t, s, protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: got.Version, Title: "Changed", Prompt: "Another task"})
+	s = newIdeas(path, func() time.Time { return now })
+	now = now.Add(24 * time.Hour)
+	if err := s.tick(context.Background(), &ideaRecorder{}, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	got = saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if len(got.Runs) != 2 || got.Runs[0].Instructions != "Another task" || got.Runs[0].Summary != "finished" {
+		t.Fatal("new run should have its own report")
+	}
+	run := got.Runs[1]
+	if run.Cwd != plan.Cwd || run.Instructions != "Review dependencies" || run.Description != "检查了项目依赖。" || run.Summary != "发现一个过期包，测试通过。" || len([]rune(run.Output)) != 4001 {
+		t.Fatalf("bad report: %q / %q", run.Description, run.Summary)
+	}
+}
+
+func TestIdeaRunReportFallbacks(t *testing.T) {
+	message := "permission denied"
+	for _, tt := range []struct {
+		name, output string
+		runErr       *string
+		status, want string
+	}{
+		{"empty", "  \n", nil, "failed", "no result"},
+		{"missing summary", "SOLO_RUN: 已检查\nSOLO_RESULT:   ", nil, "failed", "no result"},
+		{"description only", "SOLO_RUN: 已检查", nil, "failed", "no result"},
+		{"error wins", "partial output", &message, "failed", message},
+		{"plain", "Starting the review.\n\nChecks passed.", nil, "completed", "Checks passed."},
+		{"format preserved", "{\"count\": 2}", nil, "completed", "{\"count\": 2}"},
+		{"bounded", strings.Repeat("好", 400), nil, "completed", strings.Repeat("好", 279) + "…"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			run := protocol.IdeaRun{Provider: "kimi", Status: "running"}
+			completeIdeaRun(&run, RunResult{Output: &tt.output, Error: tt.runErr})
+			if run.Status != tt.status || !strings.Contains(strings.ToLower(run.Summary), strings.ToLower(tt.want)) {
+				t.Fatalf("%+v", run)
+			}
+			if tt.status == "failed" && run.Error == "" {
+				t.Fatal("missing error")
+			}
+		})
 	}
 }

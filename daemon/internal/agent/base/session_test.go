@@ -119,6 +119,13 @@ func TestBaseSession_GetRuntimeInfo(t *testing.T) {
 	_ = s.SetThinkingOption("extended")
 
 	info := s.GetRuntimeInfo()
+	mode := s.GetCurrentModePtr()
+	_ = s.SetMode("changed")
+	_ = s.SetModel("different")
+	_ = s.SetThinkingOption("low")
+	if mode == nil || *mode != "plan" {
+		t.Fatal("mode changed after snapshot")
+	}
 	if info.Provider != "claude" {
 		t.Errorf("Provider: got %q", info.Provider)
 	}

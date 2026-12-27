@@ -37,7 +37,7 @@ func (m *fakeAgentManager) SendAgentMessage(_ context.Context, _, text string, _
 	return nil
 }
 
-func (m *fakeAgentManager) CreateAgent(_ context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error) {
+func (m *fakeAgentManager) CreateScheduledAgent(_ context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error) {
 	m.created = append(m.created, config)
 	m.createdLabels = append(m.createdLabels, labels)
 	ag := agent.NewManagedAgent("agent-"+config.Provider, config.Provider, config.Cwd, config, labels)

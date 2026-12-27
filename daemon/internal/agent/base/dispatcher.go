@@ -36,168 +36,151 @@ type EventDispatcher interface {
 	Close()
 }
 
-// ChannelDispatcher uses a shared channel + subscriber map (Claude style).
-type ChannelDispatcher struct {
-	events      chan interface{}
-	subscribers map[uint64]chan interface{}
-	nextSubID   uint64
-	mu          sync.RWMutex
-	logger      *slog.Logger
-	closed      bool
-
-	// hasMainConsumer tracks whether Events() has been called.
-	// If nobody reads from the main events channel, Emit skips it
-	// to avoid blocking for criticalSendTimeout (5s) on every critical event.
-	hasMainConsumer atomic.Bool
+// Each destination owns its send/close boundary. Closing done wakes a
+// blocked send before close waits for the read lock. An old subscriber
+// snapshot can only observe the closed signal, never send to a closed ch.
+type eventChannel struct {
+	mu   sync.RWMutex
+	ch   chan interface{}
+	done chan struct{}
 }
 
-// NewChannelDispatcher creates a new channel-based dispatcher.
-func NewChannelDispatcher(logger *slog.Logger) *ChannelDispatcher {
-	return &ChannelDispatcher{
-		events:      make(chan interface{}, 256),
-		subscribers: make(map[uint64]chan interface{}),
-		logger:      logger,
-	}
+func newEventChannel(capacity int) *eventChannel {
+	return &eventChannel{ch: make(chan interface{}, capacity), done: make(chan struct{})}
 }
 
-// Subscribe returns a new channel that receives all events.
-func (d *ChannelDispatcher) Subscribe() <-chan interface{} {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if d.closed {
-		ch := make(chan interface{})
-		close(ch)
-		return ch
-	}
-
-	id := d.nextSubID
-	d.nextSubID++
-	ch := make(chan interface{}, 2560)
-	d.subscribers[id] = ch
-	return ch
+// Only the dispatcher that owns this channel may close it, under d.mu.
+func (c *eventChannel) close() {
+	close(c.done)
+	c.mu.Lock()
+	close(c.ch)
+	c.mu.Unlock()
 }
 
-// Unsubscribe removes a subscriber.
-func (d *ChannelDispatcher) Unsubscribe(ch <-chan interface{}) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	for id, sub := range d.subscribers {
-		if sub == ch {
-			close(sub)
-			delete(d.subscribers, id)
-			return
-		}
-	}
-}
-
-// safeSendCh sends evt to ch with a timeout, recovering from sends to closed channels.
-// Returns true if the event was sent, false if it timed out or the channel was closed.
-func safeSendCh(ch chan interface{}, evt interface{}, timeout time.Duration) bool {
-	defer func() { _ = recover() }() // handle send on closed channel
+// send returns false only on backpressure. Shutdown is intentional.
+func (c *eventChannel) send(evt interface{}, timeout time.Duration) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	select {
-	case ch <- evt:
+	case <-c.done:
+		return true
+	default:
+	}
+	select {
+	case c.ch <- evt:
+		return true
+	default:
+	}
+	if timeout <= 0 {
+		return false
+	}
+	select {
+	case c.ch <- evt:
+		return true
+	case <-c.done:
 		return true
 	case <-time.After(timeout):
 		return false
 	}
 }
 
-// safeTrySendCh attempts a non-blocking send, recovering from sends to closed channels.
-// Returns true if the event was sent, false if the channel was full or closed.
-func safeTrySendCh(ch chan interface{}, evt interface{}) bool {
-	defer func() { _ = recover() }() // handle send on closed channel
-	select {
-	case ch <- evt:
-		return true
-	default:
-		return false
+// ChannelDispatcher uses one main channel and optional independent subscribers.
+type ChannelDispatcher struct {
+	main            *eventChannel
+	subscribers     map[<-chan interface{}]*eventChannel
+	mu              sync.RWMutex
+	logger          *slog.Logger
+	closed          bool
+	hasMainConsumer atomic.Bool
+}
+
+func NewChannelDispatcher(logger *slog.Logger) *ChannelDispatcher {
+	return &ChannelDispatcher{
+		main:        newEventChannel(256),
+		subscribers: make(map[<-chan interface{}]*eventChannel),
+		logger:      logger,
 	}
 }
 
-// Emit sends an event to all subscribers and the main channel.
+func (d *ChannelDispatcher) Subscribe() <-chan interface{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		ch := make(chan interface{})
+		close(ch)
+		return ch
+	}
+	sub := newEventChannel(2560)
+	d.subscribers[sub.ch] = sub
+	return sub.ch
+}
+
+func (d *ChannelDispatcher) Unsubscribe(ch <-chan interface{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if sub := d.subscribers[ch]; sub != nil {
+		delete(d.subscribers, ch)
+		sub.close()
+	}
+}
+
+// Snapshot destinations under the registry lock, release it before any
+// potentially blocking send. A slow subscriber cannot delay shutdown.
 func (d *ChannelDispatcher) Emit(evt interface{}) {
 	d.mu.RLock()
 	if d.closed {
 		d.mu.RUnlock()
 		return
 	}
-
-	// Check event priority level.
-	_, isCritical := evt.(CriticalEvent)
-	_, isSemiCritical := evt.(SemiCriticalEvent)
-
-	// Copy subscriber list to release lock before potentially blocking sends.
-	subs := make([]chan interface{}, 0, len(d.subscribers))
-	for _, ch := range d.subscribers {
-		subs = append(subs, ch)
+	subs := make([]*eventChannel, 0, len(d.subscribers))
+	for _, sub := range d.subscribers {
+		subs = append(subs, sub)
 	}
 	d.mu.RUnlock()
 
-	// Send to main channel only if someone is consuming it (outside lock).
-	// OpenCode uses Subscribe() only; Claude uses Events(). Skipping the main
-	// channel when unused avoids a 5-second criticalSendTimeout block on every
-	// critical event (the 256-slot buffer fills up and nobody drains it).
+	// OpenCode uses Subscribe only. Never wait for a nonexistent main reader.
 	if d.hasMainConsumer.Load() {
-		if isCritical {
-			if !safeSendCh(d.events, evt, criticalSendTimeout) {
-				d.logger.Error("event channel full, CRITICAL event timed out")
-			}
-		} else if isSemiCritical {
-			if !safeSendCh(d.events, evt, semiCriticalSendTimeout) {
-				d.logger.Warn("event channel full, semi-critical event timed out")
-			}
-		} else {
-			if !safeTrySendCh(d.events, evt) {
-				d.logger.Warn("event channel full, dropping event")
-			}
-		}
+		d.deliver(d.main, evt, criticalSendTimeout)
 	}
+	for _, sub := range subs {
+		d.deliver(sub, evt, 500*time.Millisecond)
+	}
+}
 
-	// Send to all subscribers (outside lock)
-	// Use a shorter timeout for subscriber sends: if a subscriber can't
-	// consume within 500ms, it's already too slow and blocking the
-	// dispatcher is worse than dropping the event.
-	const subscriberCriticalTimeout = 500 * time.Millisecond
-	for _, ch := range subs {
-		if isCritical {
-			if !safeSendCh(ch, evt, subscriberCriticalTimeout) {
-				d.logger.Error("subscriber channel full, CRITICAL event timed out")
-			}
-		} else if isSemiCritical {
-			if !safeSendCh(ch, evt, semiCriticalSendTimeout) {
-				d.logger.Warn("subscriber channel full, semi-critical event timed out")
-			}
-		} else {
-			if !safeTrySendCh(ch, evt) {
-				d.logger.Warn("subscriber channel full, dropping event")
-			}
+func (d *ChannelDispatcher) deliver(dest *eventChannel, evt interface{}, criticalTimeout time.Duration) {
+	switch evt.(type) {
+	case CriticalEvent:
+		if !dest.send(evt, criticalTimeout) {
+			d.logger.Error("event channel full, CRITICAL event timed out")
+		}
+	case SemiCriticalEvent:
+		if !dest.send(evt, semiCriticalSendTimeout) {
+			d.logger.Warn("event channel full, semi-critical event timed out")
+		}
+	default:
+		if !dest.send(evt, 0) {
+			d.logger.Warn("event channel full, dropping event")
 		}
 	}
 }
 
-// Close shuts down the dispatcher.
 func (d *ChannelDispatcher) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-
 	if d.closed {
 		return
 	}
 	d.closed = true
-
-	for _, ch := range d.subscribers {
-		close(ch)
+	d.main.close()
+	for _, sub := range d.subscribers {
+		sub.close()
 	}
-	d.subscribers = make(map[uint64]chan interface{})
-	close(d.events)
+	clear(d.subscribers)
 }
 
-// Events returns the main event channel.
 func (d *ChannelDispatcher) Events() <-chan interface{} {
 	d.hasMainConsumer.Store(true)
-	return d.events
+	return d.main.ch
 }
 
 // CallbackDispatcher uses callback functions (OpenCode style).

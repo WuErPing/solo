@@ -1,4 +1,4 @@
-import type { Idea, IdeaPlan } from "@server/server/schedule/ideas-schemas";
+import type { Idea, IdeaPlan, IdeaRun } from "@server/server/schedule/ideas-schemas";
 export type { Idea, IdeaPlan, IdeasAction } from "@server/server/schedule/ideas-schemas";
 
 export function newPlan(
@@ -76,4 +76,45 @@ export function formatAt(value: string, zone?: string) {
     minute: "2-digit",
     hourCycle: "h23",
   });
+}
+
+function elapsed(run: IdeaRun): string {
+  if (!run.finishedAt) return "";
+  const ms = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return "<1s";
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  return minutes + "m" + (seconds % 60 ? " " + (seconds % 60) + "s" : "");
+}
+
+function oldResult(text: string) {
+  const chars = Array.from(text.trim().replace(/\s+/g, " "));
+  return chars.length > 280 ? chars.slice(0, 279).join("") + "…" : chars.join("");
+}
+
+// Older hosts didn't snapshot the task. Never substitute the current prompt
+// or project, which may have changed between runs.
+export function describeRun(run: IdeaRun) {
+  const duration = elapsed(run);
+  const description = run.description?.trim() || run.instructions?.trim() || "";
+  const saved = run.summary?.trim();
+  if (run.status === "running") {
+    return { status: "Running", summary: "Work in progress", problem: false, duration, description };
+  }
+  if (run.status === "failed" || run.status === "interrupted" || run.error?.trim()) {
+    const interrupted = run.status === "interrupted";
+    const fallback = interrupted ? "Run interrupted. Check the project before retrying." : "The agent reported a failure.";
+    const summary = oldResult(run.error || "") || saved || fallback;
+    return { status: interrupted ? "Interrupted" : "Failed", problem: true, summary, duration, description };
+  }
+  const result = saved || oldResult(run.output || "");
+  return {
+    status: result ? "Completed" : "No result",
+    summary: result || "No result was saved. Check the project and CLI login before retrying.",
+    problem: !result,
+    duration,
+    description,
+  };
 }

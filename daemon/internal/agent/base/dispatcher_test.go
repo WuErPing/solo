@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -39,13 +40,8 @@ func (testCriticalEvent) IsCriticalEvent() bool { return true }
 func fillSubscriberChannel(d *ChannelDispatcher, subCh <-chan interface{}, n int) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	for _, ch := range d.subscribers {
-		if ch == subCh {
-			for i := 0; i < n; i++ {
-				ch <- "filler"
-			}
-			return
-		}
+	for range n {
+		d.subscribers[subCh].ch <- "filler"
 	}
 }
 
@@ -209,7 +205,7 @@ func TestChannelDispatcher_Emit_CriticalEventMainChannelTimeout(t *testing.T) {
 
 	// Fill the main events channel.
 	for i := 0; i < 256; i++ {
-		d.events <- "filler"
+		d.main.ch <- "filler"
 	}
 
 	// Subscribe a fast subscriber to verify the subscriber path still works.
@@ -359,5 +355,63 @@ func TestChannelDispatcher_Emit_SemiCriticalEvent_SlowSubscriberTimeout(t *testi
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Emit took %v — semi-critical should use the short %v timeout, not criticalSendTimeout", elapsed, semiCriticalSendTimeout)
+	}
+}
+
+func TestDispatcherCloseDuringBlockedSend(t *testing.T) {
+	for _, main := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			d := NewChannelDispatcher(slog.New(slog.NewTextHandler(io.Discard, nil)))
+			defer d.Close()
+			var ch <-chan interface{}
+			if main {
+				ch = d.Events()
+			} else {
+				ch = d.Subscribe()
+			}
+			for range cap(ch) {
+				d.Emit("filled")
+			}
+			finished := make(chan struct{})
+			go func() { defer close(finished); d.Emit(testCriticalEvent{}) }()
+			synctest.Wait()
+			before := time.Now()
+			if main {
+				d.Close()
+			} else {
+				d.Unsubscribe(ch)
+			}
+			<-finished
+			if time.Since(before) > 0 {
+				t.Error("blocked send waited for timeout")
+			}
+			for range cap(ch) {
+				<-ch
+			}
+			if _, ok := <-ch; ok {
+				t.Error("expected closed channel")
+			}
+		})
+	}
+}
+
+func TestConcurrentDispatcherShutdown(_ *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for range 24 {
+		d := NewChannelDispatcher(logger)
+		d.Events()
+		sub := d.Subscribe()
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Go(func() {
+			<-start
+			for range 16 {
+				d.Emit(testCriticalEvent{})
+			}
+		})
+		wg.Go(func() { <-start; d.Unsubscribe(sub) })
+		wg.Go(func() { <-start; d.Close() })
+		close(start)
+		wg.Wait()
 	}
 }

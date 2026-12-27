@@ -313,9 +313,10 @@ func (d *Daemon) Start() error {
 	go d.prewarmOpenCodeServer()
 
 	// Start the schedule executor at daemon level so it survives session disconnects.
-	runner := newDaemonRunner(d.agentMgr, d.logger)
-	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
 	execCtx, execCancel := context.WithCancel(context.Background())
+	runner := newDaemonRunner(d.agentMgr, d.logger)
+	runner.ctx = execCtx
+	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
 	d.executorCancel = execCancel
 	d.scheduleExecutor.Start(execCtx)
 	ideaRunner := newDaemonRunner(d.agentMgr, d.logger)
@@ -668,20 +669,15 @@ func (s *WSServer) Close() {
 		s.unsubscribePush()
 	}
 	s.tmuxWatcher.Stop()
-	// Collect grace sessions under the lock, but expire them after releasing
-	// it: expireGrace runs the onGraceExpire callback, which re-acquires
-	// s.mu — expiring while holding the lock self-deadlocks (RWMutex is not
-	// reentrant).
+	// Stop timers and active sockets outside the registry lock. A running
+	// grace callback can also be trying to remove its own session.
 	s.mu.Lock()
-	var graceSessions []*Session
-	for _, sess := range s.sessions {
-		if sess.IsInGrace() {
-			graceSessions = append(graceSessions, sess)
-		}
-	}
+	sessions := s.sessions
+	s.sessions = make(map[string]*Session)
 	s.mu.Unlock()
-	for _, sess := range graceSessions {
-		sess.expireGrace()
+	for _, sess := range sessions {
+		daemonmetrics.SessionsActive.Dec()
+		sess.shutdownForReplacement()
 	}
 }
 
@@ -787,45 +783,15 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 	// preventing it from killing healthy, long-running sessions.
 	s.fireHelloProcessed()
 
-	// Check for an existing session in grace period for this clientID.
-	// If found, attach to it instead of creating a new session.
-	// AttachSocket cancels the grace timer and resumes the session.
+	// ReplaceConn checks grace and registers the socket atomically. If
+	// expiry won, the caller still owns conn and can start a clean session.
 	s.mu.RLock()
-	existingSess, exists := s.sessions[clientID]
+	existing := s.sessions[clientID]
 	s.mu.RUnlock()
-
-	if exists && existingSess.IsInGrace() {
-		s.logger.Info("resuming session in grace period via AttachSocket", "clientId", clientID)
-		// AttachSocket blocks until the new socket disconnects.
-		// It cancels the grace timer, pushes current state, and enters grace again on disconnect.
-		existingSess.AttachSocket(conn)
-		// After AttachSocket returns the client disconnected again.
-		// If the session is still in grace, keep it in the map for another
-		// potential reconnect; otherwise remove it.
-		s.mu.Lock()
-		if s.sessions[clientID] == existingSess && !existingSess.IsInGrace() {
-			delete(s.sessions, clientID)
-			daemonmetrics.SessionsActive.Dec()
-		}
-		s.mu.Unlock()
+	if existing != nil && existing.ReplaceConn(conn) == nil {
+		// Expiry removes the session. Another socket may already be active.
 		s.logger.Info("client disconnected after session resume", "clientId", clientID)
 		return
-	}
-	if exists && existingSess.IsAttaching() {
-		// A concurrent AttachSocket is in progress on this session. If the
-		// read-loop is stuck on a stale socket (e.g. iOS app reconnected via
-		// relay with a new connectionId while the old data socket appears
-		// alive), force-close the attaching socket and replace the session
-		// so the client can reconnect. shutdownForReplacement closes the
-		// attaching conn, which unblocks readLoopFor and lets the old
-		// AttachSocket goroutine exit.
-		s.logger.Warn("session is stuck attaching, replacing with new session", "clientId", clientID)
-		existingSess.shutdownForReplacement()
-		// Fall through to create a fresh session below.
-	}
-	if exists {
-		s.logger.Warn("replacing existing non-grace session for client", "clientId", clientID)
-		existingSess.shutdownForReplacement()
 	}
 
 	sess := NewSessionWithConfig(clientID, string(clientType), conn, SessionConfig{
@@ -875,21 +841,26 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 	daemonmetrics.ConnectionsTotal.Inc()
 
 	s.mu.Lock()
+	select {
+	case <-s.done:
+		s.mu.Unlock()
+		sess.shutdownForReplacement()
+		return
+	default:
+	}
+	previous := s.sessions[clientID]
 	s.sessions[clientID] = sess
-	s.mu.Unlock()
-	daemonmetrics.SessionsActive.Inc()
-
-	sess.Run()
-
-	// After Run() returns the session may be in grace (waiting for reconnect)
-	// or fully destroyed. Only remove from map if not in grace.
-	s.mu.Lock()
-	if s.sessions[clientID] == sess && !sess.IsInGrace() {
-		delete(s.sessions, clientID)
-		daemonmetrics.SessionsActive.Dec()
+	if previous == nil {
+		daemonmetrics.SessionsActive.Inc()
 	}
 	s.mu.Unlock()
+	if previous != nil {
+		previous.shutdownForReplacement()
+	}
 
+	sess.Run()
+	// The expiry callback only removes this specific session. A new socket
+	// may have resumed it by the time Run returns.
 	s.logger.Info("client disconnected", "clientId", clientID)
 }
 

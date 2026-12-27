@@ -84,10 +84,13 @@ func (e *Executor) tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !e.store.stillDue(sched) {
+			continue
+		}
 		e.logger.Info("running schedule", "id", sched.ID, "name", sched.Name, "prompt", sched.Prompt)
 		result := e.runner.Run(sched)
 		e.logger.Info("schedule run complete", "id", sched.ID, "error", result.Error, "hasOutput", result.Output != nil)
-		if _, err := e.store.RecordRun(sched.ID, result); err != nil {
+		if _, err := e.store.recordRun(sched.ID, sched.NextRunAt, result); err != nil {
 			e.logger.Error("failed to record run", "id", sched.ID, "error", err)
 		}
 	}

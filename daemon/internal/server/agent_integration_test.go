@@ -129,10 +129,11 @@ func TestCreateAgentViaWebSocket(t *testing.T) {
 		t.Fatalf("write create_agent: %v", err)
 	}
 
-	// Read messages until we get agent_created
+	// The manager can emit agent_update before the create handler persists
+	// the workspace. Wait for its upsert before TempDir cleanup removes it.
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var foundCreated, foundUpdate bool
-	for !foundCreated || !foundUpdate {
+	var foundCreated, foundUpdate, foundWorkspace bool
+	for !foundCreated || !foundUpdate || !foundWorkspace {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatalf("read: %v", err)
@@ -168,6 +169,9 @@ func TestCreateAgentViaWebSocket(t *testing.T) {
 		}
 		if peek.Type == "agent_update" && peek.Payload.Kind == "upsert" {
 			foundUpdate = true
+		}
+		if peek.Type == "workspace_update" && peek.Payload.Kind == "upsert" {
+			foundWorkspace = true
 		}
 	}
 

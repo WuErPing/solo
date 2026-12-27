@@ -1,7 +1,7 @@
 # Kimi & Cursor-Agent Provider Integration
 
 > Analysis date: 2026-05-21
-> Status update: 2026-06-13
+> Status update: 2026-12-27
 > Scope: daemon (Go) + app-bridge (TS) + app (React Native)
 
 ---
@@ -10,23 +10,30 @@
 
 | Provider | 状态 | 集成方式 | 复杂度 |
 |---------|------|---------|--------|
-| **Kimi** | **✅ 已实现** | Wire mode (`kimi --wire`), JSON-RPC 2.0 stdio | — |
+| **Kimi** | **✅ 已实现** | 聊天使用 Wire，定时新会话优先使用 Kimi Code ACP | — |
 | **Cursor-Agent** | **❌ 未实现** | Print mode (`cursor agent --print --output-format stream-json`) | Medium |
 
 ---
 
 ## Kimi — 已实现
 
-Kimi Wire mode provider 已完整实现，无需进一步工作。
+交互聊天、已有 Agent 和 Loop 保留 Wire。Ideas 与新建临时 Agent 的定时任务优先选择新版 `kimi acp`。额度检查和创建任务都通过 `ProviderRegistry.GetScheduled` 选择客户端。仅安装旧版时沿用 Wire。详见 [Kimi Code 定时执行](../product/ideas.md#kimi-code-定时执行)。
 
-**实现文件**:
+每个 ACP 进程只接收一次 `session/prompt`。完成 `initialize` 和 `session/new` 后，按模板设置模型、思考强度与权限。未指定模型和思考强度时保留 CLI 默认值。Ideas 使用 `yolo`，普通定时任务保留模板权限，未设置时使用 `default`。仅在 `end_turn` 且有最终文本时报告成功。工具活动更新卡顿检测，思考内容和工具原始返回值不写入运行总结。
+
+常规测试使用临时假 CLI。对已登录的测试主机，从仓库根目录执行 `SOLO_TEST_KIMI_ACP=1 go test ./daemon/internal/server -run '^TestLiveKimiIdeaQueue$' -count=1 -v` 可用真实 Kimi 执行一次文件写入和回读，消耗一次模型任务的额度。测试使用独立临时目录和模拟额度，原任务队列保持不变。
+
+**实现文件**
+
+- `daemon/internal/agent/providers/kimi/scheduled.go` — 调度专用客户端与会话
+- `daemon/internal/agent/providers/kimi/acp.go` — ACP 会话、权限与结果处理
 - `daemon/internal/agent/providers/kimi/client.go` — Wire mode, JSON-RPC 2.0 stdio, EventPump
 - `daemon/internal/agent/providers/kimi/client_test.go` — 单元测试
 - `daemon/internal/agent/provider_registry.go` — `kimi` ID/Label/Modes 注册
 - `app-bridge/src/server/agent/provider-manifest.ts` — `KIMI_MODES` 定义
 - `app/src/utils/provider-command-templates.ts` — `kimi-cli --resume {sessionId}` 命令模板
 
-**技术选型**: `kimi --wire`（JSON-RPC 2.0 over stdin/stdout）提供真正的双向流式传输，避免了 `--print --output-format stream-json` 的"整轮缓冲"问题。
+聊天模式使用 `kimi-cli --wire`（JSON-RPC 2.0 over stdin/stdout）提供真正的双向流式传输，避免了 `--print --output-format stream-json` 的"整轮缓冲"问题。
 
 ---
 

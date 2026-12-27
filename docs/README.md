@@ -221,10 +221,10 @@ AI provider integration research and implementation plans.
 
 | Document | Summary |
 |----------|---------|
-| [Kimi Wire vs ACP](providers/kimi-wire-vs-acp.md) | Wire mode recommended (full feature set, stdio-only) |
-| [Kimi & Cursor-Agent Integration](providers/kimi-cursor-integration.md) | Wire for Kimi; Print for Cursor-Agent |
+| [Kimi Wire vs ACP](providers/kimi-wire-vs-acp.md) | Historical comparison for Kimi CLI v1 |
+| [Kimi & Cursor-Agent Integration](providers/kimi-cursor-integration.md) | Wire chat and Kimi Code ACP schedules |
 
-**Implemented**: Claude, Kimi (Wire), OpenCode (SSE), Pi, Codex.
+**Implemented**: Claude, Kimi (Wire and ACP), OpenCode (SSE), Pi, Codex.
 **Dev-only**: Mock (`SOLO_ENABLE_MOCK_PROVIDER=1`). **Planned**: Cursor-Agent.
 
 ---

@@ -176,7 +176,10 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	t.Status = "running"
 	t.Reason = ""
 	t.CheckAt = ""
-	run := protocol.IdeaRun{ScheduledAt: t.NextAt, StartedAt: stamp(now), Provider: provider, Status: "running"}
+	run := protocol.IdeaRun{
+		ScheduledAt: t.NextAt, StartedAt: stamp(now), Provider: provider, Status: "running",
+		Cwd: t.Plan.Cwd, Instructions: conciseText(i.Prompt, 180),
+	}
 	i.Runs = append([]protocol.IdeaRun{run}, i.Runs[:min(len(i.Runs), 9)]...)
 	if err := s.putLocked(i, false); err != nil {
 		return nil, err
@@ -205,12 +208,7 @@ func (s *Ideas) finish(id string, result RunResult) error {
 	i.Task = &t
 	i.Runs = slices.Clone(i.Runs)
 	run := &i.Runs[0]
-	run.Status = "completed"
-	run.Output = boundedText(result.Output)
-	if result.Error != nil {
-		run.Status = "failed"
-		run.Error = boundedText(result.Error)
-	}
+	completeIdeaRun(run, result)
 	run.FinishedAt = stamp(now)
 	advance(&t, now, run.Status)
 	s.pending = &i

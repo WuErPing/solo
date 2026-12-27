@@ -104,13 +104,16 @@ Solo checks the pane identity before restoring an input draft or sending text. I
 1. Open **Usage** on the intended host. Check that usage reporting and the coding CLI refer to the same account.
 2. In **Ideas → New**, enter a title and instructions such as “Review the parser tests and list uncovered edge cases. Leave the files unchanged.” **Save idea** stores a draft without starting an agent.
 3. Choose **Schedule**, select the project directory, then choose tomorrow, **Once**, **00:00–08:00**, and **Auto**. Select **Add to queue**. For recurring work choose **Daily**, **Weekdays**, or **Weekly**.
-4. Check **Task queue → Run history** for the provider, result, or error. **Edit** changes the title and instructions for the next run while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
+4. Check **Task queue → Run history** for the actual provider, elapsed time, **What ran** and **Result summary**. **Task** shows a launch-time instruction excerpt if the agent omitted its activity report. Open **Show details** to inspect timing, the working directory and retained output. For **No result**, verify the project and CLI login before scheduling another run.
+5. **Edit** changes the title and instructions for the next run while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
 
 To change the time or project, choose **Cancel schedule** and schedule the saved Idea again.
 
 The window controls when a run can **start**. Solo saves the time zone shown in the form. Keep the host awake and its daemon running. The phone and browser can disconnect. Each host runs one queued Idea at a time, with a five-minute timeout per run.
 
 **Auto** compares each available provider’s lowest remaining percentage across applicable quota windows. It chooses the provider with the most headroom above the threshold, **20%** by default. If no provider has enough verified quota, Solo checks again about every five minutes within the window. This check cannot cap spending. See [Ideas and task queue](../product/ideas.md) for missed windows and interrupted runs.
+
+For Kimi Ideas, sign in with `kimi login` on the execution host. Solo starts a fresh `kimi acp` session using the CLI's default model and thinking effort. In `yolo` mode routine commands and file edits can proceed automatically. A request for manual permission fails the run. Check for partial work before retrying. Set `KIMI_CODE_PATH` to an absolute executable path if the daemon cannot find Kimi Code. See [Kimi scheduling](../product/ideas.md#kimi-code-定时执行) for lookup order and legacy hosts.
 
 ### Usage tracking
 

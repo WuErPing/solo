@@ -14,11 +14,15 @@ type RunResult struct {
 }
 
 func (st *Store) RecordRun(scheduleID string, result RunResult) (*protocol.StoredSchedule, error) {
+	return st.recordRun(scheduleID, nil, result)
+}
+
+func (st *Store) recordRun(scheduleID string, slot *string, result RunResult) (*protocol.StoredSchedule, error) {
 	st.mu.Lock()
+	defer st.mu.Unlock()
 
 	s, ok := st.schedules[scheduleID]
 	if !ok {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule not found")
 	}
 
@@ -31,8 +35,11 @@ func (st *Store) RecordRun(scheduleID string, result RunResult) (*protocol.Store
 	}
 
 	scheduledFor := nowStr
-	if s.NextRunAt != nil && *s.NextRunAt != "" {
-		scheduledFor = *s.NextRunAt
+	if slot == nil {
+		slot = s.NextRunAt
+	}
+	if slot != nil && *slot != "" {
+		scheduledFor = *slot
 	}
 
 	run := protocol.ScheduleRun{
@@ -50,25 +57,19 @@ func (st *Store) RecordRun(scheduleID string, result RunResult) (*protocol.Store
 	s.LastRunAt = &nowStr
 	s.UpdatedAt = nowStr
 
-	next := NextRunAt(s.Cadence, now)
-	if next != nil {
-		nextStr := next.Format(time.RFC3339)
-		s.NextRunAt = &nextStr
-	} else {
-		s.NextRunAt = nil
+	// A plan edited while running already has its own next slot.
+	if slot == s.NextRunAt {
+		next := NextRunAt(s.Cadence, now)
+		if next != nil {
+			nextStr := next.Format(time.RFC3339)
+			s.NextRunAt = &nextStr
+		} else {
+			s.NextRunAt = nil
+		}
+
+		if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
+			s.Status = "completed"
+		}
 	}
-
-	if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
-		s.Status = "completed"
-	}
-
-	err := st.saveLocked()
-	st.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	loaded, _ := st.Get(scheduleID)
-	return loaded, nil
+	return st.saveSnapshotLocked(s)
 }

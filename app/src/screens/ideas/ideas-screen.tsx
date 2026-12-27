@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useHosts } from "@/runtime/host-runtime";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
 import {
+  describeRun,
   formatAt,
   orderedIdeas,
   providerName,
@@ -21,61 +22,22 @@ import { IdeaEditor, type Editor } from "./idea-editor";
 import { Choices, styles } from "./idea-ui";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { useIdeas } from "./use-ideas";
-
-function RunHistory({ item }: { item: Idea }) {
-  const [open, setOpen] = useState(false);
-  if (!item.runs.length) return null;
-  const last = item.runs[0];
-  return (
-    <View style={styles.stack}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        style={styles.inset}
-      >
-        <Text style={styles.label}>
-          {providerName(last.provider)} · {last.status} · {formatAt(last.startedAt)}
-        </Text>
-        {!open && (
-          <Text numberOfLines={2} style={last.error ? styles.error : styles.meta}>
-            {last.error || last.output || "No output yet"}
-          </Text>
-        )}
-        <Text style={styles.active}>
-          {open ? "Hide history" : `Run history (${item.runs.length})`}
-        </Text>
-      </Pressable>
-      {open &&
-        item.runs.map((run) => (
-          <View style={styles.inset} key={run.startedAt}>
-            <Text style={styles.label}>
-              {providerName(run.provider)} · {run.status}
-            </Text>
-            <Text style={styles.meta}>
-              {formatAt(run.startedAt)}
-              {run.finishedAt ? " – " + formatAt(run.finishedAt) : ""}
-            </Text>
-            {run.error && (
-              <Text selectable style={styles.error}>
-                {run.error}
-              </Text>
-            )}
-            {run.output && (
-              <Text selectable style={styles.body}>
-                {run.output}
-              </Text>
-            )}
-          </View>
-        ))}
-    </View>
-  );
-}
+import { RunHistory } from "./idea-run-history";
 
 function statusColor(status?: string) {
   if (!status || status === "paused" || status === "waiting") return styles.meta;
   if (["failed", "expired", "interrupted"].includes(status)) return styles.error;
   return styles.active;
+}
+
+function TaskStatus({ item }: { item: Idea }) {
+  const status = item.task?.status;
+  const last = item.runs[0];
+  if (status === "completed" && last) {
+    const report = describeRun(last);
+    if (report.problem) return <Text style={[styles.status, styles.error]}>{report.status}</Text>;
+  }
+  return <Text style={[styles.status, statusColor(status)]}>{status ?? "Draft"}</Text>;
 }
 
 function IdeaCard({
@@ -98,7 +60,7 @@ function IdeaCard({
     <View style={styles.card}>
       <View style={styles.inline}>
         <Text style={[styles.heading, styles.fill]}>{item.title}</Text>
-        <Text style={[styles.status, statusColor(status)]}>{status ?? "Draft"}</Text>
+        <TaskStatus item={item} />
       </View>
       <Pressable
         accessibilityRole="button"

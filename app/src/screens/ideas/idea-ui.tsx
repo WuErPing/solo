@@ -108,6 +108,8 @@ export const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   inset: { padding: 12, gap: 5, borderRadius: 12, backgroundColor: theme.colors.surface2 },
+  runLabel: { marginTop: 6, fontSize: 13, fontWeight: "600", color: theme.colors.foregroundMuted },
+  runToggle: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   status: { textTransform: "capitalize", fontWeight: "600" },
   heading: {
     fontSize: 17,

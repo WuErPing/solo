@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +184,21 @@ func validateScheduleTarget(t protocol.ScheduleTarget) error {
 	return nil
 }
 
+// scheduleSnapshot copies the mutable state while st.mu is held. Pointer
+// fields (including NextRunAt) are replaced, never modified in place.
+func scheduleSnapshot(s *protocol.StoredSchedule) *protocol.StoredSchedule {
+	snapshot := *s
+	snapshot.Runs = slices.Clone(s.Runs)
+	return &snapshot
+}
+
+func (st *Store) saveSnapshotLocked(s *protocol.StoredSchedule) (*protocol.StoredSchedule, error) {
+	if err := st.saveLocked(); err != nil {
+		return nil, err
+	}
+	return scheduleSnapshot(s), nil
+}
+
 func (st *Store) Create(input protocol.ScheduleCreateRequest) (*protocol.StoredSchedule, error) {
 	if strings.TrimSpace(input.Prompt) == "" {
 		return nil, fmt.Errorf("prompt is required")
@@ -226,15 +242,9 @@ func (st *Store) Create(input protocol.ScheduleCreateRequest) (*protocol.StoredS
 	}
 
 	st.mu.Lock()
+	defer st.mu.Unlock()
 	st.schedules[schedule.ID] = schedule
-	err := st.saveLocked()
-	st.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	return schedule, nil
+	return st.saveSnapshotLocked(schedule)
 }
 
 func (st *Store) List() []protocol.ScheduleSummary {
@@ -255,61 +265,42 @@ func (st *Store) Get(id string) (*protocol.StoredSchedule, bool) {
 	if !ok {
 		return nil, false
 	}
-	schedCopy := *s
-	schedCopy.Runs = make([]protocol.ScheduleRun, len(s.Runs))
-	copy(schedCopy.Runs, s.Runs)
-	return &schedCopy, true
+	return scheduleSnapshot(s), true
 }
 
 func (st *Store) Pause(id string) (*protocol.StoredSchedule, error) {
 	st.mu.Lock()
+	defer st.mu.Unlock()
 
 	s, ok := st.schedules[id]
 	if !ok {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule not found")
 	}
 	if s.Status == "paused" {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule already paused")
 	}
 	s.Status = "paused"
 	now := nowISO()
 	s.PausedAt = &now
 	s.UpdatedAt = now
-	err := st.saveLocked()
-	st.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	return s, nil
+	return st.saveSnapshotLocked(s)
 }
 
 func (st *Store) Resume(id string) (*protocol.StoredSchedule, error) {
 	st.mu.Lock()
+	defer st.mu.Unlock()
 
 	s, ok := st.schedules[id]
 	if !ok {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule not found")
 	}
 	if s.Status == "active" {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule already active")
 	}
 	s.Status = "active"
 	s.NextRunAt = computeNextRun(s.Cadence)
 	s.UpdatedAt = nowISO()
-	err := st.saveLocked()
-	st.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	return s, nil
+	return st.saveSnapshotLocked(s)
 }
 
 func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredSchedule, error) {
@@ -330,9 +321,9 @@ func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredS
 	}
 
 	st.mu.Lock()
+	defer st.mu.Unlock()
 	s, ok := st.schedules[input.ScheduleID]
 	if !ok {
-		st.mu.Unlock()
 		return nil, fmt.Errorf("schedule not found")
 	}
 
@@ -361,14 +352,7 @@ func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredS
 	} else {
 		s.ExpiresAt = nil
 	}
-	err := st.saveLocked()
-	st.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	return s, nil
+	return st.saveSnapshotLocked(s)
 }
 
 func (st *Store) Delete(id string) error {

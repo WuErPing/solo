@@ -105,7 +105,12 @@ func (s *Session) handleKillTerminal(m *protocol.KillTerminalRequest) {
 }
 
 func (s *Session) handleSubscribeTerminals(_ *protocol.SubscribeTerminalsRequest) {
-	unsub := s.terminalMgr.SubscribeTerminalsChanged(func(event terminal.TerminalsChangedEvent) {
+	s.slotMu.Lock()
+	defer s.slotMu.Unlock()
+	if s.terminalsClosed || s.terminalListUnsub != nil {
+		return
+	}
+	s.terminalListUnsub = s.terminalMgr.SubscribeTerminalsChanged(func(event terminal.TerminalsChangedEvent) {
 		terminals := s.terminalMgr.ListTerminals(event.Cwd)
 		if terminals == nil {
 			terminals = []protocol.TerminalInfo{}
@@ -118,12 +123,15 @@ func (s *Session) handleSubscribeTerminals(_ *protocol.SubscribeTerminalsRequest
 			},
 		}))
 	})
-	s.terminalSubscriptions = append(s.terminalSubscriptions, unsub)
 }
 
 func (s *Session) handleUnsubscribeTerminals(_ *protocol.UnsubscribeTerminalsRequest) {
-	// Unsubscribe from all terminals_changed subscriptions
-	// This is a simplified implementation - in production, track per-subscription unsub funcs
+	s.slotMu.Lock()
+	defer s.slotMu.Unlock()
+	if s.terminalListUnsub != nil {
+		s.terminalListUnsub()
+		s.terminalListUnsub = nil
+	}
 }
 
 func (s *Session) handleSubscribeTerminal(m *protocol.SubscribeTerminalRequest) {
@@ -352,38 +360,57 @@ func (s *Session) handleTerminalResizeBinary(slot byte, payload []byte) {
 // subscriber's slot.
 func (s *Session) subscribeTerminalOutput(proc *terminal.TerminalProcess) (byte, error) {
 	s.slotMu.Lock()
-	// Check if already subscribed
+	defer s.slotMu.Unlock()
+	if s.terminalsClosed {
+		return 0, fmt.Errorf("session closed")
+	}
 	if slot, ok := s.terminalToSlot[proc.ID]; ok {
-		s.slotMu.Unlock()
 		return slot, nil
 	}
-
 	slot, ok := allocateFreeSlotLocked(s.slotToTerminal)
 	if !ok {
-		s.slotMu.Unlock()
 		return 0, fmt.Errorf("terminal output slots exhausted (max 256 subscriptions)")
 	}
 	s.slotToTerminal[slot] = proc
 	s.terminalToSlot[proc.ID] = slot
-	s.slotMu.Unlock()
-
-	coalescer := terminal.NewOutputCoalescer(func(data []byte) {
-		s.SendBinaryFrame(protocol.TerminalStreamFrame{
-			Opcode:  protocol.TerminalOutput,
-			Slot:    slot,
-			Payload: data,
-		})
+	if s.terminalSubscriptions == nil {
+		s.terminalSubscriptions = make(map[string]*terminalSubscription)
+	}
+	sub := &terminalSubscription{}
+	s.terminalSubscriptions[proc.ID] = sub
+	output := terminal.NewOutputCoalescer(func(data []byte) {
+		s.slotMu.Lock()
+		defer s.slotMu.Unlock()
+		// A delayed flush may outlive the old subscription and its slot.
+		if s.terminalSubscriptions[proc.ID] != sub {
+			return
+		}
+		s.SendBinaryFrame(protocol.TerminalStreamFrame{Opcode: protocol.TerminalOutput, Slot: slot, Payload: data})
 	})
-
-	unsub := proc.Subscribe(func(data []byte) {
-		coalescer.Add(data)
-	})
-
-	s.terminalSubscriptions = append(s.terminalSubscriptions, func() {
-		unsub()
-		coalescer.Stop()
-	})
+	unsub := proc.Subscribe(output.Add)
+	sub.stop = func() { unsub(); output.Stop() }
 	return slot, nil
+}
+
+// Pointer identity distinguishes successive subscriptions to the same PTY.
+type terminalSubscription struct{ stop func() }
+
+func (s *Session) closeTerminalSubscriptions() {
+	s.slotMu.Lock()
+	s.terminalsClosed = true
+	unsub := s.terminalListUnsub
+	s.terminalListUnsub = nil
+	subs := s.terminalSubscriptions
+	s.terminalSubscriptions = nil
+	clear(s.terminalToSlot)
+	clear(s.slotToTerminal)
+	s.slotMu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
+	for _, sub := range subs {
+		sub.stop()
+	}
 }
 
 // allocateFreeSlotLocked returns the lowest slot in [0,255] not present in
@@ -402,9 +429,15 @@ func allocateFreeSlotLocked(slotToTerminal map[byte]*terminal.TerminalProcess) (
 // making it available for reuse. Safe to call for terminals without a slot.
 func (s *Session) releaseTerminalSlot(terminalID string) {
 	s.slotMu.Lock()
-	defer s.slotMu.Unlock()
+	sub := s.terminalSubscriptions[terminalID]
+	delete(s.terminalSubscriptions, terminalID)
 	if slot, ok := s.terminalToSlot[terminalID]; ok {
 		delete(s.terminalToSlot, terminalID)
 		delete(s.slotToTerminal, slot)
+	}
+	s.slotMu.Unlock()
+	// Stop may synchronously flush buffered output and reacquire slotMu.
+	if sub != nil {
+		sub.stop()
 	}
 }

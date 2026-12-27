@@ -49,7 +49,7 @@ func TestExecutor_RunsDueSchedules(t *testing.T) {
 		Cadence: protocol.ScheduleCadence{Type: "every", EveryMs: 1},
 		Target:  protocol.ScheduleTarget{Type: "agent", AgentID: "a"},
 	})
-	makeScheduleDue(sched)
+	makeScheduleDue(store.schedules[sched.ID])
 
 	runner := &fakeRunner{}
 	executor := NewExecutor(store, runner, 10*time.Millisecond, testLogger)
@@ -84,7 +84,7 @@ func TestExecutor_RecordsFailure(t *testing.T) {
 		Cadence: protocol.ScheduleCadence{Type: "every", EveryMs: 1},
 		Target:  protocol.ScheduleTarget{Type: "agent", AgentID: "a"},
 	})
-	makeScheduleDue(sched)
+	makeScheduleDue(store.schedules[sched.ID])
 
 	errMsg := "agent crashed"
 	runner := &fakeRunner{
@@ -159,7 +159,7 @@ func TestExecutor_RespectsMaxRuns(t *testing.T) {
 		Target:  protocol.ScheduleTarget{Type: "agent", AgentID: "a"},
 		MaxRuns: &maxRuns,
 	})
-	makeScheduleDue(sched)
+	makeScheduleDue(store.schedules[sched.ID])
 
 	runner := &fakeRunner{}
 	executor := NewExecutor(store, runner, 10*time.Millisecond, testLogger)
@@ -177,5 +177,76 @@ func TestExecutor_RespectsMaxRuns(t *testing.T) {
 	}
 	if len(updated.Runs) != 1 {
 		t.Errorf("expected exactly 1 run, got %d", len(updated.Runs))
+	}
+}
+
+type scheduleRunFunc func(protocol.StoredSchedule) RunResult
+
+func (f scheduleRunFunc) Run(s protocol.StoredSchedule) RunResult { return f(s) }
+
+func TestExecutorRechecksDueBatchBeforeEachRun(t *testing.T) {
+	for _, op := range []string{"pause", "delete", "reschedule"} {
+		t.Run(op, func(t *testing.T) {
+			st := NewStore()
+			cadence := protocol.ScheduleCadence{Type: "every", EveryMs: 3600000}
+			target := protocol.ScheduleTarget{Type: "agent", AgentID: "placeholder"}
+			for range 2 {
+				rec, err := st.Create(protocol.ScheduleCreateRequest{Prompt: "old", Cadence: cadence, Target: target})
+				if err != nil {
+					t.Fatal(err)
+				}
+				past := time.Now().Add(-time.Minute).Format(time.RFC3339)
+				st.schedules[rec.ID].NextRunAt = &past
+			}
+			calls := 0
+			runner := scheduleRunFunc(func(job protocol.StoredSchedule) RunResult {
+				calls++
+				if calls > 1 {
+					t.Errorf("%s already completed but second task still ran with prompt %q", op, job.Prompt)
+					return RunResult{}
+				}
+				for _, item := range st.List() {
+					if item.ID == job.ID {
+						continue
+					}
+					var err error
+					switch op {
+					case "pause":
+						_, err = st.Pause(item.ID)
+					case "delete":
+						err = st.Delete(item.ID)
+					case "reschedule":
+						_, err = st.Update(protocol.ScheduleUpdateRequest{ScheduleID: item.ID, Prompt: "new", Cadence: cadence, Target: target})
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return RunResult{}
+			})
+			NewExecutor(st, runner, time.Minute, testLogger).tick(t.Context())
+			if calls != 1 {
+				t.Errorf("jobs run=%d want 1", calls)
+			}
+		})
+	}
+}
+
+func TestRunningScheduleKeepsNewPlan(t *testing.T) {
+	st := NewStore()
+	job := makeSchedule(st, protocol.ScheduleCadence{Type: "every", EveryMs: 3600000})
+	makeScheduleDue(st.schedules[job.ID])
+	slot := *st.schedules[job.ID].NextRunAt
+	runner := scheduleRunFunc(func(s protocol.StoredSchedule) RunResult {
+		_, err := st.Update(protocol.ScheduleUpdateRequest{ScheduleID: s.ID, Prompt: "new", Cadence: protocol.ScheduleCadence{Type: "every", EveryMs: 7200000}, Target: s.Target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return RunResult{}
+	})
+	NewExecutor(st, runner, time.Minute, testLogger).tick(t.Context())
+	got, _ := st.Get(job.ID)
+	if got.Prompt != "new" || len(got.Runs) != 1 || got.Runs[0].ScheduledFor != slot {
+		t.Fatalf("wrong run attribution: %+v", got)
 	}
 }

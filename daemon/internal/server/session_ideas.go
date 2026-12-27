@@ -29,7 +29,7 @@ func (d *Daemon) ideaQuotas(ctx context.Context) []protocol.UsageQuotaSnapshot {
 		if !d.registry.Enabled(name) {
 			return false
 		}
-		cli, err := d.registry.Get(name)
+		cli, err := d.registry.GetScheduled(name)
 		return err == nil && cli.IsAvailable(ctx) == nil
 	})
 	// A provider may have been disabled while another quota endpoint was slow.

@@ -2,7 +2,7 @@ package agent
 
 import (
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/WuErPing/solo/protocol"
 )
@@ -29,55 +29,24 @@ func TestAgentManager_DroppedEventCount_IncrementOnDrop(t *testing.T) {
 
 	mgr := createTestManager(t)
 
-	// Build a MockAgentSession with a large event buffer so we can send
-	// many events without blocking.
-	mockSession := &MockAgentSession{}
-	mockSession.events = make(chan AgentStreamEvent, 500)
-
-	// Create a minimal ManagedAgent pointing at our mock session.
-	sess := newSubscribeSignalSession(mockSession)
-	ag := &ManagedAgent{
-		ID:        "drop-test-agent",
-		Provider:  "mock",
-		Lifecycle: protocol.AgentRunning,
-		Session:   sess,
-	}
-
-	// Start subscribeToSession — it reads from mockSession.events via Subscribe().
-	// The consumer goroutine inside subscribeToSession is intentionally slow
-	// (blocked on workCh <- event) because workChCapacity=1.
-	go mgr.subscribeToSession(ag)
-
-	// Wait until the drain goroutine has subscribed before flooding.
-	waitForSubscribe(t, sess)
-
-	// Send 200 non-critical timeline events rapidly.
-	// With workChCapacity=1, most will be dropped.
-	nonCritical := AgentStreamEvent{
-		AgentID: ag.ID,
-		Event:   protocol.TimelineStreamEvent{Item: protocol.TimelineItem{Type: "text", Text: "filler"}},
-	}
-	for i := 0; i < 200; i++ {
-		mockSession.events <- nonCritical
-	}
-	// Close the channel to signal end of events
-	close(mockSession.events)
-
-	// Poll until at least one non-critical event has been dropped, instead of
-	// sleeping a fixed duration for the subscriber goroutine to drain.
-	deadline := time.Now().Add(5 * time.Second)
-	var dropped int64
-	for {
-		dropped = mgr.DroppedEventCount()
-		if dropped > 0 {
-			break
+	// The bubble waits for both the drain and storage worker to finish
+	// before the test directory is removed. Stall the consumer until the
+	// burst is drained so a full work queue is deterministic.
+	synctest.Test(t, func(_ *testing.T) {
+		release := make(chan struct{})
+		unsubscribe := mgr.Subscribe(func(AgentEvent) { <-release })
+		defer unsubscribe()
+		events := make(chan AgentStreamEvent, 200)
+		ag := &ManagedAgent{ID: "drop-test-agent", Provider: "mock", Lifecycle: protocol.AgentRunning, Session: &MockAgentSession{events: events}}
+		mgr.subscribeToSession(ag)
+		for range cap(events) {
+			events <- AgentStreamEvent{AgentID: ag.ID, Event: protocol.TimelineStreamEvent{Item: protocol.TimelineItem{Type: "text", Text: "filler"}}}
 		}
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
+		close(events)
+		synctest.Wait()
+		close(release)
+	})
+	dropped := mgr.DroppedEventCount()
 	if dropped == 0 {
 		t.Error("DroppedEventCount() = 0; expected >0 after flooding workCh with non-critical events")
 	}

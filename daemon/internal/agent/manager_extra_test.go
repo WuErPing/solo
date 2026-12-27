@@ -775,3 +775,16 @@ func TestPendingPermissionSurvivesSnapshotAndOnlyOneClientCanClaim(t *testing.T)
 		t.Fatal("stale approval remained actionable")
 	}
 }
+
+func TestProviderActivityOnlyUpdatesStallMonitor(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	defer m.stallMonitor.Stop()
+	ag := NewManagedAgent("activity", "mock", t.TempDir(), &protocol.AgentSessionConfig{Provider: "mock"}, nil)
+	ag.SetLifecycle(protocol.AgentRunning)
+	forwarded := false
+	defer m.Subscribe(func(AgentEvent) { forwarded = true })()
+	m.handleStreamEvent(ag, AgentStreamEvent{Event: ProviderActivity{}, Timestamp: time.Now()})
+	if forwarded || !m.stallMonitor.HasRecentProgress(ag.ID) {
+		t.Fatal("provider activity should only refresh stall detection")
+	}
+}

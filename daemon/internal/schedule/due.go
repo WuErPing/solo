@@ -23,11 +23,18 @@ func (st *Store) DueSchedules(now time.Time) []protocol.StoredSchedule {
 			continue
 		}
 		if !nextRun.After(now) {
-			schedCopy := *s
-			schedCopy.Runs = make([]protocol.ScheduleRun, len(s.Runs))
-			copy(schedCopy.Runs, s.Runs)
-			result = append(result, schedCopy)
+			result = append(result, *scheduleSnapshot(s))
 		}
 	}
 	return result
+}
+
+// stillDue is the admission point for one job in the serial executor. Every
+// update, resume and completed run replaces the slot pointer, even if two
+// timestamps happen to round to the same second.
+func (st *Store) stillDue(job protocol.StoredSchedule) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	current := st.schedules[job.ID]
+	return current != nil && current.Status == "active" && job.NextRunAt != nil && current.NextRunAt == job.NextRunAt
 }

@@ -67,6 +67,20 @@ func (r *ProviderRegistry) Get(provider string) (AgentClient, error) {
 	return c, nil
 }
 
+// GetScheduled resolves the same client for quota eligibility and execution.
+// Interactive sessions and schedules targeting an existing agent keep their
+// original transport.
+func (r *ProviderRegistry) GetScheduled(provider string) (AgentClient, error) {
+	client, err := r.Get(provider)
+	if err != nil {
+		return nil, err
+	}
+	if scheduled, ok := client.(interface{ ScheduledClient() AgentClient }); ok {
+		return scheduled.ScheduledClient(), nil
+	}
+	return client, nil
+}
+
 // List returns all registered provider names.
 func (r *ProviderRegistry) List() []string {
 	r.mu.RLock()

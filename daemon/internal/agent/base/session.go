@@ -152,8 +152,15 @@ func (s *BaseSession) SetCurrentMode(mode string) {
 
 func (s *BaseSession) SetCancelFn(fn context.CancelFunc) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cancelFn = fn
+	if !s.closed {
+		s.cancelFn = fn
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (s *BaseSession) Cancel() {
@@ -194,22 +201,17 @@ func (s *BaseSession) GetRuntimeInfo() *protocol.AgentRuntimeInfo {
 		Provider:  s.provider,
 		SessionID: strPtr(s.sessionID),
 	}
-	if s.currentModel != "" {
-		info.Model = &s.currentModel
-	}
-	if s.currentMode != "" {
-		info.ModeID = &s.currentMode
-	}
-	if s.currentThinking != "" {
-		info.ThinkingOptionID = &s.currentThinking
-	}
+	info.Model = strPtr(s.currentModel)
+	info.ModeID = strPtr(s.currentMode)
+	info.ThinkingOptionID = strPtr(s.currentThinking)
 	return info
 }
 
 func (s *BaseSession) GetCurrentModePtr() *string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return &s.currentMode
+	mode := s.currentMode
+	return &mode
 }
 
 func (s *BaseSession) DescribePersistence() *protocol.AgentPersistenceHandle {

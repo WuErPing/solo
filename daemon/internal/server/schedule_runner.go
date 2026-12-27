@@ -14,7 +14,7 @@ import (
 type scheduleAgentManager interface {
 	GetAgent(agentID string) *agent.ManagedAgent
 	SendAgentMessage(ctx context.Context, agentID, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string) error
-	CreateAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error)
+	CreateScheduledAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error)
 	DeleteAgent(agentID string) error
 	Subscribe(handler agent.AgentEventFunc) func()
 }
@@ -63,6 +63,11 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 			errMsg := err.Error()
 			return schedule.RunResult{Error: &errMsg}
 		}
+		// Kimi Code's Ask When Needed mode allows routine work on Ideas.
+		// Regular schedules keep their explicit or default permissions.
+		if r.runTurn != nil && config.Provider == "kimi" && config.ModeID == nil {
+			config.ModeID = strPtr("yolo")
+		}
 		labels := map[string]string{
 			"source":     "schedule",
 			"scheduleId": sched.ID,
@@ -70,7 +75,7 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 		if sched.Target.Type == "provider" {
 			labels["providerId"] = sched.Target.ProviderID
 		}
-		ag, err := r.agentMgr.CreateAgent(ctx, &config, labels)
+		ag, err := r.agentMgr.CreateScheduledAgent(ctx, &config, labels)
 		if err != nil {
 			errMsg := fmt.Sprintf("create agent: %s", err.Error())
 			return schedule.RunResult{Error: &errMsg}
@@ -78,7 +83,7 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 		agentID = ag.ID
 		defer r.closeScheduleAgent(agentID)
 		if r.runTurn != nil {
-			text, err := r.runTurn(ctx, agentID, sched.Prompt)
+			text, err := r.runTurn(ctx, agentID, schedule.IdeaRunPrompt(sched.Prompt))
 			result := schedule.RunResult{AgentID: &agentID, Output: &text}
 			if err != nil {
 				msg := err.Error()

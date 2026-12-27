@@ -24,13 +24,17 @@ type IdeaTask struct {
 
 // genzod
 type IdeaRun struct {
-	ScheduledAt string `json:"scheduledAt"`
-	StartedAt   string `json:"startedAt"`
-	FinishedAt  string `json:"finishedAt,omitempty"`
-	Provider    string `json:"provider"`
-	Status      string `json:"status"`
-	Output      string `json:"output,omitempty"`
-	Error       string `json:"error,omitempty"`
+	ScheduledAt  string `json:"scheduledAt"`
+	StartedAt    string `json:"startedAt"`
+	FinishedAt   string `json:"finishedAt,omitempty"`
+	Provider     string `json:"provider"`
+	Status       string `json:"status"`
+	Cwd          string `json:"cwd,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Description  string `json:"description,omitempty"`
+	Summary      string `json:"summary,omitempty"`
+	Output       string `json:"output,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // genzod

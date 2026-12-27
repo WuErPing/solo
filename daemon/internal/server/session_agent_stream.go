@@ -38,8 +38,9 @@ func (s *Session) handleAgentEvent(event agent.AgentEvent) {
 		if event.Stream == nil {
 			return
 		}
-		event.Stream.AgentID = event.AgentID
-		s.handleStreamEvent(*event.Stream)
+		stream := *event.Stream
+		stream.AgentID = event.AgentID
+		s.handleStreamEvent(stream)
 	}
 }
 
@@ -126,20 +127,6 @@ func (s *Session) handleCoalescedFlush(p agent.FlushPayload) {
 		TurnID:   p.TurnID,
 	}
 	s.sendAgentStream(p.AgentID, evt, time.Now(), &seq, &epoch)
-}
-
-func (s *Session) pushActiveAgents() {
-	for _, ag := range s.agentMgr.ListAgentsWithPersisted() {
-		snapshot := ag.ToSnapshot()
-		s.sendMessage(protocol.NewSessionMessage(&protocol.AgentUpdateMessage{
-			Type: "agent_update",
-			Payload: protocol.AgentUpdatePayload{
-				Kind:    "upsert",
-				Agent:   &snapshot,
-				Project: s.projectPlacementForAgent(ag),
-			},
-		}))
-	}
 }
 
 func (s *Session) sendAgentStream(agentID string, event interface{}, timestamp time.Time, seq *int, epoch *string) {

@@ -67,33 +67,7 @@ func (s *Session) sendMessage(msg protocol.WSOutboundMessage) {
 	item := sendQueueItem{msgType: websocket.TextMessage, data: data}
 	critical := isCriticalMessage(msg)
 
-	// Multi-socket path: if any sockets are attached via AttachSocket, broadcast
-	// to all of them. This is the new model where the session is independent of
-	// any single connection.
-	s.socketsMu.RLock()
-	hasMultiSockets := len(s.sockets) > 0
-	s.socketsMu.RUnlock()
-
-	if hasMultiSockets {
-		s.broadcastToSockets(item)
-		return
-	}
-
-	// Legacy single-socket path (used by Run() / ReplaceConn()):
-	// During grace period (or after sendQueue has been closed but before enterGrace()
-	// is called), no WebSocket is connected.
-	// Buffer critical messages AND all agent_stream messages for replay on
-	// ReplaceConn. Agent_stream timeline events (assistant text, tool calls)
-	// are essential for the client to see the complete turn result on reconnect.
-	if s.sendQueue == nil || s.sendQueue.IsClosed() || s.IsInGrace() {
-		if critical || isAgentStreamMessage(msg) {
-			s.graceMu.Lock()
-			s.graceCriticalBuf = append(s.graceCriticalBuf, item)
-			s.graceMu.Unlock()
-		}
-		return
-	}
-	s.sendQueue.Push(item)
+	s.enqueue(item, critical || isAgentStreamMessage(msg))
 }
 
 func (s *Session) sendRPCError(requestID, requestType, errMsg string, code *string) {
@@ -113,21 +87,27 @@ func (s *Session) SendBinaryFrame(frame protocol.TerminalStreamFrame) {
 	data := protocol.EncodeTerminalFrame(frame)
 	item := sendQueueItem{msgType: websocket.BinaryMessage, data: data}
 
-	// Multi-socket path: if any sockets are attached via AttachSocket, broadcast
-	// to all of them.
-	s.socketsMu.RLock()
-	hasMultiSockets := len(s.sockets) > 0
-	s.socketsMu.RUnlock()
+	s.enqueue(item, false)
+}
 
-	if hasMultiSockets {
-		s.broadcastToSockets(item)
+// Serialize queue selection and replay buffering with the grace transition.
+// Push is non-blocking and reports a concurrent queue close.
+func (s *Session) enqueue(item sendQueueItem, replay bool) {
+	s.graceMu.Lock()
+	defer s.graceMu.Unlock()
+	if s.graceExpired {
 		return
 	}
-
-	// Legacy single-socket path (used by Run() / ReplaceConn()):
-	// During grace period (or after sendQueue has been closed), no WebSocket is connected — drop silently.
-	if s.sendQueue == nil || s.sendQueue.IsClosed() || s.IsInGrace() {
+	if len(s.sockets) > 0 {
+		for _, entry := range s.sockets {
+			entry.sendQueue.Push(item)
+		}
 		return
 	}
-	s.sendQueue.Push(item)
+	if s.graceTimer == nil && s.sendQueue != nil && s.sendQueue.Push(item) {
+		return
+	}
+	if replay {
+		s.graceCriticalBuf = append(s.graceCriticalBuf, item)
+	}
 }

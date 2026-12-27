@@ -66,6 +66,7 @@ func (s *Ideas) load() error {
 		// The provider may already have accepted the turn. Never replay that slot.
 		i.Runs[0].Status = "interrupted"
 		i.Runs[0].Error = "Host restarted during execution. Check the project before scheduling again."
+		i.Runs[0].Summary = i.Runs[0].Error
 		i.Runs[0].FinishedAt = stamp(now)
 		advance(i.Task, now, "interrupted")
 		i.Version++

@@ -121,3 +121,63 @@ test("an interrupted draft survives host retries and can be saved after reconnec
   await page.getByTestId("idea-confirm").click();
   await expect(item).toHaveCount(0);
 });
+
+test("task queue shows each run's saved report, original output and legacy gaps", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const at = "2026-12-26T16:00:00Z";
+  const run = {
+    provider: "codex", status: "completed", scheduledAt: at, startedAt: at,
+    finishedAt: "2026-12-26T16:00:05Z",
+  };
+  await page.routeWebSocket(new RegExp(`:${process.env.E2E_DAEMON_PORT}\\b`), (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string" && message.includes("ideas/response")) {
+        const envelope = JSON.parse(message);
+        if (envelope.message?.type === "ideas/response") {
+          envelope.message.payload.ideas = [{
+            id: "review", version: 3, title: "Review", prompt: "New instructions",
+            createdAt: at, updatedAt: at,
+            task: { status: "completed", plan: {
+              cwd: "/new", provider: "auto", reserve: 20, zone: "UTC",
+              date: "2026-12-26", start: "16:00", end: "17:00", repeat: "once",
+            } },
+            runs: [
+              { ...run, instructions: "Original instructions", cwd: "/old",
+                description: "Checked parser changes", summary: "12 tests passed",
+                output: "Verbose original output\n" + "log line\n".repeat(180) + "End of report" },
+              { ...run, startedAt: "2026-12-25T16:00:00Z", provider: "kimi", status: "failed", error: "Login expired" },
+              { ...run, startedAt: "2026-12-24T16:00:00Z", provider: "kimi" },
+            ],
+          }];
+          ws.send(JSON.stringify(envelope));
+          return;
+        }
+      }
+      ws.send(message);
+    });
+  });
+  await gotoAppShell(page);
+  await page.goto("/ideas?tab=tasks");
+  await expect(page.getByText("12 tests passed", { exact: true })).toBeVisible();
+  await page.getByTestId("idea-run-history").click();
+  await expect(page.getByText("Checked parser changes")).toBeVisible();
+  await expect(page.getByText(/5s$/).first()).toBeVisible();
+  await expect(page.getByText("Login expired", { exact: true })).toBeVisible();
+  await expect(page.getByText(/No result was saved/)).toBeVisible();
+  await expect(page.getByText(/Verbose original output/)).toHaveCount(0);
+  await page.getByTestId("idea-run-details").first().click();
+  await expect(page.getByText("Original instructions")).toBeVisible();
+  await expect(page.getByText(/Verbose original output/)).toBeVisible();
+  await expect(page.getByText("/old", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 360 });
+  const output = page.getByText(/End of report$/);
+  await output.evaluate((node) => node.scrollIntoView({ block: "end" }));
+  await expect(output).toBeInViewport();
+  await expect.poll(() => output.evaluate((node) => Math.ceil(node.getBoundingClientRect().bottom)))
+    .toBeLessThanOrEqual(361);
+  await page.getByTestId("idea-run-details").first().click();
+  await expect(output).toHaveCount(0);
+  await page.getByTestId("idea-run-history").click();
+  await expect(page.getByText(/Verbose original output/)).toHaveCount(0);
+});

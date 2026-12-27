@@ -942,3 +942,18 @@ func TestIdeaKimiFinalText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestKimiSessionReportsWireAuthenticationFailure(t *testing.T) {
+	sess, stdout, _ := newTestKimiSessionWithPipes(slog.Default())
+	go func() {
+		_, _ = stdout.Write([]byte(`{"jsonrpc":"2.0","id":"prompt-1","error":{"code":-32000,"message":"401 invalid_authentication_error","data":"sensitive"}}` + "\n"))
+		_, _ = stdout.Write([]byte(`{"jsonrpc":"2.0","method":"event","params":{"type":"TurnEnd","payload":{}}}` + "\n"))
+	}()
+	defer stdout.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := sess.Run(ctx, "check", nil, nil, "")
+	if err == nil || !strings.Contains(err.Error(), "authentication failed") || strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("expected actionable auth failure, got %v", err)
+	}
+}

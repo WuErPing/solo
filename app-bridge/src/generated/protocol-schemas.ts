@@ -90,6 +90,10 @@ export const IdeaRunSchema = z.object({
   finishedAt: z.string().optional(),
   provider: z.string(),
   status: z.string(),
+  cwd: z.string().optional(),
+  instructions: z.string().optional(),
+  description: z.string().optional(),
+  summary: z.string().optional(),
   output: z.string().optional(),
   error: z.string().optional(),
 });
