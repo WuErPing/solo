@@ -739,7 +739,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LoopTemplateDeleteResponseSchema,
   UsageQuotaListResponseSchema,
   ListDaemonVersionsResponseSchema,
-]) as z.ZodType<SessionOutboundMessage, z.ZodTypeDef, unknown>;
+]) as z.ZodType<SessionOutboundMessage>;
 
 // ============================================================================
 // WebSocket Level Messages (wraps session messages)
@@ -776,7 +776,7 @@ export type WSOutboundMessage =
 export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
   WSSessionOutboundSchema,
-]) as z.ZodType<WSOutboundMessage, z.ZodTypeDef, unknown>;
+]) as z.ZodType<WSOutboundMessage>;
 
 export type WSInboundMessage = z.infer<typeof WSInboundMessageSchema>;
 

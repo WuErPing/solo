@@ -501,7 +501,7 @@ Button, Dropdown Menu, Combobox, Tooltip, Shortcut, Segmented Control, Context M
 ## 技术栈
 
 ### 后端
-- **语言**：Go 1.25
+- **语言**：Go 1.26.12
 - **WebSocket**：gorilla/websocket
 - **PTY**：creack/pty
 - **加密**：E2EE（X25519 + XSalsa20-Poly1305）

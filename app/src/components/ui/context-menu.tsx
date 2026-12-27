@@ -23,6 +23,7 @@ import {
   StatusBar,
   Text,
   View,
+  type ViewInstance,
   type GestureResponderEvent,
   type PressableProps,
   type PressableStateCallbackType,
@@ -59,7 +60,7 @@ interface Rect {
 interface ContextMenuContextValue {
   open: boolean;
   setOpen: (open: boolean) => void;
-  triggerRef: React.RefObject<View | null>;
+  triggerRef: React.RefObject<ViewInstance | null>;
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
 }
@@ -100,7 +101,7 @@ function useControllableOpenState({
   return [value, setValue];
 }
 
-function measureElement(element: View): Promise<Rect> {
+function measureElement(element: ViewInstance): Promise<Rect> {
   return new Promise((resolve) => {
     element.measureInWindow((x, y, width, height) => {
       resolve({ x, y, width, height });
@@ -220,7 +221,7 @@ export function ContextMenu({
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }>): ReactElement {
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [isOpen, setIsOpen] = useControllableOpenState({
     open,
     defaultOpen,
@@ -274,7 +275,7 @@ export function ContextMenuTrigger({
     enabledOnMobile?: boolean;
     enabledOnWeb?: boolean;
     longPressDelayMs?: number;
-    triggerRef?: Ref<View | null>;
+    triggerRef?: Ref<ViewInstance | null>;
   }
 >): ReactElement {
   const ctx = useContextMenuContext("ContextMenuTrigger");
@@ -303,7 +304,7 @@ export function ContextMenuTrigger({
   );
 
   const handleRef = useCallback(
-    (node: View | null) => {
+    (node: ViewInstance | null) => {
       assignRef(ctx.triggerRef, node);
       assignRef(triggerRef, node);
     },

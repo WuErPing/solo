@@ -1,7 +1,7 @@
 import { AppState } from "react-native";
 import { isNative } from "@/constants/platform";
 
-export function getIsAppActivelyVisible(appState: string = AppState.currentState): boolean {
+export function getIsAppActivelyVisible(appState: string | null | undefined = AppState.currentState): boolean {
   if (appState !== "active") {
     return false;
   }

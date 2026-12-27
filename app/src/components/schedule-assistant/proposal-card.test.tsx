@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { nativeDomProps } from "../../../test-stubs/native-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,11 +41,11 @@ const { inspectResult, theme } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, testID, ...props }: React.PropsWithChildren<{ testID?: string } & Record<string, unknown>>) =>
-    React.createElement("div", { "data-testid": testID, ...props }, children),
+    React.createElement("div", { "data-testid": testID, ...nativeDomProps(props) }, children),
   Text: ({ children, testID, numberOfLines, ...props }: React.PropsWithChildren<{ testID?: string; numberOfLines?: number } & Record<string, unknown>>) =>
-    React.createElement("span", { "data-testid": testID, ...props }, children),
+    React.createElement("span", { "data-testid": testID, ...nativeDomProps(props) }, children),
   Pressable: ({ children, onPress, testID, disabled, ...props }: React.PropsWithChildren<{ onPress?: () => void; testID?: string; disabled?: boolean } & Record<string, unknown>>) =>
-    React.createElement("button", { type: "button", onClick: onPress, disabled, "data-testid": testID, ...props }, children),
+    React.createElement("button", { type: "button", onClick: onPress, disabled, "data-testid": testID, ...nativeDomProps(props) }, children),
 }));
 
 vi.mock("react-native-unistyles", () => ({

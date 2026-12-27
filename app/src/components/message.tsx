@@ -1,5 +1,6 @@
 import {
   View,
+  type ViewInstance,
   Text,
   Image,
   Pressable,
@@ -173,7 +174,7 @@ interface MarkdownWithStableRendererProps {
   children: ReactNode;
   style: ReturnType<typeof createMarkdownStyles>;
   rules: RenderRules;
-  markdownit: MarkdownIt;
+  markdownit: ReturnType<typeof MarkdownIt>;
   onLinkPress: (url: string) => boolean;
   allowedImageHandlers: readonly string[];
   topLevelMaxExceededItem: ReactNode;
@@ -1279,7 +1280,7 @@ function AssistantMessageBlockContainer({
 interface MemoizedMarkdownBlockProps {
   text: string;
   rules: RenderRules;
-  parser: MarkdownIt;
+  parser: ReturnType<typeof MarkdownIt>;
   onLinkPress: (url: string) => boolean;
 }
 
@@ -2305,7 +2306,7 @@ function computeShimmerMetrics(input: {
 }
 
 function useDetailWheelPropagationBlocker(input: {
-  detailWrapperRef: React.RefObject<View | null>;
+  detailWrapperRef: React.RefObject<ViewInstance | null>;
   enabled: boolean;
   wheelInvestigationComponentId: string;
 }): void {
@@ -2383,7 +2384,7 @@ const ExpandableBadge = memo(function ExpandableBadge({
   const isInteractive = Boolean(onToggle);
   const hasDetailContent = Boolean(renderDetails);
   const detailContent = hasDetailContent && isExpanded ? renderDetails?.() : null;
-  const detailWrapperRef = useRef<View | null>(null);
+  const detailWrapperRef = useRef<ViewInstance | null>(null);
   const wheelInvestigationComponentId = `ExpandableBadgeWheel:${testID ?? label}`;
 
   const handleHoverIn = useCallback(() => setIsHovered(true), []);

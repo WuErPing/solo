@@ -7,6 +7,7 @@ import {
   ScrollView,
   Text,
   TextInput,
+  type TextInputInstance,
   View,
 } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -50,7 +51,7 @@ function TmuxPaneXtermScreenInner() {
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
   const [viewMode, setViewMode] = useState<"fit" | "original">("fit");
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const agentName = agent && "agentName" in agent ? agent.agentName : undefined;
   // Always fetch the pane's native-width content (omit cols) so the full tmux
   // grid is rendered — never a lossy rewrapped approximation. paneCols drives

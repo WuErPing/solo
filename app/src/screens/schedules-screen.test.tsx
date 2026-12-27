@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { nativeDomProps } from "../../test-stubs/native-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,13 +26,13 @@ vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn() }
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("div", props, children),
+    React.createElement("div", nativeDomProps(props), children),
   Text: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("span", props, children),
+    React.createElement("span", nativeDomProps(props), children),
   Pressable: ({ children, onPress, ...props }: React.PropsWithChildren<{ onPress?: () => void } & Record<string, unknown>>) =>
-    React.createElement("button", { type: "button", onClick: onPress, ...props }, children),
+    React.createElement("button", { type: "button", onClick: onPress, ...nativeDomProps(props) }, children),
   ScrollView: ({ children, refreshControl, ...props }: React.PropsWithChildren<{ refreshControl?: React.ReactNode } & Record<string, unknown>>) =>
-    React.createElement("div", { ...props, "data-has-refresh": refreshControl ? "true" : "false" }, refreshControl, children),
+    React.createElement("div", { ...nativeDomProps(props), "data-has-refresh": refreshControl ? "true" : "false" }, refreshControl, children),
   RefreshControl: ({ refreshing }: { refreshing?: boolean }) =>
     React.createElement("div", { "data-refreshing": refreshing ? "true" : "false", "data-testid": "refresh-control" }),
 }));

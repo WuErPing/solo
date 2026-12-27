@@ -1,9 +1,10 @@
 // https://docs.expo.dev/guides/using-eslint/
 const { defineConfig } = require("eslint/config");
 const expoConfig = require("eslint-config-expo/flat");
+const { fixupConfigRules } = require("@eslint/compat");
 
 module.exports = defineConfig([
-  expoConfig,
+  ...fixupConfigRules(expoConfig),
   {
     settings: {
       "import/resolver": {

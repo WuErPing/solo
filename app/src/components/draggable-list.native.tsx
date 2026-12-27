@@ -111,9 +111,9 @@ export function DraggableList<T>({
       style={style}
       containerStyle={resolvedContainerStyle}
       contentContainerStyle={contentContainerStyle}
-      ListFooterComponent={ListFooterComponent}
-      ListHeaderComponent={ListHeaderComponent}
-      ListEmptyComponent={ListEmptyComponent}
+      ListFooterComponent={ListFooterComponent ?? undefined}
+      ListHeaderComponent={ListHeaderComponent ?? undefined}
+      ListEmptyComponent={ListEmptyComponent ?? undefined}
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       scrollEnabled={scrollEnabled}
       simultaneousHandlers={simultaneousHandlers}

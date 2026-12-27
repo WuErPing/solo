@@ -119,8 +119,8 @@ solo/
 
 | Layer | Technology |
 |-------|-----------|
-| **Backend** | Go 1.25, gorilla/websocket, creack/pty, slog, BurntSushi/toml |
-| **Frontend** | Expo 57, React Native 0.86, React 19.2, TypeScript |
+| **Backend** | Go 1.26.12, gorilla/websocket, creack/pty, slog, BurntSushi/toml |
+| **Frontend** | Expo 58, React Native 0.88, React 19.3, TypeScript |
 | **State** | Zustand, @tanstack/react-query, React Context |
 | **Styling** | Unistyles (dynamic theming) |
 | **Terminal** | @xterm/xterm v6 |

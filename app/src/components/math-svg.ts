@@ -1,11 +1,11 @@
-// TeX → SVG rendering on the native side. MathJax v3 (tex-svg) runs purely in
+// TeX → SVG rendering on the native side. MathJax v4 (tex-svg) runs purely in
 // JS via its lite DOM adaptor, and react-native-svg paints the resulting paths
 // as ordinary native views. Unlike the previous per-formula WebView, SVG needs
 // no async measuring and no separate surface, so formulas paint synchronously
 // with deterministic size — the source of the Android flicker is gone.
 //
-// mathjax-full is required lazily on first use so app startup never parses it.
-/* eslint-disable @typescript-eslint/no-require-imports -- lazy requires keep mathjax-full out of startup */
+// @mathjax/src is required lazily on first use so app startup never parses it.
+/* eslint-disable @typescript-eslint/no-require-imports -- lazy requires keep @mathjax/src out of startup */
 import { perfLog, perfNow } from "@/utils/perf-log";
 
 export interface MathSvgData {
@@ -31,18 +31,26 @@ function getMathJaxDoc(): MathJaxLite | null {
     return mathjaxDoc;
   }
   try {
-    const { mathjax } = require("mathjax-full/js/mathjax.js");
-    const { TeX } = require("mathjax-full/js/input/tex.js");
-    const { SVG } = require("mathjax-full/js/output/svg.js");
-    const { liteAdaptor } = require("mathjax-full/js/adaptors/liteAdaptor.js");
-    const { RegisterHTMLHandler } = require("mathjax-full/js/handlers/html.js");
+    const { mathjax } = require("@mathjax/src/js/mathjax.js");
+    const { TeX } = require("@mathjax/src/js/input/tex.js");
+    const { SVG } = require("@mathjax/src/js/output/svg.js");
+    const { liteAdaptor } = require("@mathjax/src/js/adaptors/liteAdaptor.js");
+    const { RegisterHTMLHandler } = require("@mathjax/src/js/handlers/html.js");
+    require("@mathjax/src/js/input/tex/ams/AmsConfiguration.js");
+    // The classic TeX font includes its glyphs locally, so conversion stays synchronous.
+    const { MathJaxTexFont } = require("@mathjax/mathjax-tex-font/js/svg.js");
     const adaptor = liteAdaptor();
     RegisterHTMLHandler(adaptor);
     const doc = mathjax.document("", {
       InputJax: new TeX({ packages: ["base", "ams"] }),
       // fontCache 'none' inlines every glyph path — slower per render, but the
       // results are cached below and SvgXml needs no external <defs>.
-      OutputJax: new SVG({ fontCache: "none" }),
+      OutputJax: new SVG({
+        fontCache: "none",
+        fontData: MathJaxTexFont,
+        // The native renderer measures a single SVG for the entire expression.
+        linebreaks: { inline: false },
+      }),
     });
     mathjaxDoc = {
       convert: (tex, options) => doc.convert(tex, options),

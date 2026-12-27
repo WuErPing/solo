@@ -1,4 +1,5 @@
 const { getDefaultConfig } = require("expo/metro-config");
+const { withUnistylesConfig } = require("react-native-unistyles/metro");
 const { resolve } = require("metro-resolver");
 const fs = require("fs");
 const path = require("path");
@@ -69,6 +70,11 @@ function resolveWithCustomWebOverlay(context, moduleName, platform) {
 }
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Metro does not expand MathJax's private package import. Use the same
+  // bundled TeX glyphs as the synchronous native SVG renderer.
+  if (moduleName === "#default-font/svg/default.js") {
+    return defaultResolveRequest(context, "@mathjax/mathjax-tex-font/js/svg/default.js", platform);
+  }
   if (moduleName === "@getsolo/highlight") {
     return resolveWithCustomWebOverlay(context, path.join(highlightSrcRoot, "index.ts"), platform);
   }
@@ -92,4 +98,4 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return resolveWithCustomWebOverlay(context, moduleName, platform);
 };
 
-module.exports = config;
+module.exports = withUnistylesConfig(config);

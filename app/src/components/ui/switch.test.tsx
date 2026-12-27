@@ -1,3 +1,4 @@
+import { nativeDomProps } from "../../../test-stubs/native-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -17,7 +18,7 @@ const { theme } = vi.hoisted(() => ({
 
 vi.mock("react-native-reanimated", () => ({
   default: {
-    View: "div",
+    View: (props: Record<string, unknown>) => React.createElement("div", nativeDomProps(props)),
   },
   Easing: {
     ease: "ease",

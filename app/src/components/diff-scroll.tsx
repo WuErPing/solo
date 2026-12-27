@@ -1,12 +1,13 @@
 import { useState, useCallback, useEffect, useId, useRef } from "react";
 import {
   type LayoutChangeEvent,
+  type ScrollViewInstance,
   type NativeSyntheticEvent,
   type NativeScrollEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { ScrollView, type ScrollView as ScrollViewType } from "react-native-gesture-handler";
+import { LegacyScrollView as ScrollView } from "react-native-gesture-handler";
 import { useHorizontalScrollOptional } from "@/contexts/horizontal-scroll-context";
 import { useExplorerSidebarAnimationOptional } from "@/contexts/explorer-sidebar-animation-context";
 
@@ -28,7 +29,7 @@ export function DiffScroll({
   const [isAtLeftEdge, setIsAtLeftEdge] = useState(true);
   const horizontalScroll = useHorizontalScrollOptional();
   const scrollId = useId();
-  const scrollViewRef = useRef<ScrollViewType>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
 
   // Get the close gesture ref from animation context (may not be available outside sidebar)
   const animation = useExplorerSidebarAnimationOptional();

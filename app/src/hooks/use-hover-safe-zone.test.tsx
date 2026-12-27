@@ -4,7 +4,7 @@
 import React, { useCallback, useRef, type RefObject } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { View } from "react-native";
+import type { ViewInstance } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHoverSafeZone } from "./use-hover-safe-zone";
 
@@ -67,8 +67,8 @@ function Harness({
 
   useHoverSafeZone({
     enabled: true,
-    triggerRef: triggerRef as unknown as RefObject<View | null>,
-    contentRef: contentRef as unknown as RefObject<View | null>,
+    triggerRef: triggerRef as unknown as RefObject<ViewInstance | null>,
+    contentRef: contentRef as unknown as RefObject<ViewInstance | null>,
     onEnterSafeZone,
     onLeaveSafeZone,
   });

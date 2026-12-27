@@ -30,7 +30,7 @@ describe("expo-router web Screen navigation context patch", () => {
     const source = readFileSync(screenPath, "utf-8");
 
     expect(source).toMatch(
-      /NavigationProvider, \{ route: route, navigation: navigation, children:.*?styles\.content/s,
+      /NavigationProvider,\s*\{\s*route: route,\s*navigation: navigation,\s*children:[^{}]*\{\s*style: styles\.content/s,
     );
   });
 });

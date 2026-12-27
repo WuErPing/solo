@@ -1,11 +1,11 @@
 import { useEffect, type RefObject } from "react";
-import type { View } from "react-native";
+import type { ViewInstance } from "react-native";
 import { isWeb } from "@/constants/platform";
 
 interface UseHoverSafeZoneParams {
   enabled: boolean;
-  triggerRef: RefObject<View | null>;
-  contentRef: RefObject<View | null>;
+  triggerRef: RefObject<ViewInstance | null>;
+  contentRef: RefObject<ViewInstance | null>;
   onEnterSafeZone: () => void;
   onLeaveSafeZone: () => void;
 }

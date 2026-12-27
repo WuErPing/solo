@@ -13,6 +13,7 @@ import {
   ScrollView,
   Text,
   View,
+  type ViewInstance,
   type LayoutChangeEvent,
   type PressableStateCallbackType,
 } from "react-native";
@@ -181,7 +182,7 @@ function getFallbackTabLabel(tab: WorkspaceTabDescriptor): string {
 }
 
 function useMiddleClickClose(onClose: () => void) {
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
 
   useEffect(() => {
     if (isNative) return;

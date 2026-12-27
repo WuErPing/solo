@@ -2,11 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactElement, ReactNode, Ref } from "react";
 import {
   View,
+  type ViewInstance,
   Text,
   Pressable,
   Modal,
   TextInput,
+  type TextInputInstance,
   ScrollView,
+  type ScrollViewInstance,
   Platform,
   StatusBar,
   useWindowDimensions,
@@ -87,7 +90,7 @@ export interface ComboboxProps {
   stickyHeader?: ReactNode;
   /** When true, selecting an option does not close the picker (multi-select mode). */
   keepOpenOnSelect?: boolean;
-  anchorRef: React.RefObject<View | null>;
+  anchorRef: React.RefObject<ViewInstance | null>;
   children?: ReactNode;
 }
 
@@ -148,8 +151,8 @@ export function SearchInput({
   useBottomSheetInput = false,
 }: SearchInputProps): ReactElement {
   const { theme } = useUnistyles();
-  const inputRef = useRef<TextInput>(null);
-  const InputComponent = useBottomSheetInput ? BottomSheetTextInput : TextInput;
+  const inputRef = useRef<TextInputInstance>(null);
+  const InputComponent = useBottomSheetInput && !isWeb ? BottomSheetTextInput : TextInput;
 
   useEffect(() => {
     if (autoFocus && IS_WEB && inputRef.current) {
@@ -646,7 +649,7 @@ function useDesktopPositionReset(
 function useAnchorMeasure(
   isOpen: boolean,
   isMobile: boolean,
-  anchorRef: React.RefObject<View | null>,
+  anchorRef: React.RefObject<ViewInstance | null>,
   searchQuery: string,
   windowHeight: number,
   setters: MeasuredAnchorSetters,
@@ -757,7 +760,7 @@ function computeCollisionPadding(): number {
   return Math.max(basePadding, statusBarHeight + basePadding);
 }
 
-function scrollDesktopOptionsToEnd(scrollRef: React.RefObject<ScrollView | null>) {
+function scrollDesktopOptionsToEnd(scrollRef: React.RefObject<ScrollViewInstance | null>) {
   scrollRef.current?.scrollToEnd({ animated: false });
   requestAnimationFrame(() => {
     scrollRef.current?.scrollToEnd({ animated: false });
@@ -781,7 +784,7 @@ function resolveIsDesktopAboveSearch(
 function maybePinDesktopOptionsToBottom(
   isMobile: boolean,
   effectiveOptionsPosition: "below-search" | "above-search",
-  scrollRef: React.RefObject<ScrollView | null>,
+  scrollRef: React.RefObject<ScrollViewInstance | null>,
 ) {
   if (isMobile || effectiveOptionsPosition !== "above-search") return;
   scrollDesktopOptionsToEnd(scrollRef);
@@ -1025,7 +1028,7 @@ interface DesktopBodyProps {
   setSearchQueryWithCallback: (query: string) => void;
   handleSubmitSearch: () => void;
   effectiveOptionsPosition: "below-search" | "above-search";
-  desktopOptionsScrollRef: React.RefObject<ScrollView | null>;
+  desktopOptionsScrollRef: React.RefObject<ScrollViewInstance | null>;
   desktopAboveSearchContentContainerStyle: unknown;
   handleDesktopOptionsContentSizeChange: () => void;
   orderedVisibleOptions: ComboboxOption[];
@@ -1065,7 +1068,7 @@ function DesktopComboboxOptionsBody(props: {
   setSearchQueryWithCallback: (query: string) => void;
   handleSubmitSearch: () => void;
   effectiveOptionsPosition: "below-search" | "above-search";
-  desktopOptionsScrollRef: React.RefObject<ScrollView | null>;
+  desktopOptionsScrollRef: React.RefObject<ScrollViewInstance | null>;
   desktopAboveSearchContentContainerStyle: unknown;
   handleDesktopOptionsContentSizeChange: () => void;
   orderedVisibleOptions: ComboboxOption[];
@@ -1222,7 +1225,7 @@ export function Combobox({
   const [referenceAtOrigin, setReferenceAtOrigin] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const desktopOptionsScrollRef = useRef<ScrollView>(null);
+  const desktopOptionsScrollRef = useRef<ScrollViewInstance>(null);
   const [desktopContentWidth, setDesktopContentWidth] = useState<number | null>(null);
 
   const [internalOpen, setInternalOpen] = useState(false);

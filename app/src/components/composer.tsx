@@ -1,5 +1,6 @@
 import {
   View,
+  type ViewInstance,
   Pressable,
   Text,
   ActivityIndicator,
@@ -857,7 +858,7 @@ export function Composer({
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
-  const attachButtonRef = useRef<View | null>(null);
+  const attachButtonRef = useRef<ViewInstance | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
   const [keyboardHandlerId] = useState(
@@ -1306,7 +1307,7 @@ export function Composer({
     [agentId, focusInput, serverId, statusControls],
   );
 
-  const handleAttachButtonRef = useCallback((node: View | null) => {
+  const handleAttachButtonRef = useCallback((node: ViewInstance | null) => {
     attachButtonRef.current = node;
   }, []);
 

@@ -27,7 +27,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { View, Text } from "react-native";
+import { View, type ViewInstance, Text } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ResizeHandle } from "@/components/resize-handle";
 import { shouldFocusPaneFromEventTarget } from "@/components/split-container-pane-focus";
@@ -850,7 +850,7 @@ function SplitPaneView({
   tabDropPreview,
 }: SplitPaneViewProps) {
   const { theme: _theme } = useUnistyles();
-  const paneRef = useRef<View | null>(null);
+  const paneRef = useRef<ViewInstance | null>(null);
   const stableOnFocusPane = useStableEvent(onFocusPane);
   const padding = useWindowControlsPadding("tabRow");
   const paneState = useMemo(

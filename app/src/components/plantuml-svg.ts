@@ -67,7 +67,11 @@ export function parsePlantUmlSvg(raw: string): PlantUmlSvg | null {
   const box = hasViewBox
     ? `${viewBox[0]} ${viewBox[1]} ${viewBox[2]} ${viewBox[3]}`
     : `0 0 ${widthPx} ${heightPx}`;
-  const inner = cleaned.slice(tagEnd + 1, close);
+  // react-native-svg camel-cases XML attributes, turning PlantUML metadata
+  // into invalid DOM props. Strip it only inside tags, preserving label text.
+  const inner = cleaned.slice(tagEnd + 1, close).replace(/<[a-z][^<>]*>/gi, (tag) =>
+    tag.replace(/\sdata-[\w-]+=(?:"[^"]*"|'[^']*')/g, ""),
+  );
 
   return {
     xml: `<svg ${SVG_NS} viewBox="${box}">${inner}</svg>`,

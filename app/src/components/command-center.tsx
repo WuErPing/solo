@@ -2,9 +2,11 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   Text,
   TextInput,
   View,
+  type ViewInstance,
   type PressableStateCallbackType,
 } from "react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -26,7 +28,7 @@ interface CommandCenterRowProps {
   active: boolean;
   children: ReactNode;
   onPress: () => void;
-  registerRow: (el: View | null) => void;
+  registerRow: (el: ViewInstance | null) => void;
 }
 
 const CommandCenterRow = memo(function CommandCenterRow({
@@ -57,7 +59,7 @@ const CommandCenterRow = memo(function CommandCenterRow({
 interface CommandCenterRowContainerProps {
   rowIndex: number;
   active: boolean;
-  rowRefs: React.MutableRefObject<Map<number, View>>;
+  rowRefs: React.MutableRefObject<Map<number, ViewInstance>>;
   onPress: () => void;
   children: ReactNode;
 }
@@ -70,7 +72,7 @@ function CommandCenterRowContainer({
   children,
 }: CommandCenterRowContainerProps) {
   const registerRow = useCallback(
-    (el: View | null) => {
+    (el: ViewInstance | null) => {
       if (el) rowRefs.current.set(rowIndex, el);
       else rowRefs.current.delete(rowIndex);
     },
@@ -87,7 +89,7 @@ interface CommandCenterActionRowProps {
   item: Extract<ReturnType<typeof useCommandCenter>["items"][number], { kind: "action" }>;
   rowIndex: number;
   active: boolean;
-  rowRefs: React.MutableRefObject<Map<number, View>>;
+  rowRefs: React.MutableRefObject<Map<number, ViewInstance>>;
   onSelect: (item: ReturnType<typeof useCommandCenter>["items"][number]) => void;
 }
 
@@ -139,7 +141,7 @@ interface CommandCenterAgentRowProps {
   item: Extract<ReturnType<typeof useCommandCenter>["items"][number], { kind: "agent" }>;
   rowIndex: number;
   active: boolean;
-  rowRefs: React.MutableRefObject<Map<number, View>>;
+  rowRefs: React.MutableRefObject<Map<number, ViewInstance>>;
   onSelect: (item: ReturnType<typeof useCommandCenter>["items"][number]) => void;
   children: ReactNode;
 }
@@ -206,7 +208,7 @@ interface AgentItemsSectionProps {
   agentItems: Extract<ReturnType<typeof useCommandCenter>["items"][number], { kind: "agent" }>[];
   actionItemsLength: number;
   activeIndex: number;
-  rowRefs: React.MutableRefObject<Map<number, View>>;
+  rowRefs: React.MutableRefObject<Map<number, ViewInstance>>;
   onSelect: (item: ReturnType<typeof useCommandCenter>["items"][number]) => void;
   sectionDividerStyle: React.ComponentProps<typeof View>["style"];
   sectionLabelStyle: React.ComponentProps<typeof Text>["style"];
@@ -250,8 +252,8 @@ export function CommandCenter() {
   const { open, inputRef, query, setQuery, activeIndex, items, handleClose, handleSelectItem } =
     useCommandCenter();
 
-  const rowRefs = useRef<Map<number, View>>(new Map());
-  const resultsRef = useRef<ScrollView>(null);
+  const rowRefs = useRef<Map<number, ViewInstance>>(new Map());
+  const resultsRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     if (!open) {
@@ -262,13 +264,7 @@ export function CommandCenter() {
       return;
     }
     const scrollNode =
-      (
-        resultsRef.current as
-          | (ScrollView & {
-              getScrollableNode?: () => HTMLElement | null;
-            })
-          | null
-      )?.getScrollableNode?.() ?? null;
+      resultsRef.current?.getScrollableNode?.() as unknown as HTMLElement | null | undefined;
     const rowEl = row as unknown as HTMLElement;
 
     if (!scrollNode) {

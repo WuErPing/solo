@@ -1,0 +1,60 @@
+diff --git a/node_modules/react-native-fit-image/dist/FitImage.d.ts b/node_modules/react-native-fit-image/dist/FitImage.d.ts
+index b85c43d..e17e877 100644
+--- a/node_modules/react-native-fit-image/dist/FitImage.d.ts
++++ b/node_modules/react-native-fit-image/dist/FitImage.d.ts
+@@ -2,8 +2,8 @@
+ import * as PropTypes from 'prop-types';
+ import * as React from 'react';
+ import { Component, ReactElement } from 'react';
+-import { ImageProperties } from 'react-native';
+-export interface IFitImageProps extends ImageProperties {
++import { ImageProps } from 'react-native';
++export interface IFitImageProps extends ImageProps {
+     children?: ReactElement<any>;
+     /**
+      * Whether should display activity indicator or not
+@@ -53,25 +53,25 @@ declare class FitImage extends Component<IFitImageProps, IFitImageState> {
+         indicatorSize: PropTypes.Requireable<any>;
+         originalHeight: PropTypes.Requireable<any>;
+         originalWidth: PropTypes.Requireable<any>;
+-        onLayout?: React.Validator<ImageProperties> | undefined;
+-        onError?: React.Validator<ImageProperties> | undefined;
+-        onLoad?: React.Validator<ImageProperties> | undefined;
+-        onLoadEnd?: React.Validator<ImageProperties> | undefined;
+-        onLoadStart?: React.Validator<ImageProperties> | undefined;
+-        progressiveRenderingEnabled?: React.Validator<ImageProperties> | undefined;
+-        resizeMode?: React.Validator<ImageProperties> | undefined;
+-        resizeMethod?: React.Validator<ImageProperties> | undefined;
+-        source?: React.Validator<ImageProperties> | undefined;
+-        loadingIndicatorSource?: React.Validator<ImageProperties> | undefined;
+-        style?: React.Validator<ImageProperties> | undefined;
+-        testID?: React.Validator<ImageProperties> | undefined;
+-        accessibilityLabel?: React.Validator<ImageProperties> | undefined;
+-        accessible?: React.Validator<ImageProperties> | undefined;
+-        blurRadius?: React.Validator<ImageProperties> | undefined;
+-        capInsets?: React.Validator<ImageProperties> | undefined;
+-        defaultSource?: React.Validator<ImageProperties> | undefined;
+-        onProgress?: React.Validator<ImageProperties> | undefined;
+-        onPartialLoad?: React.Validator<ImageProperties> | undefined;
++        onLayout?: React.Validator<ImageProps> | undefined;
++        onError?: React.Validator<ImageProps> | undefined;
++        onLoad?: React.Validator<ImageProps> | undefined;
++        onLoadEnd?: React.Validator<ImageProps> | undefined;
++        onLoadStart?: React.Validator<ImageProps> | undefined;
++        progressiveRenderingEnabled?: React.Validator<ImageProps> | undefined;
++        resizeMode?: React.Validator<ImageProps> | undefined;
++        resizeMethod?: React.Validator<ImageProps> | undefined;
++        source?: React.Validator<ImageProps> | undefined;
++        loadingIndicatorSource?: React.Validator<ImageProps> | undefined;
++        style?: React.Validator<ImageProps> | undefined;
++        testID?: React.Validator<ImageProps> | undefined;
++        accessibilityLabel?: React.Validator<ImageProps> | undefined;
++        accessible?: React.Validator<ImageProps> | undefined;
++        blurRadius?: React.Validator<ImageProps> | undefined;
++        capInsets?: React.Validator<ImageProps> | undefined;
++        defaultSource?: React.Validator<ImageProps> | undefined;
++        onProgress?: React.Validator<ImageProps> | undefined;
++        onPartialLoad?: React.Validator<ImageProps> | undefined;
+     };
+     private ImageComponent;
+     private isFirstLoad;

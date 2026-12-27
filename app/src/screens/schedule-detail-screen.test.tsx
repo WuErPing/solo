@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { nativeDomProps } from "../../test-stubs/native-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,13 +24,13 @@ vi.mock("@/runtime/host-runtime", () => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("div", props, children),
+    React.createElement("div", nativeDomProps(props), children),
   Text: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("span", props, children),
+    React.createElement("span", nativeDomProps(props), children),
   Pressable: ({ children, onPress, ...props }: React.PropsWithChildren<{ onPress?: () => void } & Record<string, unknown>>) =>
-    React.createElement("button", { type: "button", onClick: onPress, ...props }, children),
+    React.createElement("button", { type: "button", onClick: onPress, ...nativeDomProps(props) }, children),
   ScrollView: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("div", props, children),
+    React.createElement("div", nativeDomProps(props), children),
 }));
 
 vi.mock("react-native-unistyles", () => {

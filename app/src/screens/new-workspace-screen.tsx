@@ -1,7 +1,6 @@
 import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import type { PressableStateCallbackType } from "react-native";
+import { Pressable, Text, View, type ViewInstance, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated from "react-native-reanimated";
@@ -91,7 +90,7 @@ function RefPickerTrigger({
   iconColor,
   iconSize,
 }: {
-  pickerAnchorRef: React.RefObject<View | null>;
+  pickerAnchorRef: React.RefObject<ViewInstance | null>;
   onPress: () => void;
   disabled: boolean;
   badgePressableStyle: React.ComponentProps<typeof Pressable>["style"];
@@ -428,7 +427,7 @@ export function NewWorkspaceScreen({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearchQuery, setPickerSearchQuery] = useState("");
   const [debouncedPickerSearchQuery, setDebouncedPickerSearchQuery] = useState("");
-  const pickerAnchorRef = useRef<View>(null);
+  const pickerAnchorRef = useRef<ViewInstance>(null);
 
   useEffect(() => {
     const trimmed = pickerSearchQuery.trim();

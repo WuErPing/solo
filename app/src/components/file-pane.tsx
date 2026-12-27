@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
   Image as RNImage,
   ScrollView as RNScrollView,
+  type ScrollViewInstance,
   Text,
   View,
 } from "react-native";
@@ -120,7 +121,7 @@ const MARKDOWN_BLOCKS_PER_TICK = 24;
 interface MemoizedMarkdownBlockProps {
   text: string;
   rules: RenderRules;
-  parser: MarkdownIt;
+  parser: ReturnType<typeof MarkdownIt>;
   style: ReturnType<typeof createMarkdownFileStyles>;
 }
 
@@ -399,7 +400,7 @@ function FilePreviewBody({
   const baseColor = isDark ? "#c9d1d9" : "#24292f";
   const isMarkdownFile = preview?.kind === "text" && isRenderedMarkdownFile(filePath);
 
-  const previewScrollRef = useRef<RNScrollView>(null);
+  const previewScrollRef = useRef<ScrollViewInstance>(null);
   const webScrollbarStyle = useWebScrollbarStyle();
   const scrollbar = useWebScrollViewScrollbar(previewScrollRef, {
     enabled: showDesktopWebScrollbar,

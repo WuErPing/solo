@@ -238,7 +238,7 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
         data={projects}
         keyExtractor={(project) => project.projectKey}
         renderItem={renderProject}
-        ListHeaderComponent={hasProjects ? <ProjectWorkbench serverId={serverId} /> : null}
+        ListHeaderComponent={hasProjects ? <ProjectWorkbench serverId={serverId} /> : undefined}
         ListEmptyComponent={
           <View style={styles.headingGroup}>
             <TitlebarDragRegion />
@@ -273,7 +273,7 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
                 Pair device
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
       />
       <WorkbenchNav serverId={serverId} current="Projects" />

@@ -52,6 +52,8 @@ describe("createWebStreamStrategy", () => {
     });
     originalScrollTo = HTMLElement.prototype.scrollTo;
     HTMLElement.prototype.scrollTo = vi.fn();
+    // Virtualizer reads the viewport from clientHeight and rows from offsetHeight.
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(480);
     originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,

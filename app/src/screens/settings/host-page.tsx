@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Text, TextInput, type TextInputInstance, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ChevronRight, Gauge, Globe, Monitor, Pencil, Trash2 } from "lucide-react-native";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
@@ -179,7 +179,7 @@ export function HostRenameButton({ host }: { host: HostProfile }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState(host.label ?? "");
   const [isSaving, setIsSaving] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const [prevHostKey, setPrevHostKey] = useState(`${host.serverId}:${host.label}`);
   const currentHostKey = `${host.serverId}:${host.label}`;

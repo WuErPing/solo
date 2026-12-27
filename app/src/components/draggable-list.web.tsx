@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ScrollView, View } from "react-native";
+import { ScrollView, type ScrollViewInstance, View } from "react-native";
 import {
   DndContext,
   closestCenter,
@@ -149,7 +149,7 @@ export function DraggableList<T>({
   const [dragItems, setDragItems] = useState<T[] | null>(null);
   const items = dragItems ?? data;
   const showCustomScrollbar = enableDesktopWebScrollbar && scrollEnabled;
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const scrollbar = useWebScrollViewScrollbar(scrollViewRef, {
     enabled: showCustomScrollbar,
   });

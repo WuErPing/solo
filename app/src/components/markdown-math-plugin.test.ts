@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error - markdown-it ships no bundled types; it is `any` at this boundary.
 import MarkdownIt from "markdown-it";
 import { mathPlugin } from "./markdown-math-plugin";
 

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   View,
+  type ViewInstance,
   Text,
   Pressable,
   Keyboard,
@@ -483,10 +484,10 @@ function ControlledStatusBar({
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [openSelector, setOpenSelector] = useState<StatusSelector | null>(null);
 
-  const providerAnchorRef = useRef<View>(null);
-  const modeAnchorRef = useRef<View>(null);
-  const _modelAnchorRef = useRef<View>(null);
-  const thinkingAnchorRef = useRef<View>(null);
+  const providerAnchorRef = useRef<ViewInstance>(null);
+  const modeAnchorRef = useRef<ViewInstance>(null);
+  const _modelAnchorRef = useRef<ViewInstance>(null);
+  const thinkingAnchorRef = useRef<ViewInstance>(null);
 
   const canSelectProvider = Boolean(
     onSelectProvider && providerOptions && providerOptions.length > 0,
@@ -834,9 +835,9 @@ interface DesktopStatusBarContentProps {
   ModeIconComponent: (typeof MODE_ICONS)[keyof typeof MODE_ICONS] | null;
   modeIconColor: string;
   openSelector: StatusSelector | null;
-  providerAnchorRef: RefObject<View | null>;
-  thinkingAnchorRef: RefObject<View | null>;
-  modeAnchorRef: RefObject<View | null>;
+  providerAnchorRef: RefObject<ViewInstance | null>;
+  thinkingAnchorRef: RefObject<ViewInstance | null>;
+  modeAnchorRef: RefObject<ViewInstance | null>;
   providerPressableStyle: (state: PressableStateCallbackType) => StyleProp<ViewStyle>;
   thinkingPressableStyle: (state: PressableStateCallbackType) => StyleProp<ViewStyle>;
   modePressableStyle: (state: PressableStateCallbackType) => StyleProp<ViewStyle>;

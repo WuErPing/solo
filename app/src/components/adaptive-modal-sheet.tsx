@@ -1,8 +1,7 @@
 import { forwardRef, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { createPortal } from "react-dom";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import type { TextInputProps } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, type TextInputInstance, View, type TextInputProps } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { getOverlayRoot, OVERLAY_Z } from "../lib/overlay-root";
@@ -341,10 +340,10 @@ function MountedAdaptiveModalSheet({
  * Only use the sheet-aware input inside a mounted sheet. Standalone routes
  * (including the Loop editor) also use this input on compact devices.
  */
-export const AdaptiveTextInput = forwardRef<TextInput, TextInputProps>(
+export const AdaptiveTextInput = forwardRef<TextInputInstance, TextInputProps>(
   function AdaptiveTextInput(props, ref) {
     const sheet = useBottomSheetInternal(true);
-    if (sheet) {
+    if (sheet && !isWeb) {
       return <BottomSheetTextInput ref={ref as unknown as Ref<never>} {...(props as any)} />;
     }
 

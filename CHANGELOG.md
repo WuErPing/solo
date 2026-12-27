@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Web and Android** — Updated to Expo 58, React Native 0.88 and React 19.3. Mermaid previews use the same version on both platforms. Native formulas use MathJax 4 and local TeX fonts. Updated KaTeX, Markdown parsing and syntax highlighting.
+- **Development** — The six Go modules and CI use Go 1.26.12. Updated Zod, Vitest, Playwright, ESLint and the workspace tooling.
+
 - **Kimi scheduling** — Ideas and new scheduled agents prefer Kimi Code ACP. Queued Ideas use the host's model and thinking settings with Ask When Needed permissions. A blocked or interrupted turn ends without a second submission to the legacy CLI.
 
 - **Web and Android** — Inbox loads 30 rows at a time. Ideas renders visible rows on demand. Tasks and usage keep the last successful result during refresh and offer a retry after failure. Recent now has a visible archive action with confirmation.

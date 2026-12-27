@@ -459,7 +459,7 @@ export function AgentList({
         renderItem={renderItem}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        ListFooterComponent={listFooterComponent}
+        ListFooterComponent={listFooterComponent ?? undefined}
         refreshControl={refreshControl}
       />
 

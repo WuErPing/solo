@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Alert, Text, TextInput, View } from "react-native";
+import { Alert, Text, type TextInputInstance, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { Link2 } from "lucide-react-native";
@@ -149,7 +149,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const { upsertDirectConnection } = useHostMutations();
   const isMobile = useIsCompactFormFactor();
 
-  const hostInputRef = useRef<TextInput>(null);
+  const hostInputRef = useRef<TextInputInstance>(null);
   const endpointRawRef = useRef("");
 
   const [isSaving, setIsSaving] = useState(false);

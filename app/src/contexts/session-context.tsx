@@ -139,7 +139,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     | null
   >(null);
   const attentionNotifiedRef = useRef<Map<string, number>>(new Map());
-  const appStateRef = useRef(AppState.currentState);
+  const appStateRef = useRef(AppState.currentState ?? "unknown");
   const revalidationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revalidationInFlightRef = useRef<Promise<void> | null>(null);
   const revalidationQueuedRef = useRef(false);

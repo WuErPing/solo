@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet as RNStyleSheet } from "react-native";
+import { View, type ViewInstance, Text, StyleSheet as RNStyleSheet } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import Animated, { useAnimatedStyle, withTiming, useSharedValue } from "react-native-reanimated";
 import { useEffect, useMemo } from "react";
@@ -46,7 +46,7 @@ export function FileDropZone({ children, onFilesDropped, disabled = false }: Fil
   return (
     <View
       // Cast ref for web - View renders as div on web
-      ref={containerRef as unknown as React.RefObject<View>}
+      ref={containerRef as unknown as React.RefObject<ViewInstance>}
       style={styles.container}
     >
       {children}

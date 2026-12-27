@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode, type RefObject } from "react";
 import {
-  type FlatList,
+  type FlatListInstance,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ScrollView,
+  type ScrollViewInstance,
 } from "react-native";
 import {
   WebDesktopScrollbarOverlay,
@@ -129,7 +129,7 @@ interface WebScrollViewScrollbar {
 }
 
 export function useWebScrollViewScrollbar(
-  scrollableRef: RefObject<ScrollView | FlatList | null>,
+  scrollableRef: RefObject<ScrollViewInstance | FlatListInstance | null>,
   options?: { enabled?: boolean },
 ): WebScrollViewScrollbar {
   const enabled = (options?.enabled ?? true) && platformIsWeb;
@@ -140,9 +140,9 @@ export function useWebScrollViewScrollbar(
       const scrollable = scrollableRef.current;
       if (!scrollable) return;
       if ("scrollToOffset" in scrollable) {
-        (scrollable as FlatList).scrollToOffset({ offset, animated: false });
+        (scrollable as FlatListInstance).scrollToOffset({ offset, animated: false });
       } else {
-        (scrollable as ScrollView).scrollTo({ y: offset, animated: false });
+        (scrollable as ScrollViewInstance).scrollTo({ y: offset, animated: false });
       }
     },
     [scrollableRef],

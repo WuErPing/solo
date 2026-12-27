@@ -33,7 +33,7 @@ const pendingById = new Map<number, PendingRequest>();
 const inFlightByKey = new Map<string, Promise<MermaidSvgEntry | null>>();
 const queuedBeforeReady: { id: number; source: string; theme: string; vectorOnly: boolean }[] = [];
 let nextRequestId = 1;
-let serviceWebView: WebView | null = null;
+let serviceWebView: WebView<object> | null = null;
 /** True once the shell's JS confirmed itself alive (ready message or pong). */
 let shellAlive = false;
 /** Bumped by the host to force a WebView remount; also invoked on failures. */
@@ -240,7 +240,7 @@ export function renderMermaidVector(
  * markdown previews.
  */
 export function MermaidSvgServiceHost(): React.JSX.Element {
-  const webRef = useRef<WebView>(null);
+  const webRef = useRef<WebView<object>>(null);
   const mountAtRef = useRef(perfNow());
   const [shellEpoch, setShellEpoch] = React.useState(0);
   const { width: windowWidth } = useWindowDimensions();
@@ -297,7 +297,7 @@ export function MermaidSvgServiceHost(): React.JSX.Element {
       pointerEvents="none"
       testID="mermaid-svg-service"
     >
-      <WebView
+      <WebView<object>
         key={shellEpoch}
         ref={webRef}
         originWhitelist={["*"]}

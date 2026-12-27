@@ -10,39 +10,7 @@
  * from rewriting things like `f'(net)`.
  */
 
-interface MathToken {
-  markup: string;
-  content: string;
-  block?: boolean;
-  map?: [number, number] | null;
-}
-
-interface InlineState {
-  src: string;
-  pos: number;
-  posMax: number;
-  push: (type: string, tag: string, nesting: number) => MathToken;
-}
-
-interface BlockState {
-  src: string;
-  bMarks: number[];
-  eMarks: number[];
-  tShift: number[];
-  sCount: number[];
-  blkIndent: number;
-  line: number;
-  push: (type: string, tag: string, nesting: number) => MathToken;
-}
-
-interface MathMarkdownIt {
-  inline: { ruler: { after: (name: string, ruleName: string, fn: unknown) => void } };
-  block: {
-    ruler: {
-      before: (name: string, ruleName: string, fn: unknown, options?: unknown) => void;
-    };
-  };
-}
+import type { MarkdownIt, StateInline, StateBlock } from "markdown-it";
 
 const DOLLAR = 0x24; // $
 const BACKSLASH = 0x5c; // \
@@ -60,7 +28,7 @@ function isDigit(code: number): boolean {
  * not be followed by whitespace, and the closing `$` must not be preceded by
  * whitespace nor followed by a digit (so `$5 and $6` stays literal text).
  */
-function mathInline(state: InlineState, silent: boolean): boolean {
+function mathInline(state: StateInline, silent: boolean): boolean {
   const start = state.pos;
   if (state.src.charCodeAt(start) !== DOLLAR) {
     return false;
@@ -118,7 +86,7 @@ function mathInline(state: InlineState, silent: boolean): boolean {
  * multi-line block. An unclosed block auto-closes at the end of the document.
  */
 function mathBlock(
-  state: BlockState,
+  state: StateBlock,
   startLine: number,
   endLine: number,
   silent: boolean,
@@ -178,7 +146,7 @@ function mathBlock(
   return true;
 }
 
-export function mathPlugin(md: MathMarkdownIt): void {
+export function mathPlugin(md: MarkdownIt): void {
   md.inline.ruler.after("escape", "math_inline", mathInline);
   md.block.ruler.before("fence", "math_block", mathBlock, {
     alt: ["paragraph", "blockquote", "list"],

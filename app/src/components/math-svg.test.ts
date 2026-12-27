@@ -30,6 +30,18 @@ describe("texToMathSvg", () => {
     expect(data!.xml).toContain(COLOR);
   });
 
+  it("keeps a complete inline expression in one SVG with no external glyph references", () => {
+    const formula = texToMathSvg(String.raw`a + b = \sum_{i=1}^n i + \mathbb{R}`, false, COLOR, EX);
+    expect(formula?.xml.match(/<svg\b/g)).toHaveLength(1);
+    expect(formula?.xml).not.toContain("<use");
+    expect(formula!.widthPx).toBeGreaterThan(texToMathSvg("a + b", false, COLOR, EX)!.widthPx);
+  });
+
+  it("renders AMS matrices synchronously", () => {
+    const matrix = texToMathSvg(String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`, true, COLOR, EX);
+    expect(matrix?.xml).toContain('data-mml-node="mtable"');
+  });
+
   it("returns null for un-typesettable TeX", () => {
     expect(texToMathSvg("\\frac{", false, COLOR, EX)).toBeNull();
     expect(texToMathSvg("\\notarealcommand{", false, COLOR, EX)).toBeNull();

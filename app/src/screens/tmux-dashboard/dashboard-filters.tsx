@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, Text, TextInput, View, type ViewInstance } from "react-native";
 import { ChevronDown, Folder, Search, X } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Combobox } from "@/components/ui/combobox";
@@ -79,7 +79,7 @@ export function DashboardFilters({
 }) {
   const { theme } = useUnistyles();
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View>(null);
+  const anchor = useRef<ViewInstance>(null);
   const hasFolders = result.folders.length > 2 || Boolean(filter.folder);
   const showNames = result.names.length > 2 || Boolean(filter.name);
   const update = (next: Partial<DashboardFilter>) => onChange({ ...filter, ...next });

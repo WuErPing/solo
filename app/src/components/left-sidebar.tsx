@@ -36,6 +36,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  type ViewInstance,
   type PressableStateCallbackType,
   type StyleProp,
   type ViewStyle,
@@ -111,7 +112,7 @@ interface SidebarSharedProps {
   activeHostLabel: string;
   activeHostStatusColor: string;
   hostOptions: ComboboxOption[];
-  hostTriggerRef: RefObject<View | null>;
+  hostTriggerRef: RefObject<ViewInstance | null>;
   isHostPickerOpen: boolean;
   setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
   projects: SidebarProjectEntry[];
@@ -217,7 +218,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     ),
     [],
   );
-  const hostTriggerRef = useRef<View | null>(null);
+  const hostTriggerRef = useRef<ViewInstance | null>(null);
   const [isHostPickerOpen, setIsHostPickerOpen] = useState(false);
 
   const { projects, isInitialLoad, isRevalidating, refreshAll } = useSidebarWorkspacesList({
@@ -420,7 +421,7 @@ export const LeftSidebar = memo(function LeftSidebar({
 });
 
 interface HostPickerTriggerProps {
-  triggerRef: React.Ref<View>;
+  triggerRef: React.Ref<ViewInstance>;
   setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
   hostOptionsEmpty: boolean;
   hostStatusDotStyle: StyleProp<ViewStyle>;
@@ -550,7 +551,7 @@ function SidebarFooter({
   activeHostLabel: string;
   hostStatusDotStyle: StyleProp<ViewStyle>;
   hostOptions: ComboboxOption[];
-  hostTriggerRef: RefObject<View | null>;
+  hostTriggerRef: RefObject<ViewInstance | null>;
   isHostPickerOpen: boolean;
   setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
   handleHostSelect: (nextServerId: string) => void;

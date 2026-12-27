@@ -89,7 +89,7 @@ export async function runSpeedTest(
       pong = await pingFn({ timeoutMs: PING_TIMEOUT_MS });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(`Speed test failed on sample ${i + 1} of ${samples}: ${detail}`);
+      throw new Error(`Speed test failed on sample ${i + 1} of ${samples}: ${detail}`, { cause: error });
     }
     const totalMs = typeof pong.rttMs === "number" ? pong.rttMs : perfNow() - startedAt;
     const daemonMs =

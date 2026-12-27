@@ -26,11 +26,11 @@ export {
 
 // Coerce null → undefined for Go pointer fields that marshal as JSON null.
 const GitRuntimeSchemaNullSafe = WorkspaceGitRuntimeSchema.nullable()
-  .optional()
-  .transform((v) => v ?? undefined);
+  .transform((v) => v ?? undefined)
+  .optional();
 const GitHubRuntimeSchemaNullSafe = WorkspaceGitHubRuntimeSchema.nullable()
-  .optional()
-  .transform((v) => v ?? undefined);
+  .transform((v) => v ?? undefined)
+  .optional();
 
 // Extends the generated schema with the workspaceDirectory default that Go omits on the wire.
 export const WorkspaceDescriptorSchemaWithDefault = WorkspaceDescriptorSchema.extend({

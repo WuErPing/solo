@@ -208,7 +208,7 @@ export class ConnectionManager {
   constructor(private config: DaemonClientConfig) {
     this.logger = config.logger ?? consoleLogger;
     this.logConnectionPath = isRelayClientWebSocketUrl(this.config.url) ? "relay" : "direct";
-    let parsedUrlForLog: URL | null = null;
+    let parsedUrlForLog: URL | null;
     try {
       parsedUrlForLog = new URL(this.config.url);
     } catch {

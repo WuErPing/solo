@@ -13,6 +13,7 @@ import {
   Platform,
   Text,
   View,
+  type ViewInstance,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -38,7 +39,7 @@ interface Rect {
   height: number;
 }
 
-function measureElement(element: View): Promise<Rect> {
+function measureElement(element: ViewInstance): Promise<Rect> {
   return new Promise((resolve) => {
     element.measureInWindow((x, y, width, height) => {
       resolve({ x, y, width, height });
@@ -109,8 +110,8 @@ function WorkspaceHoverCardDesktop({
   isDragging,
   children,
 }: PropsWithChildren<WorkspaceHoverCardProps>): ReactElement {
-  const triggerRef = useRef<View>(null);
-  const contentRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
+  const contentRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerHoveredRef = useRef(false);
@@ -214,8 +215,8 @@ function WorkspaceHoverCardContent({
 }: {
   workspace: SidebarWorkspaceEntry;
   prHint: PrHint | null;
-  triggerRef: React.RefObject<View | null>;
-  contentRef: React.RefObject<View | null>;
+  triggerRef: React.RefObject<ViewInstance | null>;
+  contentRef: React.RefObject<ViewInstance | null>;
 }): ReactElement | null {
   const bottomSheetInternal = useBottomSheetModalInternal(true);
   const { theme } = useUnistyles();

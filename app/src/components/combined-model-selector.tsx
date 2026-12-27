@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Ref } from "react";
 import {
   View,
+  type ViewInstance,
   Text,
   TextInput,
+  type TextInputInstance,
   Pressable,
   ActivityIndicator,
   type GestureResponderEvent,
@@ -442,9 +444,9 @@ function ProviderSearchInput({
   autoFocus?: boolean;
 }) {
   const { theme } = useUnistyles();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const isMobile = useIsCompactFormFactor();
-  const InputComponent = isMobile ? BottomSheetTextInput : TextInput;
+  const InputComponent = isMobile && !platformIsWeb ? BottomSheetTextInput : TextInput;
 
   useEffect(() => {
     if (autoFocus && platformIsWeb && inputRef.current) {
@@ -613,7 +615,7 @@ export function CombinedModelSelector({
   disabled = false,
 }: CombinedModelSelectorProps) {
   const { theme } = useUnistyles();
-  const anchorRef = useRef<View>(null);
+  const anchorRef = useRef<ViewInstance>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [isContentReady, setIsContentReady] = useState(platformIsWeb);
   const [view, setView] = useState<SelectorView>({ kind: "all" });

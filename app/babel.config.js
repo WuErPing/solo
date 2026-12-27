@@ -12,13 +12,5 @@ module.exports = function (api) {
 
   return {
     presets: [expoPreset],
-    plugins: [
-      [
-        "react-native-unistyles/plugin",
-        {
-          root: "src",
-        },
-      ],
-    ],
   };
 };

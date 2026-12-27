@@ -20,7 +20,7 @@ Keep pairing links, QR codes, credentials, and private conversation content out 
 
 ### Start a host and open the web app
 
-Run these commands from the repository root on **Apple silicon**. Use Go 1.25.6 or later, Node.js 22.x (22.13 or later), npm, and Make. Install and sign in to at least one supported coding CLI as the user who will run the daemon.
+Run these commands from the repository root on **Apple silicon**. Use Go 1.26.12 or later, Node.js 22.x (22.13 or later), npm, and Make. Install and sign in to at least one supported coding CLI as the user who will run the daemon.
 
 ```sh
 npm ci

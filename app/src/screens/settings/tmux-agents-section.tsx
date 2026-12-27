@@ -1,6 +1,6 @@
 import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, Text, TextInput, type TextInputInstance, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Plus, X } from "lucide-react-native";
 import { settingsStyles } from "@/styles/settings";
@@ -20,7 +20,7 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [newAgentName, setNewAgentName] = useState("");
   const [isAdding, setIsAdding] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const customNames = useMemo(() => {
     if (!config?.tmuxAgentNames) return [];

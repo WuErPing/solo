@@ -20,6 +20,7 @@ import {
   Pressable,
   StatusBar,
   View,
+  type ViewInstance,
   type PressableProps,
   type StyleProp,
   type ViewStyle,
@@ -44,7 +45,7 @@ interface Rect {
 interface TooltipContextValue {
   open: boolean;
   setOpen: (open: boolean) => void;
-  triggerRef: React.RefObject<View | null>;
+  triggerRef: React.RefObject<ViewInstance | null>;
   enabled: boolean;
   openOnPress: boolean;
   delayDuration: number;
@@ -124,7 +125,7 @@ function useControllableOpenState({
   return [value, setValue];
 }
 
-function measureElement(element: View): Promise<Rect> {
+function measureElement(element: ViewInstance): Promise<Rect> {
   return new Promise((resolve) => {
     element.measureInWindow((x, y, width, height) => {
       resolve({ x, y, width, height });
@@ -244,7 +245,7 @@ export function Tooltip({
   enabledOnDesktop?: boolean;
   enabledOnMobile?: boolean;
 }>): ReactElement {
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [isOpen, setIsOpen] = useControllableOpenState({
     open,
     defaultOpen,
@@ -411,8 +412,8 @@ export function TooltipTrigger({
       onMouseLeave: composeEventHandlers(childProps.onMouseLeave as never, handleHoverOut),
     } as Record<string, unknown>;
 
-    const existingRefProp = childProps[triggerRefProp] as Ref<View | null> | undefined;
-    mergedProps[triggerRefProp] = (node: View | null) => {
+    const existingRefProp = childProps[triggerRefProp] as Ref<ViewInstance | null> | undefined;
+    mergedProps[triggerRefProp] = (node: ViewInstance | null) => {
       assignRef(existingRefProp, node);
       assignRef(ctx.triggerRef, node);
     };

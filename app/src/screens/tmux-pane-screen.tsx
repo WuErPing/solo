@@ -8,6 +8,7 @@ import {
   Pressable,
   ScrollView,
   TextInput,
+  type TextInputInstance,
 } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Check, Send, Clock, Play } from "lucide-react-native";
@@ -90,7 +91,7 @@ function TmuxPaneScreenInner() {
   const [selectMode, setSelectMode] = useState(false);
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const preSelectAutoRefreshRef = useRef<boolean | null>(null);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const slashAvailable = filterSlashCommands(agentName ?? "", "/").length > 0;
   const sending = draft.status === "sending";

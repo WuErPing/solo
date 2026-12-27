@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { version as installedVersion } from "mermaid/package.json";
+import { MERMAID_VERSION } from "./mermaid-assets";
 import { escapeHtml, generateMermaidShellHtml } from "./mermaid-preview-utils";
 
 describe("escapeHtml", () => {
@@ -26,6 +28,11 @@ describe("generateMermaidShellHtml", () => {
     expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
     expect(html).toContain("mermaid.min.js");
     expect(html).toContain('id="mermaid-graph"');
+  });
+
+  it("loads the same Mermaid release on web and in the offline native bundle", () => {
+    expect(MERMAID_VERSION).toBe(installedVersion);
+    expect(generateMermaidShellHtml()).toContain(`mermaid@${MERMAID_VERSION}/dist/mermaid.min.js`);
   });
 
   it("exposes an incremental render entrypoint and message listener", () => {

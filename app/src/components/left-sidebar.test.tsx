@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { nativeDomProps } from "../../test-stubs/native-dom";
 import React from "react";
 import { BackHandler } from "react-native";
 import { act } from "@testing-library/react";
@@ -61,7 +62,7 @@ vi.mock("react-native-unistyles", () => ({
 
 vi.mock("react-native-reanimated", () => ({
   default: {
-    View: "div",
+    View: (props: Record<string, unknown>) => React.createElement("div", nativeDomProps(props)),
   },
   Extrapolation: { CLAMP: "clamp" },
   interpolate: () => 0,

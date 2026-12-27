@@ -278,8 +278,8 @@ How to cut a release — build and deploy per module.
 
 | Layer | Stack |
 |-------|-------|
-| Backend | Go 1.25 · gorilla/websocket · creack/pty · slog |
-| Frontend | Expo 57 · React Native 0.86 · React 19 · TypeScript |
+| Backend | Go 1.26.12 · gorilla/websocket · creack/pty · slog |
+| Frontend | Expo 58 · React Native 0.88 · React 19 · TypeScript |
 | State | Zustand · @tanstack/react-query · React Context |
 | Crypto | X25519 + XSalsa20-Poly1305 (E2EE) |
 | Deploy | Systemd · Docker · Nginx + Let's Encrypt |

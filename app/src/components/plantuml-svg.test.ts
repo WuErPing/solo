@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { parsePlantUmlSvg } from "./plantuml-svg";
 
 describe("parsePlantUmlSvg", () => {
+  it("removes PlantUML metadata from tags without altering labels or SVG attributes", () => {
+    const raw = `<svg viewBox="0 0 90 40"><g data-qualified-name="Alice" data-entity-1='a' data-source-line="2" id="a"><text font-size="12">A data-entity-1="keep"</text></g></svg>`;
+    const parsed = parsePlantUmlSvg(raw);
+    expect(parsed?.xml).toContain('<g id="a"><text font-size="12">A data-entity-1="keep"</text></g>');
+  });
+
   it("parses PlantUML output with px sizes and a viewBox", () => {
     const raw =
       '<?plantuml 1.2026.2?><svg xmlns="http://www.w3.org/2000/svg" height="150px" style="width:108px;height:150px;background:#FFFFFF;" viewBox="0 0 108 150" width="108px"><g><text>Alice</text></g></svg>';

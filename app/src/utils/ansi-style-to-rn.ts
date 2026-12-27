@@ -36,7 +36,7 @@ export function ansiStyleToRN(
       ? ensureContrast(fg, effectiveBg, MIN_ANSI_CONTRAST_RATIO)
       : fg;
 
-  const result: TextStyle = {};
+  const result: { -readonly [K in keyof TextStyle]: TextStyle[K] } = {};
   let hasProps = false;
 
   if (safeFg && safeFg !== terminal.foreground) {

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from "react";
-import { Pressable, View, type PressableStateCallbackType } from "react-native";
+import { Pressable, View, type ViewInstance, type PressableStateCallbackType } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, GitBranch } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -28,7 +28,7 @@ export function BranchSwitcher({
 }: BranchSwitcherProps) {
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
-  const anchorRef = useRef<View>(null);
+  const anchorRef = useRef<ViewInstance>(null);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();

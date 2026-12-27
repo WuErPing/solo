@@ -4,8 +4,7 @@
     "strict": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@server/*": ["../app-bridge/src/*"],
-      "zod": ["./node_modules/zod"]
+      "@server/*": ["../app-bridge/src/*"]
     }
   },
   "include": [

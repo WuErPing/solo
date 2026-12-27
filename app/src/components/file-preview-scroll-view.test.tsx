@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScrollView as RNScrollView } from "react-native";
+import type { ScrollViewInstance } from "react-native";
 import { FilePreviewScrollView } from "./file-preview-scroll-view";
 
 const { theme } = vi.hoisted(() => ({
@@ -118,7 +118,7 @@ describe("FilePreviewScrollView", () => {
 
   function renderPreview(options?: { pagerEnabled?: boolean }) {
     const scrollbar = createScrollbar();
-    const scrollRef = React.createRef<RNScrollView>();
+    const scrollRef = React.createRef<ScrollViewInstance>();
     act(() => {
       root?.render(
         <FilePreviewScrollView

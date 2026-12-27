@@ -17,6 +17,7 @@ import {
   ScrollView,
   Text,
   View,
+  type ViewInstance,
   Dimensions,
   Platform,
   StatusBar,
@@ -51,7 +52,7 @@ interface DropdownMenuContextValue {
   setOpen: (open: boolean) => void;
   selectItem: (onSelect: (() => void) | undefined, closeOnSelect: boolean) => void;
   flushPendingSelect: () => void;
-  triggerRef: React.RefObject<View | null>;
+  triggerRef: React.RefObject<ViewInstance | null>;
 }
 
 const DropdownMenuContext = createContext<DropdownMenuContextValue | null>(null);
@@ -86,7 +87,7 @@ function useControllableOpenState({
   return [value, setValue];
 }
 
-function measureElement(element: View): Promise<Rect> {
+function measureElement(element: ViewInstance): Promise<Rect> {
   return new Promise((resolve) => {
     element.measureInWindow((x, y, width, height) => {
       resolve({ x, y, width, height });
@@ -171,7 +172,7 @@ export function DropdownMenu({
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }>): ReactElement {
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const pendingSelectRef = useRef<(() => void) | null>(null);
   const [isOpen, setIsOpen] = useControllableOpenState({
     open,

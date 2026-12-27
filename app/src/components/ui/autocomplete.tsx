@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ScrollView,
+  type ScrollViewInstance,
   Text,
   View,
   Pressable,
@@ -127,7 +128,7 @@ export function Autocomplete({
   maxHeight = 220,
 }: AutocompleteProps) {
   const { theme } = useUnistyles();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const rowLayoutsRef = useRef<Map<number, { top: number; height: number }>>(new Map());
   const viewportHeightRef = useRef(0);
   const scrollOffsetRef = useRef(0);

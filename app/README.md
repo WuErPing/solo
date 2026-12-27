@@ -4,7 +4,7 @@ Cross-platform client (iOS, Android, Web) for the Solo AI coding assistant platf
 
 ## Tech Stack
 
-- **Framework**: Expo 57 / React Native 0.86 / React 19.2
+- **Framework**: Expo 58 / React Native 0.88 / React 19.3
 - **Routing**: Expo Router (file-based)
 - **State**: Zustand + @tanstack/react-query
 - **Styling**: Unistyles (dynamic theming)

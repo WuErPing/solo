@@ -1,0 +1,30 @@
+diff --git a/node_modules/expo-router/build/react-navigation/elements/Screen.js b/node_modules/expo-router/build/react-navigation/elements/Screen.js
+index ef7d85d..8aebfc0 100644
+--- a/node_modules/expo-router/build/react-navigation/elements/Screen.js
++++ b/node_modules/expo-router/build/react-navigation/elements/Screen.js
+@@ -135,13 +135,18 @@ function Screen(props) {
+                     children: header
+                 })
+             }) : null,
+-            /*#__PURE__*/ (0, _jsxruntime().jsx)(_reactnative().View, {
+-                style: styles.content,
+-                children: /*#__PURE__*/ (0, _jsxruntime().jsx)(_HeaderShownContext.HeaderShownContext.Provider, {
+-                    value: isParentHeaderShown || headerShown !== false,
+-                    children: /*#__PURE__*/ (0, _jsxruntime().jsx)(_HeaderHeightContext.HeaderHeightContext.Provider, {
+-                        value: headerShown ? headerHeight : parentHeaderHeight ?? 0,
+-                        children: children
++            // The web screen content needs the same navigation context as its header.
++            /*#__PURE__*/ (0, _jsxruntime().jsx)(_native.NavigationProvider, {
++                route: route,
++                navigation: navigation,
++                children: /*#__PURE__*/ (0, _jsxruntime().jsx)(_reactnative().View, {
++                    style: styles.content,
++                    children: /*#__PURE__*/ (0, _jsxruntime().jsx)(_HeaderShownContext.HeaderShownContext.Provider, {
++                        value: isParentHeaderShown || headerShown !== false,
++                        children: /*#__PURE__*/ (0, _jsxruntime().jsx)(_HeaderHeightContext.HeaderHeightContext.Provider, {
++                            value: headerShown ? headerHeight : parentHeaderHeight ?? 0,
++                            children: children
++                        })
+                     })
+                 })
+             })

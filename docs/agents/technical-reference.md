@@ -8,7 +8,7 @@ Solo runs coding tools on the computer that owns the workspace. Web and mobile c
 
 | Path | Responsibility | Main technologies |
 | --- | --- | --- |
-| [app](../../app/) | Web, Android, and iOS screens, navigation, connection state and local drafts | Expo 57, React Native 0.86, React 19, Expo Router, TypeScript, Zustand, TanStack Query, Unistyles, xterm.js |
+| [app](../../app/) | Web, Android, and iOS screens, navigation, connection state and local drafts | Expo 58, React Native 0.88, React 19.3, Expo Router, TypeScript, Zustand, TanStack Query, Unistyles, xterm.js |
 | [app-bridge](../../app-bridge/) | Client RPCs, transports, Relay encryption, generated schemas | TypeScript, WebSocket, Zod |
 | [packages/highlight](../../packages/highlight/) | Shared syntax highlighting | TypeScript |
 | [daemon](../../daemon/) | Host process, coding tools, workspaces, terminals, task queues and session storage | Go, gorilla/websocket, creack/pty, slog |
@@ -35,7 +35,7 @@ Enable the mock provider with `SOLO_ENABLE_MOCK_PROVIDER=1` for development and 
 
 ## Build and run
 
-Run commands from the repository root. Use Go 1.25.6, Node.js 22.x (22.13 or newer), npm and Make. Run `npm ci` to install workspaces and apply repository patches. The [Makefile](../../Makefile) defines the build targets.
+Run commands from the repository root. Use Go 1.26.12, Node.js 22.x (22.13 or newer), npm and Make. Run `npm ci` to install workspaces and apply repository patches. The [Makefile](../../Makefile) defines the build targets.
 
 | Command | Effect |
 | --- | --- |
@@ -52,6 +52,13 @@ Run commands from the repository root. Use Go 1.25.6, Node.js 22.x (22.13 or new
 **Destructive command** — `make stop-all` requests deletion of all agent sessions. Use `make stop` to shut down development processes.
 
 For Android, follow the [mobile build and installation guide](../release/mobile-app.md). Verify the timestamped version on **Settings → About**. For supervised installs, inspect `~/.solo/versions/current` and [daemon supervision](../architecture/daemon-supervision.md) before switching versions.
+
+### Diagram and formula rendering
+
+- Web and Android use the same Mermaid version. After changing Mermaid or KaTeX, run `npm run generate:mermaid-assets -w app` and `npm run generate:katex-assets -w app` and commit any changed bundles.
+- Native formulas use MathJax 4 with the TeX SVG font. Keep both packages on matching versions. Run `npm test -w app -- --project unit math-svg.test.ts mermaid-preview-utils.test.ts` to check synchronous layout and version alignment.
+- PlantUML runs on each daemon host. Install PlantUML and Graphviz on each Mac with `brew install plantuml graphviz`. Check `plantuml -version` and `dot -V`. If the daemon started before installation, restart it when idle so it detects the renderer.
+- Keep React Native packages aligned with Expo using `cd app && npx expo install --check`. After a framework upgrade, verify that a clean `npm ci` applies all patches in [patches](../../patches/).
 
 ## Connections and private data
 

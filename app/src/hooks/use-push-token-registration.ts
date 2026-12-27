@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Notifications from "@/utils/notifications";
+import {
+  AndroidImportance as importance,
+  getExpoPushTokenAsync,
+  getPermissionsAsync,
+  requestPermissionsAsync,
+  setNotificationChannelAsync as channel,
+} from "@/utils/notifications";
 import Constants from "expo-constants";
 import type { DaemonClient } from "@server/client/daemon-client";
 import { useAppSettings } from "@/hooks/use-settings";
@@ -25,7 +31,6 @@ function getExpoProjectId(): string | null {
 
 export async function ensurePushPermission(): Promise<boolean> {
   if (Platform.OS === "android") {
-    const { AndroidImportance: importance, setNotificationChannelAsync: channel } = Notifications;
     await Promise.all([
       channel("default", { name: "General", importance: importance.DEFAULT }),
       channel("solo-approval", { name: "Approvals", importance: importance.HIGH }),
@@ -33,10 +38,10 @@ export async function ensurePushPermission(): Promise<boolean> {
       channel("solo-finished", { name: "Completions", importance: importance.LOW }),
     ]);
   }
-  const existing = await Notifications.getPermissionsAsync();
+  const existing = await getPermissionsAsync();
   if (existing.status === "granted") return true;
   if (!existing.canAskAgain) return false;
-  const requested = await Notifications.requestPermissionsAsync();
+  const requested = await requestPermissionsAsync();
   return requested.status === "granted";
 }
 
@@ -84,7 +89,7 @@ export function usePushTokenRegistration(params: { client: DaemonClient; serverI
         return;
       }
 
-      const result = await Notifications.getExpoPushTokenAsync({ projectId });
+      const result = await getExpoPushTokenAsync({ projectId });
       if (cancelled) return;
 
       const token = result.data;

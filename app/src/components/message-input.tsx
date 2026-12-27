@@ -1,12 +1,14 @@
 import {
   View,
+  type ViewInstance,
   Text,
   TextInput,
+  type TextInputInstance,
   ActivityIndicator,
   NativeSyntheticEvent,
-  TextInputContentSizeChangeEventData,
-  TextInputKeyPressEventData,
-  TextInputSelectionChangeEventData,
+  TextInputContentSizeChangeEvent,
+  TextInputKeyPressEvent,
+  TextInputSelectionChangeEvent,
 } from "react-native";
 import {
   useState,
@@ -80,7 +82,7 @@ export interface MessageInputProps {
   attachments: ComposerAttachment[];
   cwd: string;
   attachmentMenuItems: AttachmentMenuItem[];
-  onAttachButtonRef?: (node: View | null) => void;
+  onAttachButtonRef?: (node: ViewInstance | null) => void;
   onAddImages?: (images: ImageAttachment[]) => void;
   client: DaemonClient | null;
   placeholder?: string;
@@ -129,7 +131,7 @@ const MAX_INPUT_HEIGHT = 160;
 const MIN_INPUT_HEIGHT = isWeb ? MIN_INPUT_HEIGHT_DESKTOP : MIN_INPUT_HEIGHT_MOBILE;
 
 type WebTextInputKeyPressEvent = NativeSyntheticEvent<
-  TextInputKeyPressEventData & {
+  TextInputKeyPressEvent["nativeEvent"] & {
     metaKey?: boolean;
     ctrlKey?: boolean;
     shiftKey?: boolean;
@@ -182,7 +184,7 @@ function AttachButtonIcon({
   buttonIconSize,
 }: {
   hovered: boolean;
-  onAttachButtonRef: ((node: View | null) => void) | undefined;
+  onAttachButtonRef: ((node: ViewInstance | null) => void) | undefined;
   buttonIconSize: number;
 }) {
   const colorMapping = hovered ? iconForegroundMapping : iconForegroundMutedMapping;
@@ -358,7 +360,7 @@ function handleDesktopKeyPressImpl(
 
 interface KeyboardActionHandlers {
   textInputRef: React.MutableRefObject<
-    TextInput | (TextInput & { getNativeRef?: () => unknown }) | null
+    TextInputInstance | (TextInputInstance & { getNativeRef?: () => unknown }) | null
   >;
 }
 
@@ -377,10 +379,10 @@ function runKeyboardActionImpl(
 }
 
 function getTextInputNativeElement(
-  current: TextInput | (TextInput & { getNativeRef?: () => unknown }) | null,
+  current: TextInputInstance | (TextInputInstance & { getNativeRef?: () => unknown }) | null,
 ): HTMLElement | null {
   if (!current) return null;
-  const handle = current as TextInput & { getNativeRef?: () => unknown };
+  const handle = current as TextInputInstance & { getNativeRef?: () => unknown };
   const native = typeof handle.getNativeRef === "function" ? handle.getNativeRef() : current;
   return native instanceof HTMLElement ? native : null;
 }
@@ -553,7 +555,7 @@ function useComposerScrollLogEffect(args: ScrollLogEffectArgs): void {
 
 function useAutoFocusOnWebEffect(
   textInputRef: React.MutableRefObject<
-    TextInput | (TextInput & { getNativeRef?: () => unknown }) | null
+    TextInputInstance | (TextInputInstance & { getNativeRef?: () => unknown }) | null
   >,
   autoFocus: boolean,
   autoFocusKey: string | undefined,
@@ -737,7 +739,7 @@ function isTextAreaLike(v: unknown): v is TextAreaHandle {
 }
 
 function getWebTextAreaImpl(
-  current: TextInput | (TextInput & { getNativeRef?: () => unknown }) | null,
+  current: TextInputInstance | (TextInputInstance & { getNativeRef?: () => unknown }) | null,
 ): TextAreaHandle | null {
   if (!current) return null;
   const candidate = current as { getNativeRef?: () => unknown };
@@ -822,7 +824,7 @@ interface ResolvedMessageInputProps {
   attachments: ComposerAttachment[];
   cwd: string;
   attachmentMenuItems: AttachmentMenuItem[];
-  onAttachButtonRef: ((node: View | null) => void) | undefined;
+  onAttachButtonRef: ((node: ViewInstance | null) => void) | undefined;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
   client: DaemonClient | null;
   placeholder: string;
@@ -941,9 +943,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const focusInputKeys = useShortcutKeys("focus-message-input");
     const [inputHeight, setInputHeight] = useState(MIN_INPUT_HEIGHT);
     const [isInputFocused, setIsInputFocused] = useState(false);
-    const rootRef = useRef<View | null>(null);
-    const inputWrapperRef = useRef<View | null>(null);
-    const textInputRef = useRef<TextInput | (TextInput & { getNativeRef?: () => unknown }) | null>(
+    const rootRef = useRef<ViewInstance | null>(null);
+    const inputWrapperRef = useRef<ViewInstance | null>(null);
+    const textInputRef = useRef<TextInputInstance | (TextInputInstance & { getNativeRef?: () => unknown }) | null>(
       null,
     );
     const isInputFocusedRef = useRef(false);
@@ -1093,7 +1095,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     });
 
     const handleContentSizeChange = useCallback(
-      (event: NativeSyntheticEvent<TextInputContentSizeChangeEventData>) => {
+      (event: TextInputContentSizeChangeEvent) => {
         if (isWeb) return;
         setBoundedInputHeight(event.nativeEvent.contentSize.height);
       },
@@ -1101,7 +1103,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const handleSelectionChange = useCallback(
-      (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+      (event: TextInputSelectionChangeEvent) => {
         const start = event.nativeEvent.selection?.start ?? 0;
         const end = event.nativeEvent.selection?.end ?? start;
         if (isWeb) {

@@ -1,5 +1,6 @@
 import {
   View,
+  type ViewInstance,
   Text,
   Pressable,
   Image,
@@ -1214,7 +1215,7 @@ function ProjectHeaderRow({
       <View
         {...dragHandleProps?.attributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<ViewInstance>}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -1237,7 +1238,7 @@ function ProjectHeaderRow({
     <View
       {...dragHandleProps?.attributes}
       {...dragHandleProps?.listeners}
-      ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+      ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<ViewInstance>}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
     >
@@ -1333,7 +1334,7 @@ function WorkspaceRowInner({
       <View
         {...dragHandleProps?.attributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<ViewInstance>}
         style={styles.workspaceRowContainer}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}

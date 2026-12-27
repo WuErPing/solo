@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode, type RefObject } from "react";
 import {
   ScrollView as RNScrollView,
+  type ScrollViewInstance,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -23,7 +24,7 @@ interface PreviewScrollbar {
 }
 
 interface FilePreviewScrollViewProps {
-  scrollRef: RefObject<RNScrollView | null>;
+  scrollRef: RefObject<ScrollViewInstance | null>;
   scrollbar: PreviewScrollbar;
   pagerEnabled: boolean;
   showsVerticalScrollIndicator: boolean;

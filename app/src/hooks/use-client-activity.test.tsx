@@ -169,28 +169,36 @@ describe("useClientActivity", () => {
 
   it("drives lastActivityAt forward from Electron idle polling", async () => {
     platformState.isElectron = true;
-    getDesktopSystemIdleTimeMs.mockResolvedValue(0);
+    // Only the first two idle polls finish before the 15s heartbeat.
+    // Keep the coincident third poll independent of timer callback order.
+    getDesktopSystemIdleTimeMs.mockResolvedValueOnce(0).mockResolvedValueOnce(0).mockResolvedValue(null);
     const rendered = await renderActivityHook();
     root = rendered.root;
 
     await advance(5_000);
     expect(getDesktopSystemIdleTimeMs).toHaveBeenCalledTimes(1);
 
-    await advance(10_000);
+    await advance(5_000);
+    const lastPollAt = Date.now();
+    await advance(5_000);
 
-    expect(heartbeatTimeMs(rendered.client)).toBe(Date.now());
+    expect(heartbeatTimeMs(rendered.client)).toBe(lastPollAt);
   });
 
   it("sets lastActivityAt to Date.now() minus the Electron idle time", async () => {
     platformState.isElectron = true;
-    getDesktopSystemIdleTimeMs.mockResolvedValue(2_000);
+    // Only the first two idle polls finish before the 15s heartbeat.
+    // Keep the coincident third poll independent of timer callback order.
+    getDesktopSystemIdleTimeMs.mockResolvedValueOnce(2_000).mockResolvedValueOnce(2_000).mockResolvedValue(null);
     const rendered = await renderActivityHook();
     root = rendered.root;
 
     await advance(5_000);
-    await advance(10_000);
+    await advance(5_000);
+    const lastPollAt = Date.now();
+    await advance(5_000);
 
-    expect(heartbeatTimeMs(rendered.client)).toBe(Date.now() - 2_000);
+    expect(heartbeatTimeMs(rendered.client)).toBe(lastPollAt - 2_000);
   });
 
   it("skips failed Electron idle polls", async () => {
