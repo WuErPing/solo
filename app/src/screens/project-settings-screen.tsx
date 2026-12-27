@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Image, Pressable, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -52,39 +52,48 @@ export interface ProjectSettingsScreenProps {
   projectKey: string;
 }
 
+function targetMessage(loading: boolean, offline?: boolean, error?: string) {
+  if (loading) return "Loading projects…";
+  if (offline) return "Waiting for a connected host…";
+  return error ?? NO_TARGET_MESSAGE;
+}
+
 export default function ProjectSettingsScreen({ projectKey }: ProjectSettingsScreenProps) {
-  const { projects } = useProjects();
+  const { projects, hostErrors, offline, isLoading, refetch } = useProjects();
   const project = useMemo(
     () => projects.find((entry) => entry.projectKey === projectKey),
     [projects, projectKey],
   );
   const editableHosts = useMemo(() => filterEditableHosts(project), [project]);
 
-  const [selectedServerId, setSelectedServerId] = useState<string>(
-    () => editableHosts[0]?.serverId ?? "",
-  );
-
-  useEffect(() => {
-    const stillValid = editableHosts.some((host) => host.serverId === selectedServerId);
-    if (!stillValid) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset selection when current server becomes invalid
-      setSelectedServerId(editableHosts[0]?.serverId ?? "");
-    }
-  }, [editableHosts, selectedServerId]);
-
-  const selectedHost = editableHosts.find((host) => host.serverId === selectedServerId);
-  const client = useHostRuntimeClient(selectedHost?.serverId ?? "");
-
-  if (!project || editableHosts.length === 0 || !selectedHost || !client) {
-    return <NoEditableTarget />;
+  // Keep the editor bound to its original host and checkout while the host
+  // reconnects. A different online copy must never inherit this draft.
+  const [target, setTarget] = useState<{ project: ProjectSummary; host: ProjectHostEntry } | null>(null);
+  const saved = target?.project.projectKey === projectKey ? target : null;
+  const selectedHost = saved?.host ?? editableHosts[0];
+  const live = editableHosts.find((host) =>
+    host.serverId === selectedHost?.serverId && host.repoRoot === selectedHost.repoRoot);
+  const runtimeClient = useHostRuntimeClient(selectedHost?.serverId ?? "");
+  const client = live ? runtimeClient : null;
+  if (!saved && selectedHost && project && client) {
+    setTarget({ project, host: selectedHost });
+  }
+  const activeProject = saved ? saved.project : project;
+  if (!activeProject || !selectedHost || (!saved && !client)) {
+    const message = targetMessage(isLoading, offline, hostErrors.at(0)?.message);
+    return <NoEditableTarget message={message} retry={refetch} loading={isLoading} />;
   }
 
   return (
     <ProjectSettingsBody
-      project={project}
-      hosts={editableHosts}
+      project={activeProject}
+      hosts={live ? editableHosts : [selectedHost]}
       selectedHost={selectedHost}
-      onSelectHost={setSelectedServerId}
+      onReconnect={refetch}
+      onSelectHost={(id) => {
+        const host = editableHosts.find((candidate) => candidate.serverId === id);
+        if (host && project) setTarget({ host, project });
+      }}
       client={client}
     />
   );
@@ -101,10 +110,11 @@ function navigateBackToProjects() {
   router.dismissTo(buildProjectsSettingsRoute());
 }
 
-function NoEditableTarget() {
+function NoEditableTarget({ message, retry, loading }: { message: string; retry: () => void; loading: boolean }) {
   return (
     <View style={styles.noTargetContainer}>
-      <Text style={styles.noTargetText}>{NO_TARGET_MESSAGE}</Text>
+      <Text style={styles.noTargetText}>{message}</Text>
+      {!loading && <Button onPress={retry}>Retry</Button>}
       <Button
         testID="project-settings-back-button"
         onPress={navigateBackToProjects}
@@ -137,8 +147,9 @@ interface ProjectSettingsBodyProps {
   project: ProjectSummary;
   hosts: ProjectHostEntry[];
   selectedHost: ProjectHostEntry;
+  onReconnect: () => void;
   onSelectHost: (serverId: string) => void;
-  client: DaemonClient;
+  client: DaemonClient | null;
 }
 
 function ProjectSettingsBody({
@@ -146,6 +157,7 @@ function ProjectSettingsBody({
   hosts,
   selectedHost,
   onSelectHost,
+  onReconnect,
   client,
 }: ProjectSettingsBodyProps) {
   const queryKey = useMemo(
@@ -155,7 +167,12 @@ function ProjectSettingsBody({
 
   const readQuery = useQuery({
     queryKey,
-    queryFn: () => client.readProjectConfig(selectedHost.repoRoot),
+    enabled: !!client,
+    staleTime: Infinity,
+    queryFn: () => {
+      if (!client) throw new Error("Host is not connected");
+      return client.readProjectConfig(selectedHost.repoRoot);
+    },
     retry: false,
   });
 
@@ -182,6 +199,12 @@ function ProjectSettingsBody({
         <HostContext hosts={hosts} selectedHost={selectedHost} onSelectHost={onSelectHost} />
       </View>
 
+      {!client && (
+        <View>
+          <Text style={styles.noTargetText}>Host disconnected. Your edits are kept here until it reconnects.</Text>
+          <Button size="sm" onPress={onReconnect}>Retry</Button>
+        </View>
+      )}
       {renderContent({
         readQuery,
         loadedConfig,
@@ -204,7 +227,7 @@ interface RenderContentInput {
   readError: ProjectConfigRpcError | null;
   selectedHost: ProjectHostEntry;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  client: DaemonClient | null;
   onReload: () => void;
   hasMultipleHosts: boolean;
 }
@@ -344,7 +367,7 @@ interface ProjectConfigFormProps {
   revision: SoloConfigRevision | null;
   repoRoot: string;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  client: DaemonClient | null;
   onReload: () => void;
 }
 
@@ -364,16 +387,19 @@ function ProjectConfigForm({
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
 
   const saveMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: {
       config: SoloConfigRaw;
       expectedRevision: SoloConfigRevision | null;
     }) => {
+      if (!client) throw new Error("Reconnect this host to save");
       return client.writeProjectConfig({
         repoRoot,
         config: input.config,
         expectedRevision: input.expectedRevision,
       });
     },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save project settings"),
     onSuccess: (result) => {
       if (result.ok) {
         // Pre-typed: an inline literal here fails to compile — TS cannot
@@ -397,10 +423,10 @@ function ProjectConfigForm({
   });
 
   const handleSave = useCallback(() => {
-    if (writeError?.code === "stale_project_config") return;
+    if (!client || saveMutation.isPending || writeError?.code === "stale_project_config") return;
     const config = applyDraftToConfig({ draft, base: baseConfig });
     saveMutation.mutate({ config, expectedRevision: revision });
-  }, [draft, baseConfig, revision, writeError, saveMutation]);
+  }, [client, draft, baseConfig, revision, writeError, saveMutation]);
 
   const handleReload = useCallback(() => {
     setWriteError(null);
@@ -504,6 +530,7 @@ function ProjectConfigForm({
   const scriptsTrailing = useMemo(
     () => (
       <Pressable
+        disabled={saveMutation.isPending}
         onPress={handleAddScript}
         hitSlop={8}
         style={settingsStyles.sectionHeaderLink}
@@ -514,18 +541,19 @@ function ProjectConfigForm({
         <Plus size={ICON_SIZE} color={styles.iconColor.color} />
       </Pressable>
     ),
-    [handleAddScript],
+    [handleAddScript, saveMutation.isPending],
   );
 
   const isStale = writeError?.code === "stale_project_config";
   const isWriteFailed = writeError?.code === "write_failed";
-  const saveDisabled = saveMutation.isPending || isStale || hasInvalidScripts;
+  const saveDisabled = !client || saveMutation.isPending || isStale || hasInvalidScripts;
 
   return (
     <View>
       <SettingsSection title="Worktree setup" testID="worktree-setup-section">
         <View style={settingsStyles.card}>
           <TextInput
+            editable={!saveMutation.isPending}
             testID="worktree-setup-input"
             accessibilityLabel="Worktree setup commands"
             multiline
@@ -541,6 +569,7 @@ function ProjectConfigForm({
       <SettingsSection title="Worktree teardown" testID="worktree-teardown-section">
         <View style={settingsStyles.card}>
           <TextInput
+            editable={!saveMutation.isPending}
             testID="worktree-teardown-input"
             accessibilityLabel="Worktree teardown commands"
             multiline
@@ -564,6 +593,7 @@ function ProjectConfigForm({
               <ScriptRow
                 key={script.id}
                 script={script}
+                disabled={saveMutation.isPending}
                 isFirst={index === 0}
                 onEdit={handleEditScript}
                 onRemove={handleRemoveScript}
@@ -756,20 +786,21 @@ function HostPickerItem({ host, isSelected, onSelectHost }: HostPickerItemProps)
 }
 
 interface ScriptRowProps {
+  disabled: boolean;
   script: ProjectScriptDraft;
   isFirst: boolean;
   onEdit: (script: ProjectScriptDraft) => void;
   onRemove: (script: ProjectScriptDraft) => void;
 }
 
-function ScriptRow({ script, isFirst, onEdit, onRemove }: ScriptRowProps) {
+function ScriptRow({ disabled, script, isFirst, onEdit, onRemove }: ScriptRowProps) {
   const handleEdit = useCallback(() => onEdit(script), [onEdit, script]);
   const handleRemove = useCallback(() => onRemove(script), [onRemove, script]);
   const rowStyle = isFirst ? styles.scriptRow : styles.scriptRowWithBorder;
 
   return (
     <View style={rowStyle} testID={`script-row-${script.id}`}>
-      <Pressable style={styles.scriptRowMain} onPress={handleEdit}>
+      <Pressable disabled={disabled} style={styles.scriptRowMain} onPress={handleEdit}>
         <Text style={settingsStyles.rowTitle} numberOfLines={1}>
           {script.name || "Untitled script"}
         </Text>
@@ -777,7 +808,7 @@ function ScriptRow({ script, isFirst, onEdit, onRemove }: ScriptRowProps) {
           {scriptHint(script)}
         </Text>
       </Pressable>
-      <DropdownMenu>
+      {!disabled && <DropdownMenu>
         <DropdownMenuTrigger
           accessibilityLabel="Open script menu"
           testID={`script-row-menu-${script.id}`}
@@ -797,7 +828,7 @@ function ScriptRow({ script, isFirst, onEdit, onRemove }: ScriptRowProps) {
             Remove
           </DropdownMenuItem>
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </View>
   );
 }

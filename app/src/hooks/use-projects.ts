@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
+import { useQueries } from "@tanstack/react-query";
 import type { DaemonClient } from "@server/client/daemon-client";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { normalizeWorkspaceDescriptor, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -19,16 +19,12 @@ export interface UseProjectsResult {
   hostErrors: ProjectHostError[];
   isLoading: boolean;
   isFetching: boolean;
+  offline?: boolean;
   refetch: () => void;
 }
 
 interface FetchAllWorkspaceDescriptorsInput {
   client: Pick<DaemonClient, "fetchWorkspaces">;
-}
-
-interface HostWorkspacesResult {
-  host: ProjectHost;
-  error: ProjectHostError | null;
 }
 
 function toErrorMessage(error: unknown): string {
@@ -41,6 +37,7 @@ async function fetchAllWorkspaceDescriptors(
   const entries: WorkspaceDescriptor[] = [];
   let cursor: string | null = null;
 
+  const seen = new Set<string>();
   while (true) {
     const payload = await input.client.fetchWorkspaces({
       sort: [{ key: "name", direction: "asc" }],
@@ -51,6 +48,8 @@ async function fetchAllWorkspaceDescriptors(
       break;
     }
     cursor = payload.pageInfo.nextCursor;
+    if (seen.has(cursor)) throw new Error("Received a repeated project page");
+    seen.add(cursor);
   }
 
   return entries;
@@ -59,80 +58,49 @@ async function fetchAllWorkspaceDescriptors(
 export function useProjects(): UseProjectsResult {
   const hosts = useHosts();
   const runtime = getHostRuntimeStore();
-  const hostInputs = useMemo(
-    () =>
-      hosts.map((host) => ({
-        serverId: host.serverId,
-        serverName: host.label,
-      })),
-    [hosts],
-  );
-
-  const projectsQuery = useQuery({
-    queryKey: projectsQueryKey,
-    queryFn: async () => {
-      const results = await Promise.all(
-        hostInputs.map(async (host): Promise<HostWorkspacesResult> => {
-          const snapshot = runtime.getSnapshot(host.serverId);
-          const isOnline = snapshot?.connectionStatus === "online";
-          const client = runtime.getClient(host.serverId);
-
-          if (!client || !isOnline) {
-            return {
-              host: {
-                serverId: host.serverId,
-                serverName: host.serverName,
-                isOnline,
-                workspaces: [],
-              },
-              error: null,
-            };
-          }
-
-          try {
-            return {
-              host: {
-                serverId: host.serverId,
-                serverName: host.serverName,
-                isOnline,
-                workspaces: await fetchAllWorkspaceDescriptors({ client }),
-              },
-              error: null,
-            };
-          } catch (error) {
-            return {
-              host: {
-                serverId: host.serverId,
-                serverName: host.serverName,
-                isOnline,
-                workspaces: [],
-              },
-              error: {
-                serverId: host.serverId,
-                serverName: host.serverName,
-                message: toErrorMessage(error),
-              },
-            };
-          }
-        }),
-      );
-
-      const hostErrors = results.flatMap((result) => (result.error ? [result.error] : []));
-      return {
-        ...buildProjects({ hosts: results.map((result) => result.host) }),
-        hostErrors,
-      };
-    },
+  const subscribe = useCallback((notify: () => void) => runtime.subscribeAll(notify), [runtime]);
+  // Observe only connection transitions, not heartbeats or agent activity.
+  const read = () => hosts.map(({ serverId }) => {
+    const snapshot = runtime.getSnapshot(serverId);
+    return snapshot?.connectionStatus === "online" ? snapshot.clientGeneration ?? 0 : -1;
+  }).join(",");
+  const generations = useSyncExternalStore(subscribe, read, read).split(",").map(Number);
+  const queries = useQueries({
+    queries: hosts.map(({ serverId }, index) => ({
+      queryKey: [...projectsQueryKey, serverId, generations[index]],
+      enabled: generations[index] !== -1,
+      staleTime: 0,
+      refetchOnMount: "always",
+      queryFn: async () => {
+        const client = runtime.getClient(serverId);
+        if (!client) throw new Error("Host is not connected");
+        return fetchAllWorkspaceDescriptors({ client });
+      },
+    })),
   });
 
+  const hostErrors: ProjectHostError[] = [];
+  const inputs = hosts.map(({ serverId, label }, index): ProjectHost => {
+    const query = queries[index];
+    if (query?.error) {
+      hostErrors.push({ serverId, serverName: label, message: toErrorMessage(query.error) });
+    }
+    return {
+      serverId, serverName: label, isOnline: generations[index] !== -1,
+      workspaces: query?.data ?? [],
+    };
+  });
   return {
-    projects: projectsQuery.data?.projects ?? [],
-    hiddenUnsupportedRemoteCount: projectsQuery.data?.hiddenUnsupportedRemoteCount ?? 0,
-    hostErrors: projectsQuery.data?.hostErrors ?? [],
-    isLoading: projectsQuery.isLoading,
-    isFetching: projectsQuery.isFetching,
+    ...buildProjects({ hosts: inputs }),
+    hostErrors,
+    offline: hosts.length > 0 && inputs.every((host) => !host.isOnline),
+    isLoading: queries.some((query) => query.isLoading),
+    isFetching: queries.some((query) => query.isFetching),
     refetch: () => {
-      void projectsQuery.refetch();
+      inputs.forEach((host, index) => {
+        if (host.isOnline) void queries[index]?.refetch({ cancelRefetch: false });
+        else void runtime.retryConnection(host.serverId);
+      });
     },
   };
 }

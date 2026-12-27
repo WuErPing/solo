@@ -422,15 +422,21 @@ function DaemonVersionCard({ serverId, hostLabel }: { serverId: string; hostLabe
 
 function InjectSoloToolsCard({ serverId }: { serverId: string }) {
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, patchConfig, isLoading, error, retry } = useDaemonConfig(serverId);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const handleValueChange = useCallback(
     (next: boolean) => {
+      setSaving(true);
+      setSaveError("");
       void patchConfig({
         mcp: {
           injectIntoAgents: next,
         },
-      });
+      }).catch((err: unknown) => {
+        setSaveError(err instanceof Error ? err.message : "Could not save this setting");
+      }).finally(() => setSaving(false));
     },
     [patchConfig],
   );
@@ -447,11 +453,18 @@ function InjectSoloToolsCard({ serverId }: { serverId: string }) {
           </Text>
         </View>
         <Switch
+          disabled={!config || isLoading || saving || !!error}
           value={config?.mcp?.injectIntoAgents !== false}
           onValueChange={handleValueChange}
           accessibilityLabel="Inject Solo tools"
         />
       </View>
+      {error || saveError ? (
+        <View style={settingsStyles.row}>
+          <Text style={settingsStyles.rowHint}>{error || saveError}</Text>
+          {error && <Button onPress={retry}>Retry</Button>}
+        </View>
+      ) : null}
     </View>
   );
 }

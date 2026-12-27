@@ -227,7 +227,7 @@ describe("LlmProvidersSection", () => {
     document.body.appendChild(container);
     root = createRoot(container);
 
-    configState.config = null;
+    configState.config = {};
     patchConfigMock.mockReset();
     patchConfigMock.mockResolvedValue(undefined);
   });
@@ -249,6 +249,13 @@ describe("LlmProvidersSection", () => {
       root?.render(<LlmProvidersSection serverId="server-1" />);
     });
   }
+
+  it("blocks list replacement until configuration has been loaded", () => {
+    configState.config = null;
+    render();
+    expect(container?.textContent).not.toContain("No LLM providers configured");
+    expect(container?.querySelector('[data-testid="add-llm-provider-button"]')).toBeNull();
+  });
 
   it("renders an empty state when no LLM providers are configured", () => {
     render();

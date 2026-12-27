@@ -234,11 +234,15 @@ function ThemeMenuItem({
 
 function GeneralSection({
   settings,
-  serverId,
+  serverId: candidate,
   handleThemeChange,
   handleSendBehaviorChange,
   handleFilePreviewPageButtonsChange,
 }: GeneralSectionProps) {
+  // A failover during credential entry must not redirect writes to another host.
+  const [serverId, setServerId] = useState(candidate);
+  if (!serverId && candidate) setServerId(candidate);
+  const host = useHosts().find((item) => item.serverId === serverId);
   const { theme } = useUnistyles();
   const iconSize = theme.iconSize.md;
   const iconColor = theme.colors.foregroundMuted;
@@ -313,6 +317,7 @@ function GeneralSection({
         </View>
       </SettingsSection>
       {isNative ? <NotificationSettings /> : null}
+      {host && <Text style={settingsStyles.rowHint}>Host settings · {host.label}</Text>}
       {serverId ? <ProvidersSection serverId={serverId} /> : null}
       {serverId ? <LlmProvidersSection serverId={serverId} /> : null}
       {serverId ? <TmuxAgentsSection serverId={serverId} /> : null}

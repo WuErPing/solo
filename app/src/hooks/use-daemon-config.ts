@@ -10,6 +10,8 @@ export function daemonConfigQueryKey(serverId: string | null) {
 interface UseDaemonConfigResult {
   config: MutableDaemonConfig | null;
   isLoading: boolean;
+  error: string | null;
+  retry: () => void;
   patchConfig: (patch: MutableDaemonConfigPatch) => Promise<MutableDaemonConfig | undefined>;
 }
 
@@ -22,7 +24,9 @@ export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult 
   const configQuery = useQuery({
     queryKey,
     enabled: Boolean(serverId && client && isConnected),
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: 1,
     queryFn: async () => {
       if (!client) {
         throw new Error("Host is not connected");
@@ -44,25 +48,29 @@ export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult 
       if (message.payload.status !== "daemon_config_changed") {
         return;
       }
+      void queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, message.payload.config as MutableDaemonConfig);
     });
   }, [client, isConnected, queryClient, queryKey, serverId]);
 
   const patchConfig = useCallback(
     async (patch: MutableDaemonConfigPatch) => {
-      if (!client) {
-        return undefined;
+      if (!client || !isConnected) {
+        throw new Error("Host is not connected");
       }
       const result = await client.patchDaemonConfig(patch);
+      await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result.config);
       return result.config;
     },
-    [client, queryClient, queryKey],
+    [client, isConnected, queryClient, queryKey],
   );
 
   return {
     config: configQuery.data ?? null,
-    isLoading: configQuery.isLoading,
+    isLoading: configQuery.isFetching,
+    error: configQuery.error?.message ?? null,
+    retry: () => void configQuery.refetch({ cancelRefetch: false }),
     patchConfig,
   };
 }

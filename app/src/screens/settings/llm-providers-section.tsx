@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, Switch, Text, View } from "react-native";
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
+import { useCallback, useLayoutEffect, useRef, useEffect, useMemo, useState } from "react";
+import { Pressable, Switch, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Pencil, Plus, Trash2 } from "lucide-react-native";
 import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
@@ -13,11 +14,14 @@ import type { LLMProviderConfig } from "@server/shared/messages";
 interface LLMProviderModalProps {
   provider?: LLMProviderConfig;
   visible: boolean;
+  saving: boolean;
+  disabled: boolean;
+  error: string | null;
   onSave: (provider: LLMProviderConfig) => void;
   onClose: () => void;
 }
 
-function LLMProviderModal({ provider, visible, onSave, onClose }: LLMProviderModalProps) {
+function LLMProviderModal({ provider, visible, saving, disabled, error, onSave, onClose }: LLMProviderModalProps) {
   const { theme } = useUnistyles();
   const isEditing = provider !== undefined;
   const [id, setId] = useState(provider?.id ?? "");
@@ -41,7 +45,7 @@ function LLMProviderModal({ provider, visible, onSave, onClose }: LLMProviderMod
   }, [visible, provider]);
 
   const trimmedId = id.trim();
-  const canSubmit = trimmedId.length > 0;
+  const canSubmit = !disabled && trimmedId.length > 0;
 
   const handleSubmit = useCallback(() => {
     if (!canSubmit) {
@@ -89,7 +93,7 @@ function LLMProviderModal({ provider, visible, onSave, onClose }: LLMProviderMod
         placeholderTextColor={theme.colors.foregroundMuted}
         autoCapitalize="none"
         autoCorrect={false}
-        editable={options?.editable}
+        editable={!saving && options?.editable !== false}
         secureTextEntry={options?.secureTextEntry}
         style={[inputStyle, options?.editable === false && styles.disabledInput]}
         testID={testID}
@@ -120,14 +124,16 @@ function LLMProviderModal({ provider, visible, onSave, onClose }: LLMProviderMod
           hint: "Comma-separated model IDs. The default model is used by the Schedule Assistant.",
         })}
       </View>
+      {error ? <Text accessibilityRole="alert" style={styles.emptyText}>{error}</Text> : null}
       <View style={styles.formActions}>
-        <Button variant="outline" size="sm" onPress={onClose} testID="llm-provider-cancel">
+        <Button variant="outline" size="sm" onPress={onClose} disabled={saving} testID="llm-provider-cancel">
           Cancel
         </Button>
         <Button
           variant="default"
           size="sm"
           onPress={handleSubmit}
+          loading={saving}
           disabled={!canSubmit}
           testID="llm-provider-submit"
         >
@@ -218,6 +224,21 @@ function LLMProviderRow({
   );
 }
 
+function ProviderLoadState({ connected, ready, loading, error, retry }: {
+  connected: boolean; ready: boolean; loading: boolean; error: string | null; retry: () => void;
+}) {
+  if (ready) return null;
+  return (
+    <View style={EMPTY_CARD_STYLE}>
+      <Text style={styles.emptyText}>
+        {!connected ? "Connect to this host to manage LLM providers" :
+          loading ? "Loading providers…" : error || "Unable to load providers"}
+      </Text>
+      {connected && !loading && <Button onPress={retry}>Retry</Button>}
+    </View>
+  );
+}
+
 export interface LlmProvidersSectionProps {
   serverId: string;
 }
@@ -225,7 +246,9 @@ export interface LlmProvidersSectionProps {
 export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
   const { theme } = useUnistyles();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, patchConfig, isLoading, error, retry } = useDaemonConfig(serverId);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [editingProvider, setEditingProvider] = useState<LLMProviderConfig | null | undefined>(
     undefined,
   );
@@ -234,40 +257,51 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
   const hasServer = serverId.length > 0;
   const isModalOpen = editingProvider !== undefined;
 
-  const saveProviders = useCallback(
-    async (nextProviders: LLMProviderConfig[]) => {
-      try {
-        await patchConfig({ llmProviders: nextProviders });
-      } catch (error) {
-        Alert.alert(
-          "Unable to save LLM providers",
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-    },
-    [patchConfig],
-  );
+  const ready = hasServer && isConnected && !!config && !error && !isLoading;
+  const saveProviders = useExclusiveAction(async (next: LLMProviderConfig[]) => {
+    if (!ready) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await patchConfig({ llmProviders: next });
+      setEditingProvider(undefined);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setSaveError(message);
+    } finally {
+      setSaving(false);
+    }
+  });
 
-  const handleAdd = useCallback(() => {
-    setEditingProvider(null);
+  const openEditor = useCallback((provider: LLMProviderConfig | null) => {
+    setSaveError(null);
+    setEditingProvider(provider);
   }, []);
 
   const handleClose = useCallback(() => {
+    if (saving) return;
+    setSaveError(null);
     setEditingProvider(undefined);
-  }, []);
+  }, [saving]);
 
-  const handleSave = useCallback(
-    (provider: LLMProviderConfig) => {
-      const existingIndex = providers.findIndex((p) => p.id === provider.id);
-      const nextProviders =
-        existingIndex >= 0
-          ? providers.map((p, index) => (index === existingIndex ? provider : p))
-          : [...providers, provider];
-      void saveProviders(nextProviders);
-      setEditingProvider(undefined);
-    },
-    [providers, saveProviders],
-  );
+  const handleSave = (provider: LLMProviderConfig) => {
+    const existing = providers.find((p) => p.id === provider.id);
+    if (!editingProvider && existing) {
+      setSaveError("This provider ID already exists. Choose a different ID.");
+      return;
+    }
+    if (editingProvider && existing !== editingProvider) {
+      setSaveError("This provider changed on the host. Reopen it to review the changes.");
+      return;
+    }
+    void saveProviders(existing ? providers.map((p) => p === existing ? provider : p) : [...providers, provider]);
+  };
+
+  const latest = useRef<typeof providers | null>(null);
+  useLayoutEffect(() => {
+    latest.current = ready && !saving ? providers : null;
+    return () => { latest.current = null; };
+  }, [ready, providers, saving, serverId]);
 
   const handleDelete = useCallback(
     (providerId: string) => {
@@ -283,6 +317,10 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
         destructive: true,
       }).then((confirmed) => {
         if (!confirmed) {
+          return;
+        }
+        if (latest.current !== providers) {
+          setSaveError("Host configuration changed. Review the list and try again.");
           return;
         }
         void saveProviders(providers.filter((p) => p.id !== providerId));
@@ -302,9 +340,9 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
 
   const addButton = useMemo(
     () =>
-      hasServer && isConnected ? (
+      ready && !saving ? (
         <Pressable
-          onPress={handleAdd}
+          onPress={() => openEditor(null)}
           hitSlop={8}
           style={settingsStyles.sectionHeaderLink}
           accessibilityRole="button"
@@ -314,7 +352,7 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
           <Plus size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
         </Pressable>
       ) : undefined,
-    [hasServer, isConnected, handleAdd, theme.iconSize.sm, theme.colors.foregroundMuted],
+    [ready, saving, openEditor, theme.iconSize.sm, theme.colors.foregroundMuted],
   );
 
   return (
@@ -324,24 +362,22 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
       testID="llm-providers-section"
       style={styles.sectionSpacing}
     >
-      {!hasServer || !isConnected ? (
-        <View style={EMPTY_CARD_STYLE}>
-          <Text style={styles.emptyText}>Connect to this host to manage LLM providers</Text>
-        </View>
-      ) : null}
-      {hasServer && isConnected && providers.length === 0 ? (
+      <ProviderLoadState connected={hasServer && isConnected} ready={ready} loading={isLoading}
+        error={error} retry={retry} />
+      {saveError && !isModalOpen && <Text accessibilityRole="alert" style={styles.emptyText}>{saveError}</Text>}
+      {ready && providers.length === 0 ? (
         <View style={EMPTY_CARD_STYLE}>
           <Text style={styles.emptyText}>No LLM providers configured</Text>
         </View>
       ) : null}
-      {hasServer && isConnected && providers.length > 0 ? (
-        <View style={settingsStyles.card}>
+      {ready && providers.length > 0 ? (
+        <View style={settingsStyles.card} pointerEvents={saving ? "none" : "auto"}>
           {providers.map((provider, index) => (
             <LLMProviderRow
               key={provider.id}
               provider={provider}
               isFirst={index === 0}
-              onEdit={setEditingProvider}
+              onEdit={openEditor}
               onDelete={handleDelete}
               onToggleEnabled={handleToggleEnabled}
             />
@@ -349,8 +385,11 @@ export function LlmProvidersSection({ serverId }: LlmProvidersSectionProps) {
         </View>
       ) : null}
       <LLMProviderModal
-        provider={editingProvider === null ? undefined : editingProvider ?? undefined}
+        provider={editingProvider ?? undefined}
         visible={isModalOpen}
+        saving={saving}
+        disabled={!ready || saving}
+        error={saveError ?? (!ready ? error || "Waiting for host configuration…" : null)}
         onSave={handleSave}
         onClose={handleClose}
       />

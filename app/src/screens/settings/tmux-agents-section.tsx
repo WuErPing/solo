@@ -1,3 +1,4 @@
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, Text, TextInput, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -15,7 +16,7 @@ export interface TmuxAgentsSectionProps {
 
 export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
   const { theme } = useUnistyles();
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, isLoading, error, retry, patchConfig } = useDaemonConfig(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [newAgentName, setNewAgentName] = useState("");
   const [isAdding, setIsAdding] = useState(false);
@@ -26,6 +27,26 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
     const builtInSet = new Set(BUILT_IN_AGENT_NAMES);
     return config.tmuxAgentNames.filter((n) => !builtInSet.has(n));
   }, [config?.tmuxAgentNames]);
+
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const blocked = saving || !config || isLoading || !!error;
+  const save = useExclusiveAction(async (next: string[], adding: boolean) => {
+    if (blocked) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await patchConfig({ tmuxAgentNames: next });
+      if (adding) {
+        setNewAgentName("");
+        setIsAdding(false);
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Could not save agent names");
+    } finally {
+      setSaving(false);
+    }
+  });
 
   const handleAdd = useCallback(() => {
     const name = newAgentName.trim().toLowerCase();
@@ -39,17 +60,15 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
       return;
     }
     const next = [...customNames, name];
-    void patchConfig({ tmuxAgentNames: next });
-    setNewAgentName("");
-    setIsAdding(false);
-  }, [newAgentName, customNames, patchConfig]);
+    void save(next, true);
+  }, [newAgentName, customNames, save]);
 
   const handleRemove = useCallback(
     (name: string) => {
       const next = customNames.filter((n) => n !== name);
-      void patchConfig({ tmuxAgentNames: next });
+      void save(next, false);
     },
-    [customNames, patchConfig],
+    [customNames, save],
   );
 
   const handleStartAdd = useCallback(() => {
@@ -91,6 +110,7 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
               <Text style={styles.agentCustomName}>{name}</Text>
             </View>
             <Pressable
+              disabled={blocked}
               onPress={() => handleRemove(name)}
               hitSlop={8}
               accessibilityLabel={`Remove ${name}`}
@@ -101,9 +121,16 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
           </View>
         ))}
 
+        {error || saveError ? (
+          <View style={settingsStyles.row}>
+            <Text style={settingsStyles.rowHint}>{error || saveError}</Text>
+            {error && <Button onPress={retry}>Retry</Button>}
+          </View>
+        ) : null}
         {isAdding ? (
           <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.agentAddRow]}>
             <TextInput
+              editable={!saving}
               ref={inputRef}
               value={newAgentName}
               onChangeText={setNewAgentName}
@@ -115,16 +142,17 @@ export function TmuxAgentsSection({ serverId }: TmuxAgentsSectionProps) {
               style={styles.agentInput}
               testID="tmux-agent-input"
             />
-            <Button size="sm" onPress={handleAdd} disabled={!newAgentName.trim()} testID="tmux-agent-add-confirm">
+            <Button size="sm" onPress={handleAdd} loading={saving} disabled={blocked || !newAgentName.trim()} testID="tmux-agent-add-confirm">
               Add
             </Button>
-            <Pressable onPress={handleCancelAdd} hitSlop={8} testID="tmux-agent-add-cancel">
+            <Pressable disabled={saving} onPress={handleCancelAdd} hitSlop={8} testID="tmux-agent-add-cancel">
               <X size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
             </Pressable>
           </View>
         ) : (
           <Pressable
             style={[settingsStyles.row, settingsStyles.rowBorder]}
+            disabled={blocked}
             onPress={handleStartAdd}
             accessibilityRole="button"
             testID="tmux-agent-add-button"

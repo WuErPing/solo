@@ -25,6 +25,7 @@ const { hostState, clientsByServerId, runtimeStore } = vi.hoisted(() => {
     hostState: state,
     clientsByServerId: clients,
     runtimeStore: {
+      subscribeAll: () => () => {},
       getClient: (serverId: string) => clients.get(serverId) ?? null,
       getSnapshot: (serverId: string) => state.snapshots.get(serverId) ?? null,
     },
@@ -110,6 +111,18 @@ afterEach(() => {
 });
 
 describe("useProjects", () => {
+  it("reads the host when it comes online after the screen has opened", async () => {
+    const client = makeClient([]);
+    clientsByServerId.set("local", client);
+    hostState.snapshots.set("local", { connectionStatus: "offline" });
+    const { result, rerender } = renderProjectsHook();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(client.fetchWorkspaces).not.toHaveBeenCalled();
+    hostState.snapshots.set("local", { connectionStatus: "online" });
+    rerender();
+    await waitFor(() => expect(client.fetchWorkspaces).toHaveBeenCalledOnce());
+  });
+
   it("calls all known daemon clients and returns aggregated projects sorted by display name", async () => {
     hostState.snapshots.set("local", { connectionStatus: "online" });
     hostState.snapshots.set("laptop", { connectionStatus: "online" });

@@ -139,7 +139,9 @@ vi.mock("react-native", () => {
       accessibilityLabel,
       multiline,
       keyboardType,
+      editable,
     }: {
+      editable?: boolean;
       value?: string;
       onChangeText?: (text: string) => void;
       placeholder?: string;
@@ -154,6 +156,7 @@ vi.mock("react-native", () => {
         placeholder,
         value: value ?? "",
         "data-keyboard-type": keyboardType,
+        disabled: editable === false,
         onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
           onChangeText?.(event.currentTarget.value),
       }),
@@ -343,6 +346,7 @@ vi.mock("@/components/adaptive-modal-sheet", () => ({
   }: {
     visible: boolean;
     title: string;
+    trailing?: React.ReactNode;
     children?: React.ReactNode;
     testID?: string;
   }) => {
@@ -383,11 +387,13 @@ vi.mock("@/components/ui/status-badge", () => ({
 
 vi.mock("@/screens/settings/settings-section", () => ({
   SettingsSection: ({
+    trailing,
     title,
     children,
     testID,
   }: {
     title: string;
+    trailing?: React.ReactNode;
     children?: React.ReactNode;
     testID?: string;
   }) =>
@@ -395,6 +401,7 @@ vi.mock("@/screens/settings/settings-section", () => ({
       "section",
       { "data-testid": testID, "data-section-title": title },
       React.createElement("h2", null, title),
+      trailing,
       children,
     ),
 }));
@@ -706,6 +713,49 @@ describe("ProjectSettingsScreen — host selection", () => {
 });
 
 describe("ProjectSettingsScreen — save flow", () => {
+  it("protects changes from a pending save replacing the form", async () => {
+    const host = hostEntry({ serverId: "a", repoRoot: "/p/a" });
+    const save = Promise.withResolvers<WriteResult>();
+    setProjectsState({ projects: [project({ hosts: [host] })] });
+    client.readProjectConfig.mockResolvedValue(readSuccess({ config: {}, revision: { mtimeMs: 1, size: 1 } }));
+    client.writeProjectConfig.mockReturnValueOnce(save.promise);
+    renderScreen("remote:github.com/acme/app");
+    await flush();
+    changeValue(requireById("worktree-setup-input"), "test");
+    click(requireById("save-button"));
+    await flush();
+    expect((requireById("worktree-setup-input") as HTMLTextAreaElement).disabled).toBe(true);
+    expect((requireById("worktree-teardown-input") as HTMLTextAreaElement).disabled).toBe(true);
+    expect(requireById("scripts-add-button").getAttribute("data-disabled")).toBe("true");
+    save.resolve(writeSuccess({ config: {}, revision: { mtimeMs: 2, size: 2 } }));
+    await flush();
+    expect((requireById("worktree-setup-input") as HTMLTextAreaElement).disabled).toBe(false);
+  });
+
+  it("keeps the edited host and draft during a disconnect while another host remains online", async () => {
+    const a = hostEntry({ serverId: "a", repoRoot: "/p/a" });
+    const b = hostEntry({ serverId: "b", repoRoot: "/p/b" });
+    const key = "remote:github.com/acme/app";
+    setProjectsState({ projects: [project({ hosts: [a, b] })] });
+    client.readProjectConfig.mockResolvedValue(readSuccess({ config: {}, revision: { mtimeMs: 1, size: 1 } }));
+    renderScreen(key);
+    await flush();
+    changeValue(requireById("worktree-setup-input"), "unsaved");
+    hostState.onlineByServerId.set("a", false);
+    setProjectsState({ projects: [project({ hosts: [b] })] });
+    renderScreen(key);
+    await flush();
+    expect((requireById("worktree-setup-input") as HTMLInputElement).value).toBe("unsaved");
+    click(requireById("save-button"));
+    expect(client.writeProjectConfig).not.toHaveBeenCalled();
+    hostState.onlineByServerId.set("a", true);
+    setProjectsState({ projects: [project({ hosts: [a, b] })] });
+    renderScreen(key);
+    await flush();
+    expect((requireById("worktree-setup-input") as HTMLInputElement).value).toBe("unsaved");
+    expect(client.readProjectConfig.mock.calls.some(([path]) => path === "/p/b")).toBe(false);
+  });
+
   it("disables save when the daemon client is offline", async () => {
     setProjectsState({
       projects: [project({ hosts: [hostEntry({ serverId: "a", serverName: "alpha" })] })],

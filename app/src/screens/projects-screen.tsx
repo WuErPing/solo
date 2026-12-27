@@ -15,13 +15,25 @@ interface ProjectsScreenProps {
 }
 
 export default function ProjectsScreen({ view }: ProjectsScreenProps) {
-  const { projects, hostErrors, hiddenUnsupportedRemoteCount, isLoading } = useProjects();
+  const { projects, hostErrors, hiddenUnsupportedRemoteCount, isLoading, offline, refetch } = useProjects();
   const selectedProjectKey = view.kind === "project" ? view.projectKey : null;
 
   if (isLoading && projects.length === 0) {
     return (
       <View style={styles.centered} testID="projects-list">
         <LoadingSpinner size="large" color={styles.spinnerColor.color} />
+      </View>
+    );
+  }
+
+  if (!projects.length && (offline || hostErrors.length > 0)) {
+    return (
+      <View style={styles.centered} testID="projects-list">
+        {offline ? <Text style={styles.emptyText}>Waiting for a connected host…</Text> :
+          <HostErrorsBanner errors={hostErrors} />}
+        <Pressable accessibilityRole="button" onPress={refetch} hitSlop={8}>
+          <Text style={styles.emptyText}>Retry</Text>
+        </Pressable>
       </View>
     );
   }

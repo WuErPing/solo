@@ -320,7 +320,7 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
   }, []);
 
   const handleConfirmRemove = useCallback(() => {
-    if (!pendingRemoveConnection) return;
+    if (!pendingRemoveConnection || host.connections.length <= 1) return;
     const { connectionId } = pendingRemoveConnection;
     setIsRemovingConnection(true);
     void removeConnection(host.serverId, connectionId)
@@ -330,7 +330,7 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
         Alert.alert("Error", "Unable to remove connection");
       })
       .finally(() => setIsRemovingConnection(false));
-  }, [pendingRemoveConnection, removeConnection, host.serverId]);
+  }, [pendingRemoveConnection, removeConnection, host.serverId, host.connections.length]);
 
   return (
     <SettingsSection title="Connections">
@@ -346,13 +346,13 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
               latencyMs={probe?.status === "available" ? probe.latencyMs : undefined}
               latencyLoading={!probe || probe.status === "pending"}
               latencyError={probe?.status === "unavailable"}
-              onRemove={handleRequestRemove}
+              onRemove={host.connections.length > 1 ? handleRequestRemove : undefined}
             />
           );
         })}
       </View>
 
-      {pendingRemoveConnection ? (
+      {pendingRemoveConnection && host.connections.length > 1 ? (
         <AdaptiveModalSheet
           title="Remove connection"
           visible
@@ -404,7 +404,7 @@ function ConnectionRow({
   latencyMs: number | null | undefined;
   latencyLoading: boolean;
   latencyError: boolean;
-  onRemove: (connection: HostConnection) => void;
+  onRemove?: (connection: HostConnection) => void;
 }) {
   const { theme } = useUnistyles();
   const title = formatHostConnectionLabel(connection);
@@ -421,7 +421,7 @@ function ConnectionRow({
   const latencyColor = latencyError ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
 
   const handlePressRemove = useCallback(() => {
-    onRemove(connection);
+    onRemove?.(connection);
   }, [onRemove, connection]);
 
   const runSpeedTest = useCallback(async () => {
@@ -484,14 +484,14 @@ function ConnectionRow({
             <Gauge size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
           )}
         </Pressable>
-        <Button
+        {onRemove ? <Button
           variant="ghost"
           size="sm"
           textStyle={destructiveTextStyle}
           onPress={handlePressRemove}
         >
           Remove
-        </Button>
+        </Button> : null}
       </View>
       {isBreakdownOpen ? <SpeedTestPanel connectionId={connection.id} state={speedTest} /> : null}
     </View>
