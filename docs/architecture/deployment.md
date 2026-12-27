@@ -9,9 +9,10 @@
 - [Development Environment](#development-environment)
 - [Production Environment](#production-environment)
 - [Port Mapping](#port-mapping)
-- [Relay Deployment](#relay-deployment)
-- [Nginx Configuration](#nginx-configuration)
+  - [Grafana 远程访问](#grafana-远程访问)
+- [Relay 部署](#relay-部署)
 - [Systemd Service](#systemd-service)
+- [Nginx 配置](#nginx-配置)
 
 ## Development Environment
 
@@ -94,22 +95,38 @@ make dev
 |------|------|----------|------|----------|
 | 80 | Nginx | 0.0.0.0 | HTTP 重定向到 HTTPS | 公网开放 |
 | 443 | Nginx | 0.0.0.0 | HTTPS + WebSocket 代理 | 公网开放 |
-| 8081 | Solo Relay (Go) | 0.0.0.0 | Relay WebSocket 服务 | 腾讯云安全组放行内网/本机，公网不可直达 |
+| 8081 | Solo Relay (Go) | 127.0.0.1 | Relay WebSocket 服务 | 仅本机，外部客户端经 Nginx 443 |
+| 3000 | Grafana (Snap) | 127.0.0.1 | 监控仪表盘 | 仅本机，远程管理使用 SSH 隧道 |
 | 17612 | Daemon | 127.0.0.1 | Daemon 本地服务 | 仅本地 |
 
-**⚠️ 重要**: 生产环境 Solo Relay 监听 `8081`。虽然进程绑定在 `0.0.0.0`，但腾讯云**安全组**未放行 8081 公网入站，外部无法直接访问，所有外部连接必须通过 Nginx (443端口) 反向代理。
-
-> **现状 vs 加固目标**：上述为当前生产实况（8081、`User=ubuntu`、内联环境变量）。[`deploy/`](../../deploy/) 中的模板描述的是**尚未应用的加固目标**（绑定 `127.0.0.1`、专用用户 `solo-relay`、`EnvironmentFile`、systemd 硬化项；Nginx upstream 与 Relay 端口仍为 `8081`，`8080` 仅为 Relay 编译期默认值）。迁移步骤见 [`../release/relay.md`](../release/relay.md)。
+生产环境的 Nginx 和 Relay 在同一台服务器上。[Relay 环境配置](../../deploy/solo-relay.env.example)使用 `HOST=127.0.0.1` 和 `PORT=8081`。两个站点的 Relay 上游均使用 `http://127.0.0.1:8081`。App 与 Daemon 通过域名和 `443` 端口连接。
 
 对应的域名解析路径：
 
 ```
 solo.up2ai.top ──► 106.52.40.152 (腾讯云)
                       │
-                      ├──► :443 ──► Nginx (SSL) ──► Relay (localhost:8081)
+                      ├──► :443 ──► Nginx (SSL) ──► Relay (127.0.0.1:8081)
                       │
                       └──► :80  ──► Nginx (重定向到 443)
 ```
+
+### Grafana 远程访问
+
+Snap 版 Grafana 从 `/var/snap/grafana/current/conf/grafana.ini` 读取配置。在 `[server]` 下设置 `http_addr = 127.0.0.1`。修改后执行 `sudo systemctl restart snap.grafana.grafana`。升级或重启后，在服务器上检查两个端口的监听地址和 Grafana 数据库状态。
+
+```bash
+sudo ss -lntp '( sport = :8081 or sport = :3000 )'
+curl -fsS http://127.0.0.1:3000/api/health
+```
+
+两个端口都应仅监听 `127.0.0.1`，Grafana 应返回 `"database":"ok"`。远程查看仪表盘时，在本机运行以下命令并保持终端打开。
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13000:127.0.0.1:3000 tencent_gz_6
+```
+
+在浏览器打开 [Grafana 登录页](http://127.0.0.1:13000/login)。使用完毕后在终端按 `Ctrl+C` 关闭隧道。
 
 ## Relay 部署
 
@@ -123,34 +140,13 @@ make solo-relay-linux-amd64   # 构建 → output/linux/solo-relay
 make deploy-solo-relay        # scp 二进制（保留 .prev 备份）+ systemctl restart，不推送 unit
 ```
 
-> **⚠️ 注意**：`make deploy-solo-relay` **只 scp 二进制并 restart**（上传走 `/tmp` 再 `mv` 覆盖，自动保留 `solo-relay.prev` 备份），不会推送 [`deploy/systemd/solo-relay.service`](../../deploy/systemd/solo-relay.service)。加固模板（依赖 `solo-relay` 用户与 `/opt/solo-relay/solo-relay.env`）需手动应用；当前生产主机**尚未满足这些前置条件**，直接套用会导致服务起不来。迁移前先按 [`../release/relay.md`](../release/relay.md#加固迁移) 准备前置条件。
+### Systemd Service
 
-**当前生产 Systemd 服务**（`/etc/systemd/system/solo-relay.service`，实况）:
-```ini
-[Unit]
-Description=Solo Relay Server (Go)
-After=network.target
+生产使用仓库中的 [systemd 服务定义](../../deploy/systemd/solo-relay.service)。日常部署只替换二进制并重启。首次部署和修改 unit 时，按[加固迁移](../release/relay.md#加固迁移)准备账户、配置和日志权限。
 
-[Service]
-Type=simple
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/opt/solo-relay
-ExecStart=/opt/solo-relay/solo-relay
-Environment=PORT=8081
-Environment=HOST=0.0.0.0
-Environment=MAX_BUFFER=200
-Environment=LOG_LEVEL=info
-Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-```
-
-**加固目标模板**（[`deploy/systemd/solo-relay.service`](../../deploy/systemd/solo-relay.service)，尚未应用）：专用用户 `solo-relay`、`EnvironmentFile=/opt/solo-relay/solo-relay.env`（`PORT=8080`、`HOST=127.0.0.1`、`ALLOWED_ORIGINS=https://solo.up2ai.top`，模板见 [`deploy/solo-relay.env.example`](../../deploy/solo-relay.env.example)）、`Restart=on-failure`、`LimitNOFILE=65536`，并带一组安全硬化项（`NoNewPrivileges`、`ProtectSystem=strict`、`MemoryDenyWriteExecute` 等）。
+- **部署账户**管理 `/opt/solo-relay` 下的程序和备份。systemd 读取由 root 管理的 `/opt/solo-relay/solo-relay.env`。
+- **运行账户**为 `solo-relay:solo-relay`，无交互登录或 sudo 权限。服务启用 `NoNewPrivileges` 和 `ProtectSystem=strict`，Linux 能力集为空。
+- **访问日志**写入 `/var/log/solo-relay/access.log`，目录权限为 `0750`，文件权限为 `0640`。[日志轮转](../../deploy/logstats/logrotate.d/solo-relay-access)以同一低权限账户执行。
 
 **启动服务**:
 ```bash
@@ -218,7 +214,7 @@ server {
 
     # 所有请求代理到 Relay
     location / {
-        proxy_pass http://localhost:8081;
+        proxy_pass http://127.0.0.1:8081;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -395,11 +391,7 @@ EOF
 
 > **安全说明**: `cors.origins` 为空列表时，所有携带 Origin 头的 WebSocket 请求将被拒绝（fail-closed）。生产环境必须显式配置允许的来源。
 
-**⚠️ 重要**: `relay.endpoint` 必须使用域名 + 443 端口 (HTTPS/WSS)，**不能**使用直接 IP + 8081 端口。原因：
-
-- 生产环境 Relay 监听 `8081`，安全组未放行其公网入站
-- Nginx 在 `0.0.0.0:443` 提供 SSL 终结并反向代理到 Relay
-- 直接连接 `IP:8081` 会被安全组拦截（参见[故障排除](#app-扫码连接超时-handshaketimeout)）
+`relay.endpoint` 使用域名和 `443` 端口。Nginx 负责 TLS 终止并代理到 Relay。直接连接 `IP:8081` 会绕过 HTTPS/WSS 入口，可能出现[握手超时](#app-扫码连接超时-handshaketimeout)。
 
 ### 生成 Pairing Link
 
@@ -464,7 +456,7 @@ journalctl --user -u solo -f
 
 ```bash
 # Relay 健康检查 (服务器本地)
-curl http://localhost:8081/health
+curl http://127.0.0.1:8081/health
 
 # Relay 健康检查 (公网, 通过 Nginx)
 curl https://solo.up2ai.top/health
@@ -565,7 +557,7 @@ tar xzf solo-backup-20240101.tar.gz -C ~/
 
 **症状**: App 扫描二维码后，连接约 10 秒后超时断开。
 
-**原因**: Daemon 的 Relay 配置使用了直接 IP + 8081 端口。由于安全组未放行 8081 公网入站，外部连接 `IP:8081` 会被拦截。
+**原因**: Daemon 的 Relay 配置使用了直接 IP + 8081 端口。Relay 只接受来自服务器本机的连接，远程客户端需要通过 Nginx 的 TLS 入口访问。
 
 **错误配置**:
 ```json
@@ -583,18 +575,19 @@ tar xzf solo-backup-20240101.tar.gz -C ~/
 {
   "daemon": {
     "relay": {
-      "endpoint": "solo.up2ai.top:443"
+      "endpoint": "solo.up2ai.top:443",
+      "publicEndpoint": "solo.up2ai.top:443"
     }
   }
 }
 ```
 
 **修复步骤**:
-1. 修改 `~/.solo/config.json`，将 `endpoint` 改为 `solo.up2ai.top:443`
-2. 重启 Daemon: `pkill -f solo && ~/.solo/bin/solo`
-3. 验证 Relay 连接状态:
+1. 修改 `~/.solo/config.json`，将 `endpoint` 和扫码使用的 `publicEndpoint` 均设为 `solo.up2ai.top:443`
+2. 按[当前部署方式](../release/daemon.md)重启 Daemon。若 App 保存了旧的 `IP:8081` 地址，再用新二维码配对。
+3. 验证 Relay 连接状态
    ```bash
-   ssh tencent_gz_6 "curl -s http://localhost:8081/health"
+   ssh tencent_gz_6 "curl -s http://127.0.0.1:8081/health"
    # {"connections":1,"sessions":1,...}  ✅ Daemon 已连接
    # {"connections":0,"sessions":0,...}  ❌ Daemon 未连接
    ```

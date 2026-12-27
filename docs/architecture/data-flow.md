@@ -12,13 +12,13 @@ Client Layer (Web / Mobile / CLI)
 │  Nginx (Reverse Proxy)                  │
 │  solo.up2ai.top:443                     │
 │  - SSL termination (Let's Encrypt)      │
-│  - Reverse proxy to localhost:8081      │
+│  - Reverse proxy to 127.0.0.1:8081      │
 └───────────────────┬─────────────────────┘
-                    │  WebSocket (localhost:8081)
+                    │  WebSocket (127.0.0.1:8081)
                     ▼
 ┌─────────────────────────────────────────┐
 │  Solo Relay Server (Go)                 │
-│  0.0.0.0:8081                           │
+│  127.0.0.1:8081                         │
 │  - Control socket / Data socket         │
 │  - Session management & message routing │
 └───────────────────┬─────────────────────┘
@@ -35,7 +35,7 @@ Client Layer (Web / Mobile / CLI)
 Key points:
 
 - **App → Nginx**: WSS (WebSocket over TLS) on port 443.
-- **Nginx → Relay**: plain WS on `localhost:8081`; the Relay binds to `0.0.0.0:8081`, but the cloud security group blocks public inbound on 8081, so it is only reachable through Nginx.
+- **Nginx → Relay** uses plain WebSocket over `127.0.0.1:8081`. Relay listens only on the IPv4 loopback interface.
 - **Daemon → Relay**: the Daemon dials out over WSS (port 443) via its Relay Client, so it works behind NAT.
 
 For server details, Nginx/systemd configuration, and port access control, see [Deployment Architecture](deployment.md).

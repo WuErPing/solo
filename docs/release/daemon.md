@@ -70,5 +70,5 @@ curl http://localhost:17612/api/health
 # {"status":"ok","timestamp":"..."}
 
 # 确认已连上 Relay（生产端口 8081，见 relay.md）
-ssh tencent_gz_6 "curl -s http://localhost:8081/health"   # sessions >= 1
+ssh tencent_gz_6 "curl -s http://127.0.0.1:8081/health"   # sessions >= 1
 ```

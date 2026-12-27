@@ -1,110 +1,91 @@
 # Relay 发版（solo-relay）
 
-> Relay 是部署在腾讯云（`tencent_gz_6` / `solo.up2ai.top`）上的 Go WebSocket 中继服务。
-> 运行时拓扑、Nginx、端口、监控与排障见 [`../architecture/deployment.md`](../architecture/deployment.md)；加固配置模板见 [`deploy/`](../../deploy/)。
+Go WebSocket Relay 由 systemd 管理，客户端通过 Nginx 的 HTTPS/WSS 入口连接。拓扑和排障见[运行时部署](../architecture/deployment.md)。
 
-## 生产现状（务必先读）
+## 生产配置
 
-当前生产主机跑的是**旧版部署**，与 [`deploy/`](../../deploy/) 里的加固模板**尚不一致**：
+| 项目 | 当前设置 |
+|------|----------|
+| 服务账户 | `solo-relay:solo-relay`，密码锁定，无登录 shell、附加组或 sudo 权限 |
+| 程序 | `/opt/solo-relay/solo-relay`，部署账户管理，目录和程序均为 `0755` |
+| 服务定义 | [solo-relay.service](../../deploy/systemd/solo-relay.service)，安装在 `/etc/systemd/system/`，归 `root:root`，模式 `0644` |
+| 环境文件 | `/opt/solo-relay/solo-relay.env`，由 systemd 读取，归 `root:root`，模式 `0600` |
+| 监听 | 仅监听 `127.0.0.1:8081`，同机 Nginx 通过 `443` 提供 HTTPS/WSS 入口 |
+| 日志 | `/var/log/solo-relay/` 为 `0750`，`access.log` 为 `0640`，归服务账户 |
 
-| 项目 | 生产实况 | `deploy/` 加固目标（尚未应用） |
-|------|----------|-------------------------------|
-| 监听端口 | `8081`（`HOST=0.0.0.0`，安全组挡公网） | `8080`（`HOST=127.0.0.1`） |
-| 运行用户 | `ubuntu` | 专用用户 `solo-relay` |
-| 环境配置 | unit 内联 `Environment=` | `EnvironmentFile=/opt/solo-relay/solo-relay.env` |
-| systemd 硬化 | 无 | `NoNewPrivileges` / `ProtectSystem=strict` 等 |
-| Nginx 上游 | `proxy_pass http://localhost:8081` | `127.0.0.1:8081`（模板注释要求生产 `PORT=8081`，8080 仅为编译默认值） |
+服务进程不能改写程序、环境文件或服务定义。systemd 禁止提权、清空 Linux 能力集，保护用户主目录和系统文件，为 Relay 提供独立的临时目录和可写的日志目录。
 
-> **⚠️ 注意**：[`deploy/systemd/solo-relay.service`](../../deploy/systemd/solo-relay.service)（加固模板）依赖 `solo-relay` 用户与 `/opt/solo-relay/solo-relay.env`，而**当前生产主机两者都不存在**，套用会导致 relay 起不来、Daemon 断连（2026-09-09 实际触发过一次）。
->
-> 因此在完成下面的[加固迁移](#加固迁移)之前，`make deploy-solo-relay` **只 scp 二进制 + restart，不推送 unit**（上传走 `/tmp` 再 `mv` 覆盖，避免覆写运行中二进制的 ETXTBSY 错误，并自动保留 `solo-relay.prev` 备份）。手动等效命令：
-> ```bash
-> make solo-relay-linux-amd64
-> scp output/linux/solo-relay tencent_gz_6:/tmp/solo-relay.new
-> ssh tencent_gz_6 "cp /opt/solo-relay/solo-relay /opt/solo-relay/solo-relay.prev; mv /tmp/solo-relay.new /opt/solo-relay/solo-relay && chmod +x /opt/solo-relay/solo-relay && sudo systemctl restart solo-relay"
-> ```
+## 构建和部署
 
-## 构建
+在仓库根目录使用部署账户对应的 SSH 配置。重启会短暂断开 WebSocket，发版前先记录健康检查中的会话数。
 
 ```bash
-# Linux AMD64（生产）
-make solo-relay-linux-amd64
-# 等价于：GOOS=linux GOARCH=amd64 go build -ldflags "$(GO_LDFLAGS)" -o output/linux/solo-relay ./relay-go/cmd/relay
-
-# Darwin ARM64（本地）
-make solo-relay
-```
-
-产物：`output/linux/solo-relay`。
-
-> Relay 的版本是 `relay-go/internal/relay/server.go` 里的 `const version`（当前 `relay-go-v2`），与 daemon/cli 的 `-ldflags` 注入不同，它是源码常量，发版前按需手动更新（见 [versioning.md](versioning.md)）。
-
-## 部署（当前生产方式）
-
-只更新二进制并重启，沿用线上已有的旧版 unit。首选 `make deploy-solo-relay`（scp 到 `/tmp` 再 `mv` 覆盖，自动保留 `solo-relay.prev` 备份，最后 restart；**不推送 unit**）：
-
-```bash
+ssh tencent_gz_6 'curl -fsS http://127.0.0.1:8081/health'
 make deploy-solo-relay
-# 手动等效命令：
-make solo-relay-linux-amd64
-scp output/linux/solo-relay tencent_gz_6:/tmp/solo-relay.new
-ssh tencent_gz_6 "cp /opt/solo-relay/solo-relay /opt/solo-relay/solo-relay.prev 2>/dev/null || true; mv /tmp/solo-relay.new /opt/solo-relay/solo-relay && chmod +x /opt/solo-relay/solo-relay && sudo systemctl restart solo-relay"
 ```
 
-> 不要直接 `scp` 覆盖运行中的 `/opt/solo-relay/solo-relay`（会触发 ETXTBSY），务必走 `/tmp` + `mv`。
+该目标构建 Linux AMD64 二进制，上传到部署目录下的 `solo-relay.new`，设置执行权限，备份现有程序为 `solo-relay.prev`，再通过重命名替换程序并重启。它保留已安装的 unit、环境文件和日志轮转配置。同一主机一次只执行一次部署。
+
+单独构建可用 `make solo-relay-linux-amd64`（产物在 `output/linux/solo-relay`）或 `make solo-relay`（本机）。Relay 版本由 [server.go](../../relay-go/internal/relay/server.go) 的 `version` 常量决定，详见[版本管理](versioning.md)。
 
 ## 验证
 
 ```bash
-# 服务状态
-make relay-status
-
-# 健康检查（服务器本地，生产端口 8081）
-ssh tencent_gz_6 "curl -s http://localhost:8081/health"
-# {"status":"ok","sessions":1,"connections":3,"version":"relay-go-v2"}
-
-# 公网（经 Nginx 443）
-curl -s -H "Host: solo.up2ai.top" https://solo.up2ai.top/health
+ssh tencent_gz_6 '
+  systemctl show solo-relay -p User -p Group -p ActiveState -p NRestarts
+  pid=$(systemctl show solo-relay -p MainPID --value)
+  ps -p "$pid" -o user,group,comm
+  sudo grep -E "^(CapEff|CapBnd|NoNewPrivs):" "/proc/$pid/status"
+  sudo -l -U solo-relay
+  sudo ss -lntp "sport = :8081"
+  curl -fsS http://127.0.0.1:8081/health
+  sudo stat -c "%U:%G %a %n" /var/log/solo-relay{,/access.log}
+  sudo logrotate -d /etc/logrotate.d/solo-relay-access
+'
+curl -fsS https://solo.up2ai.top/health
 ```
 
-`sessions: 1` 表示有 Daemon 已连接；`sessions: 0` 表示尚无 Daemon 连接。
+检查实际进程用户和组均为 `solo-relay`，`CapEff`、`CapBnd` 全零，`NoNewPrivs` 为 `1`，sudo 明确拒绝授权。确认 `8081` 只监听 `127.0.0.1`。内外健康检查均应返回 `status=ok`。等待 Daemon 重连并对照发版前的 `sessions`，必要时在客户端核对主机列表。
 
 ## 回滚
 
-部署前备份上一版二进制，出问题即回滚：
+二进制发布失败时，先确认备份可用，再用同目录的临时文件替换运行中的程序。随后重复验证。
 
 ```bash
-ssh tencent_gz_6 "cp /opt/solo-relay/solo-relay /opt/solo-relay/solo-relay.prev"
-# 回滚：
-ssh tencent_gz_6 "cp /opt/solo-relay/solo-relay.prev /opt/solo-relay/solo-relay && sudo systemctl restart solo-relay"
+ssh tencent_gz_6 '
+  set -e
+  cd /opt/solo-relay
+  test -s solo-relay.prev
+  install -m 0755 solo-relay.prev solo-relay.rollback
+  mv -f solo-relay.rollback solo-relay
+  sudo systemctl restart solo-relay
+'
 ```
+
+变更服务配置前，另行备份 unit、环境文件、轮转规则和日志权限。若配置变更失败，恢复匹配的整组配置和权限，再执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart solo-relay`。二进制备份只覆盖程序本身。
 
 ## 加固迁移
 
-把生产从旧版（8081/ubuntu）迁移到 [`deploy/`](../../deploy/) 的加固模板（8080/solo-relay）。**有短暂停机**，需 Daemon 随后重连。按顺序执行：
+以下步骤适用于首次部署或迁移旧主机。已有生产主机日常发版可直接使用上面的部署命令。
 
-1. 创建专用用户与目录：
+1. 在服务器上检查 `id solo-relay`。账户不存在时创建独立的系统用户和同名组。检查 `sudo -l -U solo-relay`，确保没有 sudo 授权。
+
    ```bash
-   ssh tencent_gz_6 "sudo useradd --system --home /opt/solo-relay --shell /usr/sbin/nologin solo-relay && sudo mkdir -p /opt/solo-relay && sudo chown solo-relay:solo-relay /opt/solo-relay"
+   sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
+     --shell /usr/sbin/nologin solo-relay
    ```
-2. 安装环境文件（模板 [`deploy/solo-relay.env.example`](../../deploy/solo-relay.env.example)，`PORT=8080`、`HOST=127.0.0.1`、`ALLOWED_ORIGINS=https://solo.up2ai.top`）：
+
+2. 由部署账户持有 `/opt/solo-relay` 和程序，保留服务账户的读取及执行权限。新主机先准备好可执行文件。不要将部署目录交给服务账户。
+3. 同机部署时，按[环境示例](../../deploy/solo-relay.env.example)设置 `HOST=127.0.0.1`、`PORT=8081`，保留现有允许的来源和日志路径。切换前将所有相关的 [Nginx 上游](../../deploy/nginx/solo-relay.conf)指向 `http://127.0.0.1:8081`，执行 `sudo nginx -t && sudo systemctl reload nginx` 并验证公网入口。
+4. 备份旧配置后，在服务器上从已审核的部署文件目录执行以下命令。这里的 `solo-relay.env` 是上一步准备的实际配置。
+
    ```bash
-   scp deploy/solo-relay.env.example tencent_gz_6:/tmp/solo-relay.env
-   ssh tencent_gz_6 "sudo mv /tmp/solo-relay.env /opt/solo-relay/solo-relay.env && sudo chown solo-relay:solo-relay /opt/solo-relay/solo-relay.env"
+   sudo install -o root -g root -m 0600 solo-relay.env /opt/solo-relay/solo-relay.env
+   sudo install -o root -g root -m 0644 systemd/solo-relay.service /etc/systemd/system/
+   sudo install -o root -g root -m 0644 logstats/logrotate.d/solo-relay-access /etc/logrotate.d/
+   sudo systemd-analyze verify /etc/systemd/system/solo-relay.service
+   sudo logrotate -d /etc/logrotate.d/solo-relay-access
    ```
-3. 安装 Nginx 模板 [`deploy/nginx/solo-relay.conf`](../../deploy/nginx/solo-relay.conf)（上游保持 `127.0.0.1:8081`，与生产端口一致）并 `sudo nginx -t && sudo systemctl reload nginx`。
-4. 手动推送加固 unit（`make deploy-solo-relay` 只发二进制、**不推 unit**）：
-   ```bash
-   scp deploy/systemd/solo-relay.service tencent_gz_6:/tmp/solo-relay.service
-   ssh tencent_gz_6 "sudo mv /tmp/solo-relay.service /etc/systemd/system/solo-relay.service && sudo systemctl daemon-reload"
-   ```
-   再执行 `make deploy-solo-relay` 部署二进制并重启（此时前置条件已满足）。
-5. 验证：`ssh tencent_gz_6 "curl -s http://localhost:8080/health"`，并确认 Daemon 重连（`sessions >= 1`）。
 
-> 迁移完成后，请同步更新 [`../architecture/deployment.md`](../architecture/deployment.md) 的「生产现状」描述，并把 `Makefile` 的 `SOLO_RELAY_PORT` 默认值与实际端口统一（客户端接入端点由 `SOLO_RELAY_ENDPOINT` 控制，默认 `solo.up2ai.top:443`）。
-
-## 相关链接
-
-- 版本与 CHANGELOG：[versioning.md](versioning.md)
-- 运行时部署 / Nginx / 排障：[`../architecture/deployment.md`](../architecture/deployment.md)
-- Node.js 版 relay（paseo-relay，**已弃用并下线**，仓库中 `relay-nodejs/` 目录已删除；Makefile 里的 `solo-relay-nodejs` / `solo-relay-nodejs-docker` 目标已不可用）
+5. 迁移旧日志时先确认目录中只有 Relay 的普通日志文件，排除软链接和硬链接。将目录和文件交给 `solo-relay:solo-relay`，目录设为 `0750`，文件设为 `0640`。新主机由 systemd 创建日志目录。[轮转规则](../../deploy/logstats/logrotate.d/solo-relay-access) 使用服务账户执行 `copytruncate`，保留正在写入的文件及其权限。
+6. 执行 `sudo systemctl daemon-reload`、`sudo systemctl enable solo-relay` 和 `sudo systemctl restart solo-relay`，按上文验证进程权限、健康状态和重连结果。

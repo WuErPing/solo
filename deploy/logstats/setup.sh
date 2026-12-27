@@ -25,6 +25,10 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "Please run as root: sudo bash $0" >&2
     exit 1
 fi
+if ! id solo-relay >/dev/null 2>&1 || ! getent group solo-relay >/dev/null; then
+    echo "Create the solo-relay system user and group first (docs/release/relay.md)." >&2
+    exit 1
+fi
 
 echo "==> Installing packages (goaccess, apache2-utils, unzip, logrotate)"
 apt-get update -qq
@@ -79,9 +83,7 @@ install -m 0644 "$SCRIPT_DIR/logrotate.d/solo-relay-access" /etc/logrotate.d/sol
 
 # Pre-create the log dir so logrotate/DuckDB work before the relay service is
 # restarted with the updated unit (systemd LogsDirectory= would create it too).
-if id solo-relay >/dev/null 2>&1; then
-    install -d -o solo-relay -g solo-relay -m 0755 /var/log/solo-relay
-fi
+install -d -o solo-relay -g solo-relay -m 0750 /var/log/solo-relay
 
 echo
 echo "Done. Remaining manual steps:"
