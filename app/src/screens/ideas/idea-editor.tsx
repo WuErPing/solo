@@ -2,23 +2,18 @@ import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
-import { useSessionStore } from "@/stores/session-store";
-import {
-  type Idea,
-  type IdeasAction,
-  type IdeaPlan,
-  newPlan,
-  planError,
-  providerName,
-  repeatName,
-  scheduled,
-} from "./idea-model";
-import { Choices, Field, SavingIdea, styles } from "./idea-ui";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { PlanFields } from "./task-options";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { type Idea, type IdeasAction, newPlan, planError, scheduled } from "./idea-model";
+import { Field, SavingIdea, styles } from "./idea-ui";
 
 export type Editor =
-  | { action: "create"; item?: undefined }
-  | { action: "edit" | "schedule" | "cancel" | "delete"; item: Idea };
+  | { action: "create" | "enqueue"; item?: undefined }
+  | { action: "edit" | "schedule" | "cancel" | "stop" | "delete"; item: Idea };
 const titles = {
+  enqueue: "New task",
+  stop: "Stop this run?",
   create: "New idea",
   edit: "Edit idea",
   schedule: "Schedule task",
@@ -26,127 +21,9 @@ const titles = {
   delete: "Delete idea?",
 };
 
-function PlanFields({
-  serverId,
-  plan,
-  change,
-}: {
-  serverId: string;
-  plan: IdeaPlan;
-  change: (p: Partial<IdeaPlan>) => void;
-}) {
-  const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
-  const projects = Array.from(
-    new Set(Array.from(workspaces?.values() ?? [], (w) => w.workspaceDirectory).filter(Boolean)),
-  ).slice(0, 6);
-  return (
-    <>
-      <View style={styles.stack}>
-        <Field
-          label="Project directory"
-          testID="idea-cwd"
-          value={plan.cwd}
-          placeholder="/path/to/project"
-          onChange={(cwd) => change({ cwd })}
-        />
-        {projects.length > 0 && (
-          <Choices
-            values={projects}
-            name="project"
-            active={plan.cwd}
-            onChange={(cwd) => change({ cwd })}
-            label={(path) => path.split("/").slice(-2).join("/")}
-          />
-        )}
-      </View>
-      <View style={styles.stack}>
-        <Text style={styles.label}>Repeat</Text>
-        <Choices
-          name="repeat"
-          values={["once", "daily", "weekdays", "weekly"]}
-          active={plan.repeat}
-          label={repeatName}
-          onChange={(repeat) => change({ repeat })}
-        />
-      </View>
-      <Field
-        label={plan.repeat === "once" ? "Run date" : "First date"}
-        testID="idea-date"
-        value={plan.date}
-        placeholder="YYYY-MM-DD"
-        onChange={(date) => change({ date })}
-        maxLength={10}
-      />
-      <View style={styles.stack}>
-        <Text style={styles.label}>Start window · {plan.zone}</Text>
-        <Choices
-          name="window"
-          values={["00:00–08:00", "08:00–09:00"]}
-          active={plan.start + "–" + plan.end}
-          label={(v) => v}
-          onChange={(v) => {
-            const [start, end] = v.split("–");
-            change({ start, end });
-          }}
-        />
-        <View style={styles.inline}>
-          <View style={styles.fill}>
-            <Field
-              label="From"
-              value={plan.start}
-              onChange={(start) => change({ start })}
-              testID="idea-start"
-              maxLength={5}
-            />
-          </View>
-          <View style={styles.fill}>
-            <Field
-              label="Until"
-              value={plan.end}
-              onChange={(end) => change({ end })}
-              testID="idea-end"
-              maxLength={5}
-            />
-          </View>
-        </View>
-        <Text style={styles.meta}>
-          {plan.end < plan.start ? "Ends the next day. " : ""}Starts once in this window. Work may
-          finish later. Keep this host awake.
-        </Text>
-      </View>
-      <View style={styles.stack}>
-        <Text style={styles.label}>Agent</Text>
-        <Choices
-          name="provider"
-          values={["auto", "kimi", "codex"]}
-          active={plan.provider}
-          label={providerName}
-          onChange={(provider) => change({ provider })}
-        />
-        <Text style={styles.meta}>
-          {plan.provider === "auto" ? "Auto picks Kimi or Codex with the most quota left. " : ""}
-          Uses the host’s CLI account and permissions. Make sure Usage tracks the same account.
-        </Text>
-      </View>
-      <View style={styles.stack}>
-        <Text style={styles.label}>Minimum remaining before starting</Text>
-        <Choices
-          name="reserve"
-          values={["0", "10", "20", "30", "50"]}
-          active={String(plan.reserve)}
-          label={(v) => v + "%"}
-          onChange={(v) => change({ reserve: Number(v) })}
-        />
-        <Text style={styles.meta}>
-          Waits if Usage is unavailable or any applicable limit has {plan.reserve}% or less left.
-          This check cannot cap the cost of a turn.
-        </Text>
-      </View>
-    </>
-  );
-}
-
 const buttons = {
+  enqueue: "Add to queue",
+  stop: "Stop run",
   create: "Save idea",
   edit: "Save changes",
   schedule: "Add to queue",
@@ -155,10 +32,8 @@ const buttons = {
 };
 function editHint(item?: Idea) {
   if (!item) return "Saving an idea won’t run it. Choose Schedule when you’re ready.";
-  if (item.task?.status === "paused")
-    return "Your task will stay paused. Changes apply after you resume it.";
-  if (scheduled(item))
-    return "Your next run will use these instructions. The schedule stays the same.";
+  if (item.task?.status === "paused") return "Your task will stay paused. Changes apply after you resume it.";
+  if (scheduled(item)) return "Your next run will use these instructions. The schedule stays the same.";
   return "Saving changes won’t start a run or change past results.";
 }
 
@@ -180,10 +55,42 @@ function useIdeaDraft(item?: Idea) {
 }
 
 function ConnectionNotice({ reconnecting, retry }: { reconnecting: boolean; retry?: () => void }) {
-  if (retry) return <Button variant="secondary" onPress={retry}>Retry connection</Button>;
+  if (retry)
+    return (
+      <Button variant="secondary" onPress={retry}>
+        Retry connection
+      </Button>
+    );
   if (reconnecting) return <Text style={styles.meta}>Reconnecting… Your draft is still here.</Text>;
   return null;
 }
+
+function useTaskSupport(serverId: string) {
+  return !!useHostRuntimeClient(serverId)?.getLastServerInfoMessage()?.capabilities?.tasks;
+}
+
+function editorState(editor: Editor) {
+  const { item, action } = editor;
+  const planning = ["enqueue", "schedule"].includes(action);
+  const replacing = action === "schedule" && scheduled(item);
+  const confirm = ["delete", "cancel", "stop"].includes(action);
+  const editing = ["create", "edit", "enqueue"].includes(action);
+  return {
+    planning,
+    replacing,
+    confirm,
+    editing,
+    title: replacing ? "Edit schedule" : titles[action],
+    button: replacing ? "Save schedule" : buttons[action],
+    snap: planning ? "92%" : confirm ? "45%" : "78%",
+    testID: confirm ? "idea-confirm" : editing ? "idea-save" : "idea-submit",
+  };
+}
+const confirmations: Partial<Record<Editor["action"], string>> = {
+  stop: "This stops the current run. Existing changes remain and future recurring runs stay scheduled.",
+  delete: "This removes the idea and its run history from this host.",
+  cancel: "Future runs will stop. Your idea and previous results will stay in Ideas.",
+};
 
 export function IdeaEditor({
   reconnecting,
@@ -211,50 +118,55 @@ export function IdeaEditor({
   save: (action: IdeasAction) => void;
 }) {
   const { action, item } = editor;
+  const advanced = useTaskSupport(serverId);
+  const { planning, replacing, confirm, editing, title, button, snap, testID } = editorState(editor);
+  const { entries } = useProvidersSnapshot(serverId, { enabled: advanced && planning });
   const [draftId] = useState(() => globalThis.crypto.randomUUID());
   const { draft, valid, change } = useIdeaDraft(item);
   const [plan, setPlan] = useState(() => {
     const previous = item?.task?.plan;
     const defaults = newPlan(previous?.zone);
-    return previous ? { ...previous, date: defaults.date } : defaults;
+    if (!previous) return defaults;
+    if (!replacing && advanced && item?.task?.status !== "completed")
+      return { ...previous, repeat: "now", date: defaults.date };
+    return { ...previous, date: replacing ? previous.date : defaults.date };
   });
   const [warning, setWarning] = useState("");
-  const confirm = action === "delete" || action === "cancel";
   function submit() {
     if (action === "create") {
       save({ action, id: draftId, ...draft.current });
       return;
     }
-    const ref = { id: item.id, version: item.version };
-    if (action === "edit") {
-      save({ ...ref, action, ...draft.current });
-      return;
-    }
-    if (action === "schedule") {
+    if (action === "enqueue" || action === "schedule") {
       const invalid = planError(plan);
       if (invalid) {
         setWarning(invalid);
         return;
       }
-      save({ ...ref, action, plan: { ...plan, cwd: plan.cwd.trim() } });
+      const value = { ...plan, cwd: plan.cwd.trim(), cron: plan.cron?.trim() };
+      if (action === "enqueue") save({ action, id: draftId, ...draft.current, plan: value });
+      else if (item)
+        save({ action: advanced ? "plan" : "schedule", id: item.id, version: item.version, plan: value });
       return;
     }
-    save({ ...ref, action });
+    if (!item) return;
+    const ref = { id: item.id, version: item.version };
+    if (action === "edit") save({ ...ref, action, ...draft.current });
+    else save({ ...ref, action });
   }
-  const editing = action === "create" || action === "edit";
   const blocked = disabled || (editing && !valid);
   return (
     <AdaptiveModalSheet
       visible
       onClose={close}
-      title={titles[action]}
+      title={title}
       subtitle={
         <Text numberOfLines={2} style={styles.meta}>
           {host}
-          {editing ? "" : " · " + item.title}
+          {editing ? "" : " · " + item?.title}
         </Text>
       }
-      snapPoints={[action === "schedule" ? "92%" : confirm ? "45%" : "78%"]}
+      snapPoints={[snap]}
     >
       <SavingIdea.Provider value={saving}>
         <View style={styles.form}>
@@ -277,11 +189,13 @@ export function IdeaEditor({
                 multiline
                 maxLength={8000}
               />
-              <Text style={styles.meta}>{editHint(item)}</Text>
+              {!planning && <Text style={styles.meta}>{editHint(item)}</Text>}
             </>
           )}
-          {action === "schedule" && (
+          {planning && (
             <PlanFields
+              entries={entries}
+              advanced={advanced}
               serverId={serverId}
               plan={plan}
               change={(patch) => {
@@ -290,13 +204,7 @@ export function IdeaEditor({
               }}
             />
           )}
-          {confirm && (
-            <Text style={styles.body}>
-              {action === "delete"
-                ? "This removes the idea and its run history from this host."
-                : "Future runs will stop. Your idea and previous results will stay in Ideas."}
-            </Text>
-          )}
+          {confirm && <Text style={styles.body}>{confirmations[action]}</Text>}
           {warning || error ? <Text style={styles.error}>{warning || error}</Text> : null}
           <ConnectionNotice reconnecting={reconnecting} retry={retry} />
           {conflict ? (
@@ -318,9 +226,9 @@ export function IdeaEditor({
               disabled={blocked}
               onPress={submit}
               variant={confirm ? "destructive" : "default"}
-              testID={confirm ? "idea-confirm" : editing ? "idea-save" : "idea-submit"}
+              testID={testID}
             >
-              {buttons[action]}
+              {button}
             </Button>
           )}
         </View>

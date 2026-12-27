@@ -15,7 +15,10 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule-assistant-panel";
 import { useScheduleInspect } from "@/hooks/use-schedule-inspect";
-import { buildHostSchedulesRoute } from "@/utils/host-routes";
+import { ScheduleActions } from "./schedules-screen";
+import { ScheduleEditModal } from "@/components/schedule-edit-modal";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { buildHostTasksRoute } from "@/utils/host-routes";
 import { cronFromUTC, describeCron, detectTimezone } from "@/utils/cron-timezone";
 import type { ScheduleCadence, ScheduleRun, ScheduleStatus, StoredSchedule } from "@server/server/schedule/types";
 
@@ -177,10 +180,12 @@ function ScheduleDetailScreenContent({
   const { theme } = useUnistyles();
   const { schedule, isLoading, error, refresh, isRevalidating } = useScheduleInspect({ serverId, scheduleId });
   const [showUTC, setShowUTC] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const connected = useHostRuntimeIsConnected(serverId);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const handleBack = useCallback(() => {
-    goBackOrReplace(buildHostSchedulesRoute(serverId));
+    goBackOrReplace(buildHostTasksRoute(serverId));
   }, [serverId]);
 
   const handleOpenAssistant = useCallback(() => {
@@ -244,6 +249,13 @@ function ScheduleDetailScreenContent({
 
       <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+        <ScheduleActions
+          serverId={serverId}
+          schedule={schedule}
+          connected={connected}
+          onEdit={() => setEditing(true)}
+          onDelete={handleBack}
+        />
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Calendar size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
@@ -314,6 +326,18 @@ function ScheduleDetailScreenContent({
           )}
         </View>
       </ScrollView>
+      {editing && (
+        <ScheduleEditModal
+          visible
+          onClose={() => setEditing(false)}
+          serverId={serverId}
+          schedule={schedule}
+          onOpenAssistant={() => {
+            setEditing(false);
+            handleOpenAssistant();
+          }}
+        />
+      )}
       <ScheduleAssistantPanel
         visible={isAssistantOpen}
         onClose={handleCloseAssistant}

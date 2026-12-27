@@ -42,7 +42,9 @@ const ALLOWED_FILES = new Set([
   "screens/loops-screen.tsx",
   "screens/schedule-detail-screen.tsx",
   "screens/schedules-screen.tsx",
-  "screens/schedules/schedules-dashboard-screen.tsx",
+  // Both are confined to the Home and Tasks routes, outside WorkspaceDeck.
+  "screens/tasks/use-tasks.ts",
+  "screens/tasks/task-details.tsx",
   "screens/sessions-screen.tsx",
   "screens/settings/keyboard-shortcuts-section.tsx",
   "screens/tmux-dashboard/tmux-dashboard-screen.tsx",

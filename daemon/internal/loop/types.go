@@ -31,9 +31,3 @@ type UpdateInput struct {
 	WorkerAgentTemplate   *protocol.AgentTemplate
 	VerifierAgentTemplate *protocol.AgentTemplate
 }
-
-// VerifyResult is the parsed outcome of a verifier prompt.
-type VerifyResult struct {
-	Passed bool   `json:"passed"`
-	Reason string `json:"reason"`
-}

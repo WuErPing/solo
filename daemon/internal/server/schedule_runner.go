@@ -34,10 +34,32 @@ func newDaemonRunner(agentMgr scheduleAgentManager, logger *slog.Logger) *daemon
 	}
 }
 
+func (r *daemonRunner) ProjectDir(sched protocol.StoredSchedule) string {
+	if sched.Target.Type == "agent" {
+		if ag := r.agentMgr.GetAgent(sched.Target.AgentID); ag != nil {
+			return ag.ToSnapshot().Cwd
+		}
+	}
+	return ""
+}
+
 func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
 	defer cancel()
+	return r.run(ctx, sched, false)
+}
 
+// RunTask propagates the task deadline and Stop signal to the provider.
+// A reviewer gets a fresh session and must return only a structured verdict.
+func (r *daemonRunner) RunTask(ctx context.Context, sched protocol.StoredSchedule, review bool) schedule.RunResult {
+	return r.run(ctx, sched, !review)
+}
+
+func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, ideaWorker bool) schedule.RunResult {
+	if err := ctx.Err(); err != nil {
+		msg := err.Error()
+		return schedule.RunResult{Error: &msg}
+	}
 	var agentID string
 
 	switch sched.Target.Type {
@@ -65,7 +87,7 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 		}
 		// Kimi Code's Ask When Needed mode allows routine work on Ideas.
 		// Regular schedules keep their explicit or default permissions.
-		if r.runTurn != nil && config.Provider == "kimi" && config.ModeID == nil {
+		if ideaWorker && config.Provider == "kimi" && config.ModeID == nil {
 			config.ModeID = strPtr("yolo")
 		}
 		labels := map[string]string{
@@ -83,7 +105,11 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 		agentID = ag.ID
 		defer r.closeScheduleAgent(agentID)
 		if r.runTurn != nil {
-			text, err := r.runTurn(ctx, agentID, schedule.IdeaRunPrompt(sched.Prompt))
+			prompt := sched.Prompt
+			if ideaWorker {
+				prompt = schedule.IdeaRunPrompt(prompt)
+			}
+			text, err := r.runTurn(ctx, agentID, prompt)
 			result := schedule.RunResult{AgentID: &agentID, Output: &text}
 			if err != nil {
 				msg := err.Error()

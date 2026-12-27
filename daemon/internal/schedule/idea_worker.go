@@ -15,6 +15,9 @@ type QuotaSource func(context.Context) []protocol.UsageQuotaSnapshot
 // Use the tightest applicable window. A different Codex model's independent
 // bucket and Kimi's parallel slot count don't describe the default model quota.
 func availableProvider(plan protocol.IdeaPlan, usage []protocol.UsageQuotaSnapshot) string {
+	if !metered(plan.Provider) {
+		return plan.Provider
+	}
 	best := ""
 	most := float64(plan.Reserve)
 	for _, snap := range usage {
@@ -45,7 +48,7 @@ func advance(t *protocol.IdeaTask, now time.Time, status string) {
 	t.NextAt = ""
 	t.CheckAt = ""
 	t.Reason = ""
-	if t.Plan.Repeat == "once" {
+	if t.Plan.Repeat == "once" || t.Plan.Repeat == "now" {
 		return
 	}
 	next, err := nextIdeaStart(t.Plan, now)
@@ -65,7 +68,30 @@ func currentSlot(t protocol.IdeaTask, now time.Time) (time.Time, time.Time, erro
 	if err != nil {
 		return at, time.Time{}, err
 	}
-	if t.Plan.Repeat != "once" {
+	switch t.Plan.Repeat {
+	case "now", "once":
+	case "interval":
+		step := time.Duration(t.Plan.IntervalMinutes) * time.Minute
+		if step <= 0 {
+			return at, at, fmt.Errorf("invalid task interval")
+		}
+		if now.After(at) {
+			at = at.Add((now.Sub(at) / step) * step)
+		}
+	case "cron":
+		// Only the last hour can contain an open window. Never catch up in bulk.
+		cursor := now.Add(-time.Hour)
+		for {
+			latest, err := nextIdeaStart(t.Plan, cursor)
+			if err != nil || latest.After(now) {
+				break
+			}
+			if latest.After(at) {
+				at = latest
+			}
+			cursor = latest
+		}
+	default:
 		cursor := now.Add(-48 * time.Hour)
 		for {
 			latest, err := nextIdeaStart(t.Plan, cursor)
@@ -117,21 +143,27 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 		if err != nil {
 			return err
 		}
-		if s.now().Before(end) && !fresh {
+		if s.now().Before(end) && !fresh && metered(i.Task.Plan.Provider) {
 			usage = source(ctx)
 			fresh = true
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
-		job, err := s.claim(i, at, end, availableProvider(i.Task.Plan, usage))
-		if err != nil {
-			return err
-		}
-		if job == nil {
+		release, ok := s.projects.Try(i.Task.Plan.Cwd)
+		if !ok {
 			continue
 		}
-		result := r.Run(*job)
+		job, err := s.claim(i, at, end, availableProvider(i.Task.Plan, usage))
+		if err != nil || job == nil {
+			release()
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		result := s.execute(ctx, i, *job, end, r, source)
+		release()
 		if err := s.finish(i.ID, result); err != nil {
 			return err
 		}
@@ -209,6 +241,13 @@ func (s *Ideas) finish(id string, result RunResult) error {
 	i.Runs = slices.Clone(i.Runs)
 	run := &i.Runs[0]
 	completeIdeaRun(run, result)
+	if s.stopRequested {
+		run.Status = "stopped"
+		run.Error = "Stopped by user. Check the project for partial changes."
+		run.Summary = run.Error
+	}
+	s.cancel = nil
+	s.stopRequested = false
 	run.FinishedAt = stamp(now)
 	advance(&t, now, run.Status)
 	s.pending = &i

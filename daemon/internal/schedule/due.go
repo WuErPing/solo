@@ -15,7 +15,7 @@ func (st *Store) DueSchedules(now time.Time) []protocol.StoredSchedule {
 		if s.Status != "active" {
 			continue
 		}
-		if s.NextRunAt == nil {
+		if s.NextRunAt == nil || running(s) {
 			continue
 		}
 		nextRun, err := time.Parse(time.RFC3339, *s.NextRunAt)
@@ -29,12 +29,25 @@ func (st *Store) DueSchedules(now time.Time) []protocol.StoredSchedule {
 	return result
 }
 
-// stillDue is the admission point for one job in the serial executor. Every
-// update, resume and completed run replaces the slot pointer, even if two
-// timestamps happen to round to the same second.
-func (st *Store) stillDue(job protocol.StoredSchedule) bool {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
-	current := st.schedules[job.ID]
-	return current != nil && current.Status == "active" && job.NextRunAt != nil && current.NextRunAt == job.NextRunAt
+func running(s *protocol.StoredSchedule) bool {
+	return len(s.Runs) > 0 && s.Runs[len(s.Runs)-1].Status == "running"
+}
+
+// begin migrates older schedules to the same claim-before-execution rule.
+// Pointer identity distinguishes edits even within one timestamp second.
+func (st *Store) begin(job protocol.StoredSchedule) (bool, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s := st.schedules[job.ID]
+	if s == nil || s.Status != "active" || job.NextRunAt == nil || s.NextRunAt != job.NextRunAt || running(s) {
+		return false, nil
+	}
+	now := nowISO()
+	run := protocol.ScheduleRun{ID: generateID(), ScheduledFor: *job.NextRunAt, StartedAt: now, Status: "running"}
+	s.Runs = append(s.Runs, run)
+	if err := st.saveLocked(); err != nil {
+		s.Runs = s.Runs[:len(s.Runs)-1]
+		return false, err
+	}
+	return true, nil
 }

@@ -14,7 +14,8 @@ function RunHeader({ run, info }: { run: IdeaRun; info: ReturnType<typeof descri
         <Text style={info.problem ? styles.error : styles.active}>{info.status}</Text>
       </View>
       <Text style={styles.meta}>
-        {formatAt(run.startedAt)}{info.duration ? " · " + info.duration : ""}
+        {formatAt(run.startedAt)}
+        {info.duration ? " · " + info.duration : ""}
       </Text>
     </View>
   );
@@ -37,18 +38,51 @@ function RunDetails({ run, summary }: { run: IdeaRun; summary: string }) {
         <View style={styles.stack}>
           <Text style={styles.meta}>Scheduled · {formatAt(run.scheduledAt)}</Text>
           {run.finishedAt && <Text style={styles.meta}>Finished · {formatAt(run.finishedAt)}</Text>}
-          {run.cwd && <Text selectable style={styles.meta}>{run.cwd}</Text>}
+          {run.cwd && (
+            <Text selectable style={styles.meta}>
+              {run.cwd}
+            </Text>
+          )}
           {run.description && run.instructions && run.description !== run.instructions && (
             <>
               <Text style={styles.label}>Task at launch</Text>
-              <Text selectable style={styles.meta}>{run.instructions}</Text>
+              <Text selectable style={styles.meta}>
+                {run.instructions}
+              </Text>
             </>
           )}
-          {run.error && run.error.trim() !== summary && <Text selectable style={styles.error}>{run.error}</Text>}
+          {run.error && run.error.trim() !== summary && (
+            <Text selectable style={styles.error}>
+              {run.error}
+            </Text>
+          )}
+          {run.attempts?.map((a, index) => (
+            <View key={index} style={styles.inset}>
+              <Text style={styles.label}>
+                Attempt {index + 1} · {a.status}
+              </Text>
+              <Text style={styles.meta}>
+                {formatAt(a.startedAt)}
+                {a.finishedAt ? " – " + formatAt(a.finishedAt) : ""}
+              </Text>
+              {a.summary && (
+                <Text selectable style={styles.body}>
+                  {a.summary}
+                </Text>
+              )}
+              {a.feedback && (
+                <Text selectable style={a.status === "passed" ? styles.active : styles.error}>
+                  {a.feedback}
+                </Text>
+              )}
+            </View>
+          ))}
           {run.output && (
             <>
               <Text style={styles.label}>Agent output</Text>
-              <Text selectable style={styles.body}>{run.output}</Text>
+              <Text selectable style={styles.body}>
+                {run.output}
+              </Text>
             </>
           )}
         </View>
@@ -65,11 +99,15 @@ function RunEntry({ run }: { run: IdeaRun }) {
       {info.description ? (
         <>
           <Text style={styles.runLabel}>{run.description ? "What ran" : "Task"}</Text>
-          <Text selectable style={styles.body}>{info.description}</Text>
+          <Text selectable style={styles.body}>
+            {info.description}
+          </Text>
         </>
       ) : null}
       <Text style={styles.runLabel}>{run.status === "running" ? "Progress" : "Result summary"}</Text>
-      <Text selectable style={info.problem ? styles.error : styles.body}>{info.summary}</Text>
+      <Text selectable style={info.problem ? styles.error : styles.body}>
+        {info.summary}
+      </Text>
       <RunDetails run={run} summary={info.summary} />
     </View>
   );
@@ -100,7 +138,9 @@ export function RunHistory({ item }: { item: Idea }) {
         {!open && (
           <>
             <RunHeader run={last} info={info} />
-            <Text numberOfLines={3} style={info.problem ? styles.error : styles.body}>{info.summary}</Text>
+            <Text numberOfLines={3} style={info.problem ? styles.error : styles.body}>
+              {info.summary}
+            </Text>
           </>
         )}
       </Pressable>

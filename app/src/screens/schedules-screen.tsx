@@ -97,6 +97,101 @@ function ScheduleStatusBadge({ status }: { status: ScheduleStatus }) {
   );
 }
 
+export function ScheduleActions({
+  serverId,
+  schedule,
+  onEdit,
+  onDelete,
+  connected,
+}: {
+  serverId: string;
+  schedule: ScheduleSummary;
+  onEdit: (schedule: ScheduleSummary) => void;
+  connected: boolean;
+  onDelete?: () => void;
+}) {
+  const { theme } = useUnistyles();
+  const toast = useToast();
+  const name = schedule.name ?? "Untitled";
+  const actions = useScheduleMutations({ serverId });
+  const isPausing = actions.isPausing(schedule.id);
+  const isResuming = actions.isResuming(schedule.id);
+  const isDeleting = actions.isDeleting(schedule.id);
+  const busy = !connected || isDeleting || isPausing || isResuming;
+  const run = useExclusiveAction(async (action: "pause" | "resume" | "delete") => {
+    if (busy) return;
+    if (
+      action === "delete" &&
+      !(await confirmDialog({
+        title: "Delete schedule",
+        message: `Delete "${name}" and all its runs? This cannot be undone.`,
+        destructive: true,
+        confirmLabel: "Delete",
+      }))
+    )
+      return;
+    try {
+      const operation = {
+        pause: actions.pauseSchedule,
+        resume: actions.resumeSchedule,
+        delete: actions.deleteSchedule,
+      };
+      await operation[action](schedule.id);
+      if (action === "delete") onDelete?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to " + action + " schedule");
+    }
+  });
+  return (
+    <View style={styles.cardActions}>
+      <Pressable
+        style={styles.actionButton}
+        disabled={busy}
+        onPress={() => onEdit(schedule)}
+        testID={`schedule-edit-${schedule.id}`}
+        data-action={`edit-${schedule.id}`}
+      >
+        <Pencil size={16} color={theme.colors.foregroundMuted} />
+        <Text style={styles.actionText}>Edit</Text>
+      </Pressable>
+      {schedule.status === "active" ? (
+        <Pressable
+          style={styles.actionButton}
+          onPress={() => run("pause")}
+          disabled={busy}
+          data-action={`pause-${schedule.id}`}
+        >
+          <Pause size={16} color={theme.colors.foregroundMuted} />
+          <Text style={styles.actionText}>{isPausing ? "Pausing..." : "Pause"}</Text>
+        </Pressable>
+      ) : schedule.status === "paused" ? (
+        <Pressable
+          style={styles.actionButton}
+          onPress={() => run("resume")}
+          disabled={busy}
+          data-action={`resume-${schedule.id}`}
+        >
+          <Play size={16} color={theme.colors.palette.green[400]} />
+          <Text style={[styles.actionText, { color: theme.colors.palette.green[400] }]}>
+            {isResuming ? "Resuming..." : "Resume"}
+          </Text>
+        </Pressable>
+      ) : null}
+      <Pressable
+        style={styles.actionButton}
+        onPress={() => run("delete")}
+        disabled={busy}
+        data-action={`delete-${schedule.id}`}
+      >
+        <Trash2 size={16} color={theme.colors.palette.red[500]} />
+        <Text style={[styles.actionText, { color: theme.colors.palette.red[500] }]}>
+          {isDeleting ? "Deleting..." : "Delete"}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function ScheduleCard({
   serverId,
   schedule,
@@ -109,28 +204,7 @@ function ScheduleCard({
   connected: boolean;
 }) {
   const { theme } = useUnistyles();
-  const toast = useToast();
   const name = schedule.name ?? "Untitled";
-  const actions = useScheduleMutations({ serverId });
-  const isPausing = actions.isPausing(schedule.id);
-  const isResuming = actions.isResuming(schedule.id);
-  const isDeleting = actions.isDeleting(schedule.id);
-  const busy = !connected || isDeleting || isPausing || isResuming;
-  const run = useExclusiveAction(async (action: "pause" | "resume" | "delete") => {
-    if (busy) return;
-    if (action === "delete" && !await confirmDialog({
-      title: "Delete schedule",
-      message: `Delete "${name}" and all its runs? This cannot be undone.`,
-      destructive: true,
-      confirmLabel: "Delete",
-    })) return;
-    try {
-      const operation = { pause: actions.pauseSchedule, resume: actions.resumeSchedule, delete: actions.deleteSchedule };
-      await operation[action](schedule.id);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to " + action + " schedule");
-    }
-  });
   const cadenceText = formatCadence(schedule.cadence);
 
   const handleOpenDetail = useCallback(() => {
@@ -154,52 +228,7 @@ function ScheduleCard({
         <Text style={styles.cardMetaText}>{cadenceText}</Text>
       </View>
 
-      <View style={styles.cardActions}>
-        <Pressable
-          style={styles.actionButton}
-          disabled={busy}
-          onPress={() => onEdit(schedule)}
-          testID={`schedule-edit-${schedule.id}`}
-          data-action={`edit-${schedule.id}`}
-        >
-          <Pencil size={16} color={theme.colors.foregroundMuted} />
-          <Text style={styles.actionText}>Edit</Text>
-        </Pressable>
-        {schedule.status === "active" ? (
-          <Pressable
-            style={styles.actionButton}
-            onPress={() => run("pause")}
-            disabled={busy}
-            data-action={`pause-${schedule.id}`}
-          >
-            <Pause size={16} color={theme.colors.foregroundMuted} />
-            <Text style={styles.actionText}>{isPausing ? "Pausing..." : "Pause"}</Text>
-          </Pressable>
-        ) : schedule.status === "paused" ? (
-          <Pressable
-            style={styles.actionButton}
-            onPress={() => run("resume")}
-            disabled={busy}
-            data-action={`resume-${schedule.id}`}
-          >
-            <Play size={16} color={theme.colors.palette.green[400]} />
-            <Text style={[styles.actionText, { color: theme.colors.palette.green[400] }]}>
-              {isResuming ? "Resuming..." : "Resume"}
-            </Text>
-          </Pressable>
-        ) : null}
-        <Pressable
-          style={styles.actionButton}
-          onPress={() => run("delete")}
-          disabled={busy}
-          data-action={`delete-${schedule.id}`}
-        >
-          <Trash2 size={16} color={theme.colors.palette.red[500]} />
-          <Text style={[styles.actionText, { color: theme.colors.palette.red[500] }]}>
-            {isDeleting ? "Deleting..." : "Delete"}
-          </Text>
-        </Pressable>
-      </View>
+      <ScheduleActions serverId={serverId} schedule={schedule} connected={connected} onEdit={onEdit} />
     </View>
   );
 }
@@ -311,9 +340,9 @@ function SchedulesScreenContent({
         variant="ghost"
         leftIcon={Clock}
         testID="idea-task-queue"
-        onPress={() => router.navigate({ pathname: "/ideas", params: { serverId, tab: "tasks" } })}
+        onPress={() => router.navigate({ pathname: "/tasks", params: { serverId } })}
       >
-        Idea task queue
+        View all tasks
       </Button>
 
       <ReadIssue message={issue} retry={retry} busy={isRevalidating} />

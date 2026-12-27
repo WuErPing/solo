@@ -11,7 +11,6 @@ import {
   Inbox,
   Lightbulb,
   Monitor,
-  Repeat,
   Settings,
   Terminal,
   type LucideIcon,
@@ -35,22 +34,21 @@ import { useSessionStore } from "@/stores/session-store";
 import type { HostProfile } from "@/types/host-connection";
 import {
   buildDashboardRoute,
-  buildHostLoopsRoute,
   buildHostOpenProjectRoute,
   buildHostSessionsRoute,
   buildHostTmuxDashboardRoute,
   buildHostWorkspaceRoute,
-  buildSchedulesRoute,
   buildSettingsHostRoute,
   buildSettingsRoute,
   buildUsageRoute,
 } from "@/utils/host-routes";
 
+import { useTasks } from "./tasks/use-tasks";
+
 const hostActions = [
   { label: "Projects", icon: FolderOpen, route: buildHostOpenProjectRoute },
   { label: "Recent", icon: History, route: buildHostSessionsRoute },
   { label: "Tmux", icon: Terminal, route: buildHostTmuxDashboardRoute },
-  { label: "Loops", icon: Repeat, route: buildHostLoopsRoute },
 ];
 
 function openFromHome(href: Href) {
@@ -65,7 +63,9 @@ function Shortcut({
   href,
   host,
   color,
+  count,
 }: {
+  count?: number;
   label: string;
   icon: LucideIcon;
   href: Href;
@@ -81,7 +81,7 @@ function Shortcut({
       onPress={() => openFromHome(href)}
     >
       <Icon size={host ? 19 : 22} color={color} />
-      <Text style={styles.caption}>{label}</Text>
+      <Text style={styles.caption}>{count ? label + " · " + count : label}</Text>
     </Pressable>
   );
 }
@@ -187,6 +187,7 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
   const hosts = useHosts();
+  const { count } = useTasks(true);
   return (
     <View style={styles.page} testID="home-screen">
       <ScreenHeader
@@ -239,10 +240,11 @@ export function HomeScreen() {
               href="/ideas"
             />
             <Shortcut
-              label="Schedules"
+              label="Tasks"
+              count={count}
               icon={Calendar}
               color={theme.colors.palette.blue[500]}
-              href={buildSchedulesRoute()}
+              href="/tasks"
             />
           </View>
           <Text accessibilityRole="header" style={styles.heading}>

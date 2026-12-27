@@ -4,14 +4,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/robfig/cron/v3"
 
 	"github.com/WuErPing/solo/protocol"
 )
 
 func validatePlan(p protocol.IdeaPlan) error {
-	if p.Provider != "auto" && p.Provider != "kimi" && p.Provider != "codex" {
-		return errors.New("choose Auto, Kimi or Codex")
+	if err := validateExecution(p); err != nil {
+		return err
 	}
 	if p.Reserve < 0 || p.Reserve >= 100 {
 		return errors.New("reserve must be 0–99%")
@@ -21,6 +24,14 @@ func validatePlan(p protocol.IdeaPlan) error {
 	}
 	if info, err := os.Stat(p.Cwd); err != nil || !info.IsDir() {
 		return errors.New("project directory not found on this host")
+	}
+	switch p.Repeat {
+	case "now", "cron", "interval":
+		if p.Zone == "" || p.Zone == "Local" {
+			return errors.New("select a time zone")
+		}
+		_, err := nextIdeaStart(p, time.Now())
+		return err
 	}
 	if p.Repeat != "once" && p.Repeat != "daily" && p.Repeat != "weekdays" && p.Repeat != "weekly" {
 		return errors.New("invalid repeat option")
@@ -45,6 +56,35 @@ func nextIdeaStart(p protocol.IdeaPlan, after time.Time) (time.Time, error) {
 	loc, err := time.LoadLocation(p.Zone)
 	if err != nil {
 		return time.Time{}, errors.New("unknown time zone")
+	}
+	switch p.Repeat {
+	case "now":
+		return after, nil
+	case "interval":
+		if p.IntervalMinutes < 1 || p.IntervalMinutes > 525600 {
+			return time.Time{}, errors.New("use an interval of 1–525600 minutes")
+		}
+		return after.Add(time.Duration(p.IntervalMinutes) * time.Minute), nil
+	case "cron":
+		// Task expressions are wall times in the stored IANA zone. Legacy
+		// schedules are already encoded in UTC and keep their own parser.
+		if len(p.Cron) > 256 || strings.Contains(p.Cron, "=") || len(strings.Fields(p.Cron)) != 5 {
+			return time.Time{}, errors.New("use a five-field cron expression")
+		}
+		parsed, err := cronParser.Parse(p.Cron)
+		if err != nil {
+			return time.Time{}, err
+		}
+		spec, ok := parsed.(*cron.SpecSchedule)
+		if !ok {
+			return time.Time{}, errors.New("expected a five-field cron expression")
+		}
+		spec.Location = loc
+		next := spec.Next(after)
+		if next.IsZero() {
+			return time.Time{}, errors.New("cron has no upcoming occurrence")
+		}
+		return next, nil
 	}
 	day, err := time.Parse("2006-01-02", p.Date)
 	if err != nil {
@@ -79,6 +119,19 @@ func nextIdeaStart(p protocol.IdeaPlan, after time.Time) (time.Time, error) {
 }
 
 func ideaEnd(p protocol.IdeaPlan, start time.Time) (time.Time, error) {
+	switch p.Repeat {
+	case "now":
+		return start.Add(time.Hour), nil
+	case "cron", "interval":
+		next, err := nextIdeaStart(p, start)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if next.Before(start.Add(time.Hour)) {
+			return next, nil
+		}
+		return start.Add(time.Hour), nil
+	}
 	loc, err := time.LoadLocation(p.Zone)
 	if err != nil {
 		return time.Time{}, err

@@ -211,6 +211,7 @@ export const ServerCapabilitiesSchema = z
   .object({
     voice: ServerVoiceCapabilitiesSchema.optional(),
     ideas: z.boolean().optional(),
+    tasks: z.boolean().optional(),
     guardedTmuxInput: z.boolean().optional(),
     agentMessageReceipts: z.boolean().optional(),
   })

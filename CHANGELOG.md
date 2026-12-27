@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tasks** — Monitor automated work across hosts. Queue a task directly or from Ideas, run it now or on a timer, and optionally verify it with a command or a fresh agent. Existing schedules and loop histories remain accessible.
 - **Idea run history** — See what ran and the outcome of each attempt, including elapsed time, errors and retained output. Reports use the same agent turn. A missing result is now explicit, including on older runs.
 
 - **Host reconnection** — Retry immediately after a disconnect or network change. Brief interruptions stay quiet. Show the offline warning only after 15 seconds and three failed checks.

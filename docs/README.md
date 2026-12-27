@@ -168,7 +168,7 @@ Roadmap, feature inventory, and per-feature PRD/specs.
 | Document | Type | Summary |
 |----------|------|---------|
 | [2026 Roadmap](product/roadmap-2026.md) | Roadmap | v3.0 Task-delivery edition: Product/Task domain model, Delivery Loop, three pillars, quarterly plan, KPIs, risks |
-| [Ideas and task queue](product/ideas.md) | Guide | Host-local ideas, Kimi and Codex quota checks, execution windows and recovery |
+| [Ideas and Tasks](product/ideas.md) | Guide | Cross-host automation, execution windows, quotas, verification and recovery |
 | [Features](product/features.md) | Reference | Web and Android workflows, Inbox, Markdown, automation and UI components |
 | [Loop Schedule Spec](product/prd/loop-schedule-spec.md) | PRD/Spec | Loop-as-Schedule unification: protocol, daemon, executors, migration |
 | [Provider Hub Design](product/prd/provider-hub-design.md) | PRD/Design | Provider Hub, Local API Proxy, MCP/Skills/Prompts, config exporter |

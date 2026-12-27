@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     { serverId: "beta", label: "Laptop.local", connections: [{ type: "directTcp" }] },
   ],
 }));
+vi.mock("./tasks/use-tasks", () => ({ useTasks: () => ({ count: 2 }) }));
 vi.mock("expo-router", () => ({ router: { navigate: state.navigate } }));
 vi.mock("@/stores/panel-store", () => ({
   usePanelStore: { getState: () => ({ showMobileAgent: state.closeDrawer }) },
@@ -99,7 +100,7 @@ it("keeps host identity and connection state separate and opens the requested ho
   fireEvent.click(screen.getByRole("button", { name: "Recent on Studio.local" }));
   expect(state.navigate).toHaveBeenCalledWith("/h/alpha/sessions");
 });
-it("links to the saved workspace and the cross-host tools without probing the network", () => {
+it("links to the saved workspace and cross-host task list", () => {
   render(<HomeScreen />);
   fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
   expect(state.navigate).toHaveBeenCalledWith("/h/alpha/workspace/src");
@@ -107,7 +108,7 @@ it("links to the saved workspace and the cross-host tools without probing the ne
     ["Inbox", "/dashboard"],
     ["Usage", "/usage"],
     ["Ideas", "/ideas"],
-    ["Schedules", "/schedules"],
+    ["Tasks", "/tasks"],
     ["Settings", "/settings"],
   ]) {
     fireEvent.click(screen.getByRole("button", { name }));

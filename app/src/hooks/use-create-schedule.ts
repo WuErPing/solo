@@ -63,6 +63,7 @@ export function useCreateSchedule({ serverId }: { serverId: string }): CreateSch
         }
         return { schedules: [schedule, ...old.schedules], error: old.error };
       });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", serverId] });
       void queryClient.invalidateQueries({
         queryKey: key,
         refetchType: "active",

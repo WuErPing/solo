@@ -84,7 +84,17 @@ export const DaemonVersionSwitchRequestedStatusPayloadSchema = z.object({
 });
 export type DaemonVersionSwitchRequestedStatusPayload = z.infer<typeof DaemonVersionSwitchRequestedStatusPayloadSchema>;
 
+export const TaskAttemptSchema = z.object({
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  status: z.string(),
+  summary: z.string().optional(),
+  feedback: z.string().optional(),
+});
+export type TaskAttempt = z.infer<typeof TaskAttemptSchema>;
+
 export const IdeaRunSchema = z.object({
+  attempts: z.array(TaskAttemptSchema).optional(),
   scheduledAt: z.string(),
   startedAt: z.string(),
   finishedAt: z.string().optional(),
@@ -100,6 +110,15 @@ export const IdeaRunSchema = z.object({
 export type IdeaRun = z.infer<typeof IdeaRunSchema>;
 
 export const IdeaPlanSchema = z.object({
+  cron: z.string().optional(),
+  intervalMinutes: z.number().optional(),
+  check: z.string().optional(),
+  verifyPrompt: z.string().optional(),
+  attempts: z.number().optional(),
+  timeoutMinutes: z.number().optional(),
+  model: z.string().optional(),
+  modeId: z.string().optional(),
+  thinking: z.string().optional(),
   cwd: z.string(),
   provider: z.string(),
   reserve: z.number(),
@@ -144,7 +163,23 @@ export const IdeasRequestSchema = z.object({
 });
 export type IdeasRequest = z.infer<typeof IdeasRequestSchema>;
 
+export const TaskSummarySchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  title: z.string(),
+  status: z.string(),
+  provider: z.string(),
+  cwd: z.string(),
+  nextAt: z.string().optional(),
+  lastAt: z.string().optional(),
+  lastStatus: z.string().optional(),
+  detail: z.string().optional(),
+  summary: z.string().optional(),
+});
+export type TaskSummary = z.infer<typeof TaskSummarySchema>;
+
 export const IdeasResponsePayloadSchema = z.object({
+  tasks: z.array(TaskSummarySchema).optional(),
   requestId: z.string(),
   ideas: z.array(IdeaSchema),
   error: z.string().nullable(),

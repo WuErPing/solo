@@ -910,6 +910,8 @@ function RootStack() {
       <Stack.Screen name="h/[serverId]/dashboard" />
       <Stack.Screen name="h/[serverId]/tmux-dashboard" />
       <Stack.Screen name="ideas" />
+      <Stack.Screen name="tasks" />
+      <Stack.Screen name="h/[serverId]/tasks" />
       <Stack.Screen name="schedules" />
       <Stack.Screen name="usage" />
       <Stack.Screen name="tmux-dashboard" />

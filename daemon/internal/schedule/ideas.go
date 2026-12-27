@@ -1,18 +1,19 @@
 package schedule
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 	"github.com/google/uuid"
 )
@@ -20,17 +21,21 @@ import (
 // Ideas owns a host's inbox and queue. Published records are immutable. Writes
 // replace the whole record only after the durable snapshot has been committed.
 type Ideas struct {
-	mu      sync.Mutex
-	worker  sync.Mutex
-	pending *protocol.Idea // finished but awaiting durable storage, guarded by mu
-	path    string
-	now     func() time.Time
-	records map[string]protocol.Idea
-	loadErr error
+	projects      *automation.Projects
+	wake          chan struct{}
+	cancel        context.CancelFunc
+	stopRequested bool
+	mu            sync.Mutex
+	worker        sync.Mutex
+	pending       *protocol.Idea // finished but awaiting durable storage, guarded by mu
+	path          string
+	now           func() time.Time
+	records       map[string]protocol.Idea
+	loadErr       error
 }
 
 func newIdeas(path string, now func() time.Time) *Ideas {
-	s := &Ideas{path: path, now: now, records: map[string]protocol.Idea{}}
+	s := &Ideas{wake: make(chan struct{}, 1), projects: &automation.Projects{}, path: path, now: now, records: map[string]protocol.Idea{}}
 	if path != "" {
 		s.loadErr = s.load()
 	}
@@ -65,6 +70,11 @@ func (s *Ideas) load() error {
 		}
 		// The provider may already have accepted the turn. Never replay that slot.
 		i.Runs[0].Status = "interrupted"
+		attempts := i.Runs[0].Attempts
+		if n := len(attempts); n > 0 && attempts[n-1].FinishedAt == "" {
+			attempts[n-1].Status = "interrupted"
+			attempts[n-1].FinishedAt = stamp(now)
+		}
 		i.Runs[0].Error = "Host restarted during execution. Check the project before scheduling again."
 		i.Runs[0].Summary = i.Runs[0].Error
 		i.Runs[0].FinishedAt = stamp(now)
@@ -81,30 +91,7 @@ func (s *Ideas) load() error {
 }
 
 func (s *Ideas) persist(records map[string]protocol.Idea) error {
-	if s.path == "" {
-		return nil
-	}
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".ideas-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(records)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), s.path)
+	return automation.Save(s.path, records)
 }
 
 func (s *Ideas) putLocked(i protocol.Idea, remove bool) error {
@@ -133,9 +120,17 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	if s.loadErr != nil {
 		return nil, fmt.Errorf("load ideas: %w", s.loadErr)
 	}
+	// The worker may have finished while storage was unavailable. A late
+	// stop must never leave a cancellation flag for the next run.
+	if req.Action == "stop" && s.pending != nil {
+		return nil, errors.New("task already finished. Waiting to save the result")
+	}
 	// A client may lose the response after the draft is committed.
 	existing, found := s.records[req.ID]
 	retry := req.Action == "create" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == req.Prompt
+	if req.Action == "enqueue" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == req.Prompt && existing.Task != nil && req.Plan != nil && existing.Task.Plan == *req.Plan {
+		retry = true
+	}
 	if req.Action != "list" && !retry {
 		i, err := s.change(req)
 		if err != nil {
@@ -143,6 +138,18 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 		}
 		if err := s.putLocked(i, req.Action == "delete"); err != nil {
 			return nil, err
+		}
+		if req.Action == "stop" {
+			s.stopRequested = true
+			if s.cancel != nil {
+				s.cancel()
+			}
+		}
+		if due(i.Task, s.now()) {
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
 		}
 	}
 	result := make([]protocol.Idea, 0, len(s.records))
@@ -172,7 +179,7 @@ func isScheduled(t *protocol.IdeaTask) bool {
 func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 	now := s.now()
 	i, ok := s.records[req.ID]
-	if req.Action == "create" {
+	if req.Action == "create" || req.Action == "enqueue" {
 		id := req.ID
 		if id == "" {
 			id = uuid.NewString()
@@ -185,16 +192,22 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 		return i, errors.New("idea changed or was removed. Refresh and try again")
 	}
 	if i.Task != nil && i.Task.Status == "running" {
+		if req.Action == "stop" {
+			t := *i.Task
+			t.Reason = "Stopping…"
+			i.Task = &t
+			return i, nil
+		}
 		return i, errors.New("wait for the running task to finish")
 	}
-	if isScheduled(i.Task) && req.Action != "edit" {
+	if isScheduled(i.Task) && req.Action != "edit" && req.Action != "plan" {
 		task := *i.Task
 		i.Task = &task
 		err := changeScheduled(&i, req.Action)
 		return i, err
 	}
 	switch req.Action {
-	case "create", "edit":
+	case "create", "edit", "enqueue":
 		i.Title = strings.TrimSpace(req.Title)
 		i.Prompt = req.Prompt
 		if i.Title == "" || utf8.RuneCountInString(i.Title) > 120 {
@@ -203,8 +216,11 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 		if strings.TrimSpace(i.Prompt) == "" || utf8.RuneCountInString(i.Prompt) > 8000 {
 			return i, errors.New("enter instructions up to 8000 characters")
 		}
-	case "delete":
-	case "schedule":
+		if req.Action != "enqueue" {
+			return i, nil
+		}
+		fallthrough
+	case "schedule", "plan":
 		if req.Plan == nil {
 			return i, errors.New("schedule details required")
 		}
@@ -216,7 +232,12 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 		if err != nil {
 			return i, err
 		}
-		i.Task = &protocol.IdeaTask{Plan: p, Status: "queued", NextAt: stamp(at)}
+		status := "queued"
+		if i.Task != nil && i.Task.Status == "paused" {
+			status = "paused"
+		}
+		i.Task = &protocol.IdeaTask{Plan: p, Status: status, NextAt: stamp(at)}
+	case "delete":
 	default:
 		return i, errors.New("invalid idea action")
 	}

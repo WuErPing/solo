@@ -18,11 +18,11 @@
 ## 首页与主机
 
 - 已配对的 Android 和 Web 从根路径进入 **Home**。即使主机离线，也可以查看已保存的主机和连接状态。首次使用仍显示配对引导，直接打开的页面链接保留原目标。
-- **Continue** 在上次工作区仍可用时显示。**Inbox、Usage、Schedules** 汇总多台主机。多台主机在线时，从全局 **Schedules** 点 **New** 会先选择目标主机。从单台主机卡片可进入 **Projects、Recent、Tmux、Loops**，点主机名称打开连接设置。离线的主机可以直接点 **Retry** 重连。
+- **Continue** 在上次工作区仍可用时显示。**Inbox、Usage、Tasks** 汇总多台主机。多台主机在线时，从全局 **Tasks** 点 **New** 会先选择目标主机。从单台主机卡片可进入 **Projects、Recent、Tmux**，点主机名称打开连接设置。离线的主机可以直接点 **Retry** 重连。
 - **主机重连**。连接中断后立即重试，前 3 秒静默恢复，之后显示「正在重连」。断线满 15 秒且至少 3 轮探测失败后，页面才提示离线。同一轮的直连和 Relay 都失败只计一次。后台会继续重试，回到前台、切换网络或点 **Retry** 会立即重新探测。断线期间可继续编辑已打开的 Idea，重连后再保存。
 - **Projects** 和左上角侧栏显示同一台主机的完整项目列表，项目总数和排列顺序一致。一个项目有多个工作区时，展开即可选择工作区，两处共享折叠状态。**Continue** 可直接回到上次的工作区，对应项目仍在完整列表里。
-- 单台主机的 **Projects、Inbox、Recent、Tmux、Schedules、Loops、Usage** 和工作区共用左上角菜单。手机上点菜单展开侧栏，点同一位置的 **Close menu** 或按 Android 返回键收起，当前页面保持不变。桌面端用侧栏图标展开或折叠侧栏。
-- 跨主机汇总页、详情页和新建工作区的左上角箭头返回上一页。直接打开日程或循环详情时，若没有浏览历史，箭头会回到对应列表。紧凑布局的项目设置详情也遵循这条规则。
+- 单台主机的 **Projects、Inbox、Recent、Tmux、Usage** 和工作区共用左上角菜单。手机上点菜单展开侧栏，点同一位置的 **Close menu** 或按 Android 返回键收起，当前页面保持不变。桌面端用侧栏图标展开或折叠侧栏。
+- 跨主机汇总页、详情页和新建工作区的左上角箭头返回上一页。没有浏览历史时，日程详情返回当前主机的 Tasks，循环详情返回原模板列表。紧凑布局的项目设置详情也遵循这条规则。
 - 在工作台底栏、侧栏或详情页顶栏点 **Home** 返回首页。桌面客户端保留启动时恢复上次页面的行为。
 - 主机连接后自动同步并保存 hostname。手动设置的别名在重连时保留。尚未提供名称的旧主机暂时显示为 **Host 1** 等，路由和配对仍使用原有 ID。
 
@@ -125,9 +125,15 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **跨端审批**。通知携带的主机、代理和请求标识用于定位审批卡片。主机离线时可选 **Retry** 或 **Go to Inbox**。缺少主机标识或主机已移除时回到全局 Inbox。较宽的授权选项收在 **More options · broader permissions** 下。
 - **审批结果**。客户端等待主机确认。若未确认，先重连并点 **Check status**。请求已处理或过期时不再提供审批按钮。详见[推送与审批流程](../architecture/push-notifications.md)。
 
-### 5. 调度系统 (Schedule)
+### 5. 任务与调度
 
-#### 5.1 核心功能
+**Ideas** 存放指令，**Tasks** 管理执行。首页显示各主机正在执行、等待额度和排队的任务总数。侧栏打开当前主机的 Tasks，可切回所有主机。列表按状态、主机或关键词筛选。打开条目后可查看执行详情。
+
+**Tasks → New** 支持立即、单次、周期、Cron 和分钟间隔。新任务按表单保存的时区执行。可选 **Verify & retry**，用命令或新 Agent 会话验收，设置总尝试次数和超时。只有明确未通过才进入下一次修复。运行记录展示每次尝试的结果及反馈。详见 [Ideas 与 Tasks](ideas.md)。
+
+Tasks 保留旧日程与循环模板的原始 ID 和历史。下文 5.1 至 5.5 描述原有日程和自然语言助手使用的规则。
+
+#### 5.1 原有日程
 - **Cron 调度**：标准 cron 表达式支持
 - **固定间隔调度**：毫秒级间隔配置
 - **时区感知**：用户本地时区输入，UTC 存储，本地时间显示
@@ -154,7 +160,7 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **describeCron**：生成友好调度描述文本
 
 #### 5.5 日程助手 (Schedule Assistant)
-- **自然语言创建/编辑**：对话面板中用一句话创建、编辑、暂停、恢复、删除日程（"Ask AI" 入口位于日程列表/仪表盘，"Edit with AI" 位于日程详情页）
+- **自然语言创建/编辑**：对话面板中用一句话创建、编辑、暂停、恢复、删除日程。从 **Tasks → Describe schedule** 打开助手，也可以从旧日程的编辑窗口进入。
 - **确认卡片 (Confirm Cards)**：LLM 只产出提案（proposal），所有变更经结构化卡片确认后才走现有 `schedule/create|update|pause|resume|delete` RPC；update 卡片显示字段级 diff
 - **主机默认 LLM 提供商**：解析使用主机 Settings → General → LLM Providers 中的默认提供商（第一个启用的提供商 + 其 `isDefault` 模型）；设置表单现可编辑 models 列表（逗号分隔 ID）
 - **澄清循环 (Clarify Loop)**：名称歧义或信息不足时返回澄清问题与候选列表，绝不猜测
@@ -163,7 +169,9 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 - **安全不变式**：daemon 解析路径不触碰日程存储；执行路径（Target Agent）完全不变
 - **E2E 覆盖**：Playwright + stub LLM endpoint 5 个用例（无提供商引导卡、创建+确认含 UTC 转换、更新 diff、歧义澄清、编辑模态框内 Ask AI 更新）
 
-#### 5.6 循环任务 (Loops)
+#### 5.6 旧循环任务 (Loops)
+
+从 **Tasks** 打开已有模板。原有深链接和 CLI 保留创建能力。
 
 - **创建**。填写提示词，选择工作目录，设置迭代上限和可选的验证命令。**Run summary** 汇总主机、目录、代理与权限。支持的模式中优先使用 `default` 或 `auto`，其余情况需明确选择。无可选模式时需勾选确认，允许主机选择自主程度最高的模式。
 - **草稿**。按主机在内存中保留未完成的 Loop 表单，切换窄屏和桌面布局时保留提示词、工作目录、验证命令等字段。授权选择不写入草稿。创建成功或明确取消后清除。
@@ -171,7 +179,7 @@ Planned providers: Cursor-Agent (Print mode), Generic ACP, ACP Agent
 
 #### 5.7 Idea 管理与任务队列
 
-从首页或侧栏的 **Ideas** 进入主机收集箱，也可从 **Schedules → Idea task queue** 查看排期。选择主机后新建、编辑、搜索或删除 Idea。保存后点 **Schedule** 再确认项目、启动时段、周期、提供商与额度门槛。已排期的 Idea 可点 **Edit** 修改标题和指令，原排期、暂停状态及运行记录都保留。任务由主机执行，手机断开后仍可运行。详见 [操作说明与异常处理](ideas.md)。
+从首页或侧栏的 **Ideas** 进入主机收集箱，也可从 **Tasks** 查看排期。选择主机后新建、编辑、搜索或删除 Idea。保存后点 **Schedule** 再确认项目、启动时段、周期、提供商与额度门槛。已排期的 Idea 可点 **Edit** 修改标题和指令，原排期、暂停状态及运行记录都保留。任务由主机执行，手机断开后仍可运行。详见 [操作说明与异常处理](ideas.md)。
 
 ### 6. Relay 中继系统
 
@@ -366,8 +374,9 @@ app/
 ├── tmux-dashboard.tsx       # Tmux Dashboard
 ├── tmux-pane.tsx            # Tmux Pane (全屏, native 渲染)
 ├── tmux-pane-xterm.tsx      # Tmux Pane (全屏, xterm 渲染)
-├── ideas.tsx                # Idea 收集箱和主机任务队列
-├── schedules.tsx            # Schedule Dashboard 入口
+├── ideas.tsx                # 主机 Idea 收集箱
+├── tasks.tsx                # 跨主机任务总览
+├── schedules.tsx            # 旧链接跳转到 Tasks
 ├── usage.tsx                # 用量/配额仪表板入口
 ├── pair-scan.tsx            # QR 码配对
 ├── welcome.tsx              # 欢迎页
@@ -384,7 +393,8 @@ app/
     ├── workspace/[workspaceId]/  # Workspace 主页 (_layout.tsx / index.tsx)
     ├── agent/[agentId].tsx       # Agent 详情
     ├── sessions.tsx              # 会话列表
-    ├── schedules.tsx             # 主机调度任务列表
+    ├── tasks.tsx                 # 当前主机的任务总览
+    ├── schedules.tsx             # 原有日程列表
     ├── schedules/create.tsx      # 主机调度创建入口
     ├── schedules/[scheduleId].tsx # 调度详情
     ├── loops.tsx                 # Loop 列表
@@ -454,7 +464,8 @@ Button, Dropdown Menu, Combobox, Tooltip, Shortcut, Segmented Control, Context M
 | useTmuxPaneInput | 发送前核对窗格，处理发送回执和结果未知状态 |
 | useTmuxNewSession | 创建新 tmux 会话 |
 | useTmuxStatusLines | 聚合多主机状态栏 |
-| useSchedule* | 调度任务查询/创建/编辑 hooks |
+| useTasks / useIdeas | 跨主机摘要与 Idea 编辑、排期、历史 |
+| useSchedule* | 原有日程查询、创建、编辑 |
 | useSettings | App 设置 |
 
 #### Stores (Zustand)

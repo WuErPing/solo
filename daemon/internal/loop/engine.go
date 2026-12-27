@@ -2,17 +2,15 @@
 package loop
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -39,6 +37,7 @@ type agentManager interface {
 
 // Engine executes loop records.
 type Engine struct {
+	Projects      *automation.Projects
 	store         *Store
 	agentMgr      agentManager
 	logger        *slog.Logger
@@ -100,6 +99,10 @@ func (e *Engine) resumeAll() {
 		e.logger.Info("resuming loops after restart", "count", len(running))
 	}
 	for _, rec := range running {
+		if len(rec.Iterations) > 0 {
+			e.finish(rec.ID, StatusFailed, "Interrupted during execution. Review project changes before retrying.")
+			continue
+		}
 		e.Run(rec.ID)
 	}
 }
@@ -126,6 +129,12 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 		return
 	}
 
+	release, err := e.Projects.Wait(ctx, record.Cwd)
+	if err != nil {
+		e.finish(id, StatusStopped, "stopped before execution")
+		return
+	}
+	defer release()
 	maxIterations := 10
 	if record.MaxIterations != nil {
 		maxIterations = *record.MaxIterations
@@ -171,7 +180,8 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 		}
 
 		if err := e.store.AppendIteration(id, iter); err != nil {
-			e.logger.Error("failed to append iteration", "loopId", id, "iteration", iterIndex, "error", err)
+			e.finish(id, StatusFailed, "failed to record iteration")
+			return
 		}
 
 		e.log(id, iterIndex, "loop", "info", fmt.Sprintf("Starting iteration %d", iterIndex))
@@ -196,7 +206,30 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 			return
 		}
 
-		passed, reason := e.runVerifier(ctx, record, &iter, workerOutput)
+		// Worker failures can leave partial side effects. Never hide a failed
+		// invocation behind a passing check or replay it as a failed test.
+		if workerErr != "" || outcome == nil || *outcome != "completed" {
+			if workerErr == "" {
+				workerErr = "worker did not complete"
+			}
+			iter.Status = string(StatusFailed)
+			_ = e.store.UpdateIteration(id, iter)
+			e.finish(id, StatusFailed, workerErr)
+			return
+		}
+		passed, reason, verifyErr := e.runVerifier(ctx, record, &iter, workerOutput)
+		if ctx.Err() != nil {
+			iter.Status = string(StatusStopped)
+			_ = e.store.UpdateIteration(id, iter)
+			e.finish(id, StatusStopped, "stopped by user")
+			return
+		}
+		if verifyErr != nil {
+			iter.Status = string(StatusFailed)
+			_ = e.store.UpdateIteration(id, iter)
+			e.finish(id, StatusFailed, verifyErr.Error())
+			return
+		}
 		e.log(id, iterIndex, "verifier", "info", fmt.Sprintf("Verifier result: passed=%v reason=%s", passed, reason))
 
 		if err := e.store.UpdateIteration(id, iter); err != nil {
@@ -333,17 +366,17 @@ func (e *Engine) waitForAgent(ctx context.Context, agentID string) (protocol.Age
 	}
 }
 
-func (e *Engine) runVerifier(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, workerOutput string) (bool, string) {
+func (e *Engine) runVerifier(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, workerOutput string) (bool, string, error) {
 	if len(record.VerifyChecks) > 0 {
 		return e.runVerifyChecks(ctx, record, iter)
 	}
 	if record.VerifyPrompt != nil && *record.VerifyPrompt != "" {
 		return e.runVerifyPrompt(ctx, record, iter, workerOutput)
 	}
-	return true, "no verification configured"
+	return true, "no verification configured", nil
 }
 
-func (e *Engine) runVerifyChecks(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord) (bool, string) {
+func (e *Engine) runVerifyChecks(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord) (bool, string, error) {
 	allPassed := true
 	results := make([]protocol.LoopVerifyCheckResult, 0, len(record.VerifyChecks))
 
@@ -366,16 +399,20 @@ func (e *Engine) runVerifyChecks(ctx context.Context, record *protocol.LoopRecor
 			StartedAt:   startedAt,
 			CompletedAt: completedAt,
 		})
+		if exitCode < 0 {
+			iter.VerifyChecks = results
+			return false, "", fmt.Errorf("verification interrupted: %w", err)
+		}
 	}
 
 	iter.VerifyChecks = results
 	if allPassed {
-		return true, "all checks passed"
+		return true, "all checks passed", nil
 	}
-	return false, "one or more checks failed"
+	return false, "one or more checks failed", nil
 }
 
-func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, workerOutput string) (bool, string) {
+func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, workerOutput string) (bool, string, error) {
 	config := agent.LoopRecordToVerifierConfig(*record)
 
 	ag, err := e.agentMgr.CreateAgent(ctx, &config, map[string]string{"source": "loop-verifier"})
@@ -385,7 +422,7 @@ func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecor
 			Reason:    fmt.Sprintf("create verifier agent: %s", err.Error()),
 			StartedAt: nowISO(),
 		}
-		return false, iter.VerifyPrompt.Reason
+		return false, "", fmt.Errorf("create verifier agent: %w", err)
 	}
 	agentID := ag.ID
 	defer func() {
@@ -409,17 +446,22 @@ func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecor
 			StartedAt:   startedAt,
 			CompletedAt: nowISO(),
 		}
-		return false, iter.VerifyPrompt.Reason
+		return false, "", fmt.Errorf("send verifier message: %w", err)
 	}
 
-	_, _ = e.waitForAgent(ctx, agentID)
+	if status, err := e.waitForAgent(ctx, agentID); err != nil || status != protocol.AgentIdle {
+		return false, "", fmt.Errorf("verifier did not complete")
+	}
 
 	var verifierText string
 	if ag := e.agentMgr.GetAgent(agentID); ag != nil {
 		verifierText = ag.GetFinalText()
 	}
 
-	passed, reason := parseVerifyResult(verifierText)
+	passed, reason, err := parseVerifyResult(verifierText)
+	if err != nil {
+		reason = err.Error()
+	}
 	iter.VerifyPrompt = &protocol.LoopVerifyPromptResult{
 		Passed:          passed,
 		Reason:          reason,
@@ -427,7 +469,7 @@ func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecor
 		StartedAt:       startedAt,
 		CompletedAt:     nowISO(),
 	}
-	return passed, reason
+	return passed, reason, err
 }
 
 func (e *Engine) log(id string, iteration int, source, level, text string) {
@@ -456,31 +498,7 @@ func (e *Engine) finish(id string, status Status, reason string) {
 
 // runShellCheck runs a shell command, bounded by the given timeout.
 func runShellCheck(ctx context.Context, cwd, command string, timeout time.Duration) (exitCode int, stdout, stderr string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "bash", "-c", command)
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
-
-	runErr := cmd.Run()
-	stdout = outBuf.String()
-	stderr = errBuf.String()
-
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			exitCode = exitErr.ExitCode()
-		} else {
-			exitCode = -1
-		}
-		return exitCode, stdout, stderr, runErr
-	}
-	return 0, stdout, stderr, nil
+	return automation.Check(ctx, cwd, command, timeout)
 }
 
 // buildWorkerPrompt augments the loop's base prompt with feedback from the
@@ -554,10 +572,10 @@ func truncateTail(s string, maxRunes int) string {
 
 // parseVerifyResult extracts the pass/fail outcome from a verifier agent's
 // text response. It tolerates markdown code fences and surrounding prose.
-func parseVerifyResult(text string) (bool, string) {
+func parseVerifyResult(text string) (bool, string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return false, "verifier produced no output"
+		return false, "", fmt.Errorf("verifier produced no output")
 	}
 	if idx := strings.Index(text, "{"); idx >= 0 {
 		text = text[idx:]
@@ -565,9 +583,9 @@ func parseVerifyResult(text string) (bool, string) {
 	if idx := strings.LastIndex(text, "}"); idx >= 0 {
 		text = text[:idx+1]
 	}
-	var vr VerifyResult
-	if err := json.Unmarshal([]byte(text), &vr); err != nil {
-		return false, fmt.Sprintf("verifier output not valid JSON: %s", truncateTail(text, 200))
+	passed, reason, err := automation.Verdict(text)
+	if err != nil {
+		return false, "", fmt.Errorf("verifier output not valid JSON with a boolean passed field: %s", truncateTail(text, 200))
 	}
-	return vr.Passed, vr.Reason
+	return passed, reason, nil
 }

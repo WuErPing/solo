@@ -14,7 +14,12 @@ const { inspectResult } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
+vi.mock("./schedules-screen", () => ({ ScheduleActions: () => null }));
+vi.mock("@/components/schedule-edit-modal", () => ({ ScheduleEditModal: () => null }));
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostRuntimeIsConnected: () => true,
+  useHostAvailability: () => "online",
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -135,7 +140,7 @@ vi.mock("@/components/schedule-assistant/schedule-assistant-panel", () => ({
 }));
 
 vi.mock("@/utils/host-routes", () => ({
-  buildHostSchedulesRoute: (serverId: string) => `/h/${serverId}/schedules`,
+  buildHostTasksRoute: (serverId: string) => `/h/${serverId}/tasks`,
 }));
 
 vi.mock("@/utils/cron-timezone", () => ({
@@ -235,7 +240,7 @@ describe("ScheduleDetailScreen", () => {
     expect(router.replace).not.toHaveBeenCalled();
     vi.mocked(router.canGoBack).mockReturnValueOnce(false);
     act(() => back.click());
-    expect(router.replace).toHaveBeenCalledWith("/h/server-1/schedules");
+    expect(router.replace).toHaveBeenCalledWith("/h/server-1/tasks");
   });
 
   it("shows loading spinner during initial load", () => {

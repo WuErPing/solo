@@ -119,6 +119,27 @@ test.describe("schedule management", () => {
     }
   });
 
+  test("opens and pauses a legacy schedule from Tasks without copying it", async ({ page }) => {
+    const serverId = getRequiredEnv("E2E_SERVER_ID");
+    const schedule = await createScheduleViaApi(`e2e-overview-${Date.now()}`, "echo legacy");
+    try {
+      await swallowMetroHmr(page);
+      await page.goto(`/h/${serverId}/tasks`);
+      const row = page.getByTestId("task-row").filter({ hasText: schedule.name });
+      await expect(row).toHaveCount(1);
+      await row.click();
+      await expect(page.getByTestId(`schedule-edit-${schedule.id}`)).toBeVisible();
+      await page.getByText("Pause", { exact: true }).click();
+      await expect(page.getByText("Resume", { exact: true })).toBeVisible();
+      await page.goto("/schedules");
+      await expect(page).toHaveURL(/\/tasks$/);
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText(/paused/i);
+    } finally {
+      await deleteScheduleViaApi(schedule.id);
+    }
+  });
+
   test("edits a schedule and reflects the change in the list", async ({ page }) => {
     test.setTimeout(120_000);
 

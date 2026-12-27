@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { describeRun, newPlan, planError, orderedIdeas, type Idea } from "./idea-model";
+import { describeRun, newPlan, planError, filterIdeas, type Idea } from "./idea-model";
 
 it("defaults to tomorrow in the selected time zone across year boundaries", () => {
   const p = newPlan("Asia/Shanghai", new Date("2026-12-30T23:00:00Z"));
@@ -19,7 +19,7 @@ it("allows overnight windows and flags malformed dates or times", () => {
     expect(planError({ ...p, ...bad })).toBeTruthy();
   }
 });
-it("prioritizes running then pending tasks, preserves the inbox and filters by prompt", () => {
+it("preserves inbox order when filtering by prompt", () => {
   const record = (id: string, status?: string, nextAt?: string): Idea => ({
     id,
     version: 1,
@@ -37,18 +37,14 @@ it("prioritizes running then pending tasks, preserves the inbox and filters by p
     record("now", "running"),
     record("early", "queued", "2027-01-01"),
   ];
-  expect(orderedIdeas(all, true, "PARSER").map((i) => i.id)).toEqual([
-    "now",
-    "early",
-    "later",
-    "paused",
-  ]);
-  expect(orderedIdeas(all, false, "")[0].id).toBe("draft");
+  expect(filterIdeas(all, "PARSER")).toEqual(all);
+  expect(filterIdeas(all, "LATER").map((i) => i.id)).toEqual(["later"]);
+  expect(filterIdeas(all, "")[0].id).toBe("draft");
 });
 
 it("never reads long prompts when there is no search term", () => {
   const item = { id: "1", get prompt() { throw new Error("read prompt"); } } as unknown as Idea;
-  expect(orderedIdeas([item], false, "   ")[0]).toBe(item);
+  expect(filterIdeas([item], "   ")[0]).toBe(item);
 });
 
 const run = {
@@ -68,4 +64,13 @@ it("handles old, running, interrupted and failed runs without implying success",
   expect(describeRun({ ...run, status: "interrupted" }).summary).toMatch(/interrupted/i);
   expect(describeRun({ ...run, status: "failed", error: "Login failed", output: "progress" }).summary).toBe("Login failed");
   expect(describeRun({ ...run, finishedAt: "invalid" }).duration).toBeFalsy();
+});
+
+it("rejects unsafe retries, empty intervals and empty cron expressions", () => {
+  const p = { ...newPlan(), cwd: "/tmp", repeat: "now", date: "" };
+  expect(planError(p)).toBeNull();
+  expect(planError({ ...p, attempts: 3 })).toBeTruthy();
+  expect(planError({ ...p, check: "make ci", attempts: 3 })).toBeNull();
+  expect(planError({ ...p, repeat: "interval", intervalMinutes: 0 })).toBeTruthy();
+  expect(planError({ ...p, repeat: "cron", cron: " " })).toBeTruthy();
 });

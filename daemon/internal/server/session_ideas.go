@@ -11,6 +11,16 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 	payload := protocol.IdeasResponsePayload{RequestID: m.RequestID, Ideas: []protocol.Idea{}}
 	if s.scheduleStore == nil {
 		payload.Error = strPtr("Ideas are unavailable on this host")
+	} else if m.Action == "overview" {
+		var templates []protocol.LoopTemplateSummary
+		if s.loopStore != nil {
+			templates = s.loopStore.ListTemplates()
+		}
+		tasks, err := s.scheduleStore.Overview(templates)
+		payload.Tasks = tasks
+		if err != nil {
+			payload.Error = strPtr(err.Error())
+		}
 	} else if ideas, err := s.scheduleStore.Ideas.Apply(*m); err != nil {
 		payload.Error = strPtr(err.Error())
 	} else {

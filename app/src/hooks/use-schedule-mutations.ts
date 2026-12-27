@@ -36,6 +36,7 @@ export function useScheduleMutations({ serverId }: ScheduleMutationsInput): Sche
 
   async function refreshSchedule(id: string) {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["tasks", serverId] }),
       queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) }),
       queryClient.invalidateQueries({ queryKey: scheduleInspectQueryKey(serverId, id) }),
     ]);

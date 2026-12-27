@@ -53,8 +53,15 @@ func (st *Store) recordRun(scheduleID string, slot *string, result RunResult) (*
 		Error:        result.Error,
 	}
 
-	s.Runs = append(s.Runs, run)
-	s.LastRunAt = &nowStr
+	if running(s) {
+		n := len(s.Runs) - 1
+		run.ID = s.Runs[n].ID
+		run.StartedAt = s.Runs[n].StartedAt
+		s.Runs[n] = run
+	} else {
+		s.Runs = append(s.Runs, run)
+	}
+	s.LastRunAt = &run.StartedAt
 	s.UpdatedAt = nowStr
 
 	// A plan edited while running already has its own next slot.

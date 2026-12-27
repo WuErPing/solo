@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -58,6 +59,9 @@ func NewStore(opts ...StoreOption) *Store {
 	return s
 }
 
+// Projects coordinates admission with existing loop clients on the same host.
+func (s *Store) Projects() *automation.Projects { return s.Ideas.projects }
+
 func generateID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -77,37 +81,10 @@ func computeNextRun(cadence protocol.ScheduleCadence) *string {
 	return &s
 }
 
-// saveLocked persists the in-memory schedules to disk.
-// Caller must hold st.mu (read or write lock is sufficient for the map copy,
-// but a write lock is required when the caller has just mutated st.schedules).
+// Caller holds the store lock. Keep the original file and IDs available
+// to older clients while using the same durable writer as the task queue.
 func (st *Store) saveLocked() error {
-	if st.dataPath == "" {
-		return nil
-	}
-
-	dir := filepath.Dir(st.dataPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
-	}
-
-	data := make(map[string]*protocol.StoredSchedule, len(st.schedules))
-	for k, v := range st.schedules {
-		data[k] = v
-	}
-
-	b, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal schedules: %w", err)
-	}
-
-	tmp := st.dataPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0644); err != nil {
-		return fmt.Errorf("write schedules file: %w", err)
-	}
-	if err := os.Rename(tmp, st.dataPath); err != nil {
-		return fmt.Errorf("rename schedules file: %w", err)
-	}
-	return nil
+	return automation.Save(st.dataPath, st.schedules)
 }
 
 func (st *Store) load() error {
@@ -128,6 +105,14 @@ func (st *Store) load() error {
 		return fmt.Errorf("unmarshal schedules: %w", err)
 	}
 
+	if data == nil {
+		return fmt.Errorf("invalid schedule snapshot")
+	}
+	for id, job := range data {
+		if job == nil || job.ID != id {
+			return fmt.Errorf("invalid schedule record")
+		}
+	}
 	st.schedules = data
 	st.fixupNextRunAt()
 	return nil
@@ -138,6 +123,19 @@ func (st *Store) load() error {
 func (st *Store) fixupNextRunAt() {
 	dirty := false
 	for _, s := range st.schedules {
+		if n := len(s.Runs); n > 0 && s.Runs[n-1].Status == "running" {
+			now, reason := nowISO(), "Host restarted during execution. Review changes before running again."
+			last := &s.Runs[n-1]
+			last.Status = "failed"
+			last.Error = &reason
+			last.EndedAt = &now
+			s.LastRunAt = &last.StartedAt
+			if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
+				s.Status = "completed"
+				s.NextRunAt = nil
+			}
+			dirty = true
+		}
 		if s.Status != "active" {
 			continue
 		}

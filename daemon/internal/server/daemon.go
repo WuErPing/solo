@@ -176,6 +176,7 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 
 	// Create shared loop engine (single instance for all sessions)
 	loopEngine := loop.NewEngine(loopStore, agentMgr, logger)
+	loopEngine.Projects = scheduleStore.Projects()
 
 	// PlantUML renders on the daemon host; construction never fails and an
 	// unavailable renderer surfaces as an inline error in the preview.
@@ -316,16 +317,14 @@ func (d *Daemon) Start() error {
 	execCtx, execCancel := context.WithCancel(context.Background())
 	runner := newDaemonRunner(d.agentMgr, d.logger)
 	runner.ctx = execCtx
+	runner.runTurn = d.agentMgr.RunScheduledTurn
 	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
 	d.executorCancel = execCancel
 	d.scheduleExecutor.Start(execCtx)
-	ideaRunner := newDaemonRunner(d.agentMgr, d.logger)
-	ideaRunner.ctx = execCtx
-	ideaRunner.runTurn = d.agentMgr.RunScheduledTurn
-	d.scheduleExecutor.StartIdeas(execCtx, ideaRunner, d.ideaQuotas)
+	d.scheduleExecutor.StartIdeas(execCtx, runner, d.ideaQuotas)
 
 	// Start the loop engine at daemon level so loops survive session disconnects
-	// and resume after daemon restart.
+	// and only resume unstarted iterations after daemon restart.
 	loopCtx, loopCancel := context.WithCancel(context.Background())
 	d.loopCancel = loopCancel
 	d.loopEngine.Start(loopCtx)
@@ -753,7 +752,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
-				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil,
+				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},
 					Voice:     protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

@@ -477,8 +477,9 @@ export function buildDashboardRoute() {
   return "/dashboard" as const;
 }
 
-export function buildSchedulesRoute() {
-  return "/schedules" as const;
+export function buildHostTasksRoute(serverId: string) {
+  const base = buildHostRootRoute(serverId);
+  return base === "/" ? ("/" as const) : (`${base}/tasks` as const);
 }
 
 export function buildUsageRoute() {
@@ -531,6 +532,7 @@ export function mapPathnameToServer(pathname: string, nextServerId: string) {
   if (suffix.startsWith("sessions")) {
     return `${base}/sessions` as const;
   }
+  if (suffix.startsWith("tasks")) return buildHostTasksRoute(normalized);
   if (suffix.startsWith("schedules")) {
     return `${base}/schedules` as const;
   }

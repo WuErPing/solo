@@ -1,5 +1,5 @@
-import { SchedulesDashboardScreen } from "@/screens/schedules/schedules-dashboard-screen";
+import { Redirect } from "expo-router";
 
 export default function SchedulesPage() {
-  return <SchedulesDashboardScreen />;
+  return <Redirect href="/tasks" />;
 }

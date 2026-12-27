@@ -359,7 +359,7 @@ test.describe.serial("schedule assistant", () => {
       await expect(page.getByText("Log rotation").first()).toBeVisible({ timeout: 30_000 });
 
       // Open the edit modal for this schedule
-      await page.locator(`[data-action="edit-${scheduleId}"]`).click();
+      await page.getByTestId(`schedule-edit-${scheduleId}`).click();
       await expect(page.getByTestId("schedule-edit-modal")).toBeVisible({ timeout: 15_000 });
 
       // Click Ask AI — edit modal closes, assistant panel opens

@@ -5,7 +5,9 @@ import React from "react";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useAggregatedSchedules } from "./use-aggregated-schedules";
+import { useTasks } from "./use-tasks";
+vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => true }));
+vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => true }));
 
 const { mockStore } = vi.hoisted(() => {
   const clients: Record<string, { scheduleList: ReturnType<typeof vi.fn> }> = {};
@@ -40,7 +42,15 @@ const { mockStore } = vi.hoisted(() => {
       };
     }),
     getClient: vi.fn((serverId: string) => {
-      return clients[serverId] ?? null;
+      const c = clients[serverId];
+      return c
+        ? {
+            ...c,
+            getLastServerInfoMessage: () => ({ capabilities: { ideas: true } }),
+            loopTemplateList: async () => ({ templates: [] }),
+            schedules: { ideas: async () => ({ ideas: [] }) },
+          }
+        : null;
     }),
     _setHosts: (newHosts: typeof state.hosts) => {
       state.hosts = newHosts;
@@ -86,7 +96,7 @@ function renderAggregatedHook() {
   const queryClient = createQueryClient();
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
-  return renderHook(() => useAggregatedSchedules(), { wrapper });
+  return renderHook(() => useTasks(), { wrapper });
 }
 
 afterEach(() => {
@@ -94,7 +104,7 @@ afterEach(() => {
   mockStore._setClients({});
 });
 
-describe("useAggregatedSchedules", () => {
+describe("useTasks", () => {
   it("aggregates schedules from all connected hosts", async () => {
     mockStore._setHosts([
       { serverId: "host-1", label: "Host One", connectionStatus: "online" },
@@ -104,7 +114,22 @@ describe("useAggregatedSchedules", () => {
       "host-1": {
         scheduleList: vi.fn(async () => ({
           schedules: [
-            { id: "s1", name: "Daily", prompt: "p1", cadence: { type: "cron", expression: "0 9 * * *" }, target: { type: "agent", agentId: "a1" }, cwd: null, status: "active", createdAt: "", updatedAt: "", nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null },
+            {
+              id: "s1",
+              name: "Daily",
+              prompt: "p1",
+              cadence: { type: "cron", expression: "0 9 * * *" },
+              target: { type: "agent", agentId: "a1" },
+              cwd: null,
+              status: "active",
+              createdAt: "",
+              updatedAt: "",
+              nextRunAt: null,
+              lastRunAt: null,
+              pausedAt: null,
+              expiresAt: null,
+              maxRuns: null,
+            },
           ],
           error: null,
         })),
@@ -112,7 +137,22 @@ describe("useAggregatedSchedules", () => {
       "host-2": {
         scheduleList: vi.fn(async () => ({
           schedules: [
-            { id: "s2", name: "Weekly", prompt: "p2", cadence: { type: "cron", expression: "0 10 * * 1" }, target: { type: "agent", agentId: "a2" }, cwd: null, status: "paused", createdAt: "", updatedAt: "", nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null },
+            {
+              id: "s2",
+              name: "Weekly",
+              prompt: "p2",
+              cadence: { type: "cron", expression: "0 10 * * 1" },
+              target: { type: "agent", agentId: "a2" },
+              cwd: null,
+              status: "paused",
+              createdAt: "",
+              updatedAt: "",
+              nextRunAt: null,
+              lastRunAt: null,
+              pausedAt: null,
+              expiresAt: null,
+              maxRuns: null,
+            },
           ],
           error: null,
         })),
@@ -122,21 +162,22 @@ describe("useAggregatedSchedules", () => {
     const { result } = renderAggregatedHook();
 
     await waitFor(() => {
-      expect(result.current.schedules).toHaveLength(2);
+      expect(result.current.rows).toHaveLength(2);
     });
 
-    expect(result.current.schedules[0]).toMatchObject({
+    expect(result.current.rows[0]).toMatchObject({
       id: "s1",
       serverId: "host-1",
-      serverLabel: "Host One",
+      host: "Host One",
     });
-    expect(result.current.schedules[1]).toMatchObject({
+    expect(result.current.rows[1]).toMatchObject({
       id: "s2",
       serverId: "host-2",
-      serverLabel: "Host Two",
+      host: "Host Two",
     });
-    expect(result.current.isInitialLoad).toBe(false);
-    expect(result.current.error).toBeNull();
+    expect(result.current.count).toBe(1);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.issues).toHaveLength(0);
   });
 
   it("ignores offline hosts", async () => {
@@ -148,7 +189,22 @@ describe("useAggregatedSchedules", () => {
       "host-1": {
         scheduleList: vi.fn(async () => ({
           schedules: [
-            { id: "s1", name: "Daily", prompt: "p1", cadence: { type: "cron", expression: "0 9 * * *" }, target: { type: "agent", agentId: "a1" }, cwd: null, status: "active", createdAt: "", updatedAt: "", nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null },
+            {
+              id: "s1",
+              name: "Daily",
+              prompt: "p1",
+              cadence: { type: "cron", expression: "0 9 * * *" },
+              target: { type: "agent", agentId: "a1" },
+              cwd: null,
+              status: "active",
+              createdAt: "",
+              updatedAt: "",
+              nextRunAt: null,
+              lastRunAt: null,
+              pausedAt: null,
+              expiresAt: null,
+              maxRuns: null,
+            },
           ],
           error: null,
         })),
@@ -158,10 +214,10 @@ describe("useAggregatedSchedules", () => {
     const { result } = renderAggregatedHook();
 
     await waitFor(() => {
-      expect(result.current.schedules).toHaveLength(1);
+      expect(result.current.rows).toHaveLength(1);
     });
 
-    expect(result.current.schedules[0]?.serverId).toBe("host-1");
+    expect(result.current.rows[0]?.serverId).toBe("host-1");
   });
 
   it("updates when a host comes online", async () => {
@@ -170,13 +226,28 @@ describe("useAggregatedSchedules", () => {
 
     const { result } = renderAggregatedHook();
 
-    expect(result.current.schedules).toHaveLength(0);
+    expect(result.current.rows).toHaveLength(0);
 
     mockStore._setClients({
       "host-1": {
         scheduleList: vi.fn(async () => ({
           schedules: [
-            { id: "s1", name: "Daily", prompt: "p1", cadence: { type: "cron", expression: "0 9 * * *" }, target: { type: "agent", agentId: "a1" }, cwd: null, status: "active", createdAt: "", updatedAt: "", nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null },
+            {
+              id: "s1",
+              name: "Daily",
+              prompt: "p1",
+              cadence: { type: "cron", expression: "0 9 * * *" },
+              target: { type: "agent", agentId: "a1" },
+              cwd: null,
+              status: "active",
+              createdAt: "",
+              updatedAt: "",
+              nextRunAt: null,
+              lastRunAt: null,
+              pausedAt: null,
+              expiresAt: null,
+              maxRuns: null,
+            },
           ],
           error: null,
         })),
@@ -185,7 +256,7 @@ describe("useAggregatedSchedules", () => {
     mockStore._setHosts([{ serverId: "host-1", label: "Host One", connectionStatus: "online" }]);
 
     await waitFor(() => {
-      expect(result.current.schedules).toHaveLength(1);
+      expect(result.current.rows).toHaveLength(1);
     });
   });
 });

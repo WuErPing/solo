@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -652,30 +653,13 @@ func (s *Store) saveLocked() error {
 		return nil
 	}
 
-	dir := filepath.Dir(s.dataPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
-	}
-
 	data := make(map[string]*protocol.LoopRecord, len(s.records))
 	for k, v := range s.records {
 		record := s.truncateForStorage(v)
 		data[k] = record
 	}
 
-	b, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal loops: %w", err)
-	}
-
-	tmp := s.dataPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0644); err != nil {
-		return fmt.Errorf("write loops file: %w", err)
-	}
-	if err := os.Rename(tmp, s.dataPath); err != nil {
-		return fmt.Errorf("rename loops file: %w", err)
-	}
-	return nil
+	return automation.Save(s.dataPath, data)
 }
 
 // truncateForStorage creates a copy of the record with logs excluded (if logPath configured)

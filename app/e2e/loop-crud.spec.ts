@@ -5,12 +5,9 @@ test.describe("loop crud", () => {
   test("creates, updates, and deletes a loop end-to-end", async ({ page }) => {
     await gotoAppShell(page);
 
-    // Navigate to the Loops page via the sidebar.
-    const loopsSidebarButton = page.getByTestId("sidebar-loops").first();
-    await expect(loopsSidebarButton).toBeVisible({ timeout: 10000 });
-    await loopsSidebarButton.click();
-    await expect(page).toHaveURL(/\/h\/[^/]+\/loops/);
-
+    // Legacy deep links and the CLI keep their template management screens.
+    const host = new URL(page.url()).pathname.split("/")[2];
+    await page.goto(`/h/${host}/loops`);
     // Start creating a loop.
     await page.getByText("New Loop", { exact: true }).first().click();
     await expect(page).toHaveURL(/\/h\/[^/]+\/loops\/create/);
@@ -72,6 +69,14 @@ test.describe("loop crud", () => {
     await expect(page.getByText("Instances (2)", { exact: true }).first()).toBeVisible();
     await expect(page).toHaveURL(detailUrl);
     await expect(page.getByTestId("loop-detail-status").first()).toHaveText(/succeeded|failed|stopped/);
+
+    // Tasks keeps the existing template ID and both instances.
+    await page.goto("/tasks");
+    const row = page.getByTestId("task-row").filter({ hasText: renamedName });
+    await expect(row).toHaveCount(1);
+    await row.click();
+    await expect(page).toHaveURL(detailUrl);
+    await expect(page.getByText("Instances (2)", { exact: true }).first()).toBeVisible();
 
     // Delete the loop.
     await page.getByText("Delete", { exact: true }).first().click();

@@ -11,14 +11,9 @@ const destinations = [
     expectedText: "Recent sessions",
   },
   {
-    testId: "sidebar-loops",
-    urlPattern: /\/h\/[^/]+\/loops/,
-    expectedText: "Loops",
-  },
-  {
-    testId: "sidebar-schedules",
-    urlPattern: /\/h\/[^/]+\/schedules/,
-    expectedText: "Schedules",
+    testId: "sidebar-tasks",
+    urlPattern: /\/h\/[^/]+\/tasks/,
+    expectedText: "Tasks",
   },
   {
     testId: "sidebar-dashboard",
@@ -72,7 +67,7 @@ test("phone drawer aligns navigation labels and keeps the Tmux pin independent",
       ["sessions", "Recent sessions"],
       ["projects", "Projects"],
       ["tmux-dashboard", "Tmux"],
-      ["schedules", "Schedules"],
+      ["tasks", "Tasks"],
     ];
     const boxes = await Promise.all(
       rows.map(([id, label]) => item(id).getByText(label, { exact: true }).boundingBox()),

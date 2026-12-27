@@ -1,7 +1,12 @@
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostAvailability,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import type { IdeasAction } from "./idea-model";
 
 export function useIdeas(serverId: string, focused: boolean) {
@@ -9,7 +14,8 @@ export function useIdeas(serverId: string, focused: boolean) {
   const availability = useHostAvailability(serverId);
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
-  const supported = client?.getLastServerInfoMessage()?.capabilities?.ideas;
+  const caps = client?.getLastServerInfoMessage()?.capabilities;
+  const supported = caps?.ideas;
   const enabled = Boolean(connected && client && supported);
   const cache = useQueryClient();
   const queryKey = ["ideas", serverId];
@@ -27,7 +33,8 @@ export function useIdeas(serverId: string, focused: boolean) {
     refetchOnMount: "always",
     networkMode: "always",
     queryFn: () => request({ action: "list" }),
-    refetchInterval: () => (busy.current ? false : 20000),
+    refetchInterval: (queryState) =>
+      busy.current ? false : queryState.state.data?.some((i) => i.task?.status === "running") ? 3000 : 20000,
     retry: 1,
   });
   const mutation = useMutation({
@@ -36,6 +43,7 @@ export function useIdeas(serverId: string, focused: boolean) {
     retry: false,
     onSuccess: async (data) => {
       await cache.cancelQueries({ queryKey });
+      void cache.invalidateQueries({ queryKey: ["tasks", serverId] });
       cache.setQueryData(queryKey, data);
     },
     onError: () => {
@@ -56,9 +64,14 @@ export function useIdeas(serverId: string, focused: boolean) {
   }
   const offline = availability === "offline";
   const issue = connected
-    ? supported ? query.error?.message : "Update Solo on this host to use Ideas."
-    : offline ? "Host offline. Retrying automatically." : undefined;
+    ? supported
+      ? query.error?.message
+      : "Update Solo on this host to use Ideas."
+    : offline
+      ? "Host offline. Retrying automatically."
+      : undefined;
   return {
+    advanced: Boolean(caps?.tasks),
     items: query.data ?? [],
     loading: query.isLoading || (!connected && !offline && !query.data),
     reconnecting: availability === "reconnecting",
@@ -72,6 +85,7 @@ export function useIdeas(serverId: string, focused: boolean) {
     reset: () => {
       if (!busy.current) mutation.reset();
     },
-    refresh: () => connected ? query.refetch({ cancelRefetch: false }) : getHostRuntimeStore().retryConnection(serverId),
+    refresh: () =>
+      connected ? query.refetch({ cancelRefetch: false }) : getHostRuntimeStore().retryConnection(serverId),
   };
 }

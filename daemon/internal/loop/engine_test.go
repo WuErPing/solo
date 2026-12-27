@@ -83,7 +83,7 @@ func (m *fakeLoopAgentManager) GetAgent(agentID string) *agent.ManagedAgent {
 	if !ok {
 		return nil
 	}
-	ag := &agent.ManagedAgent{ID: agentID}
+	ag := &agent.ManagedAgent{ID: agentID, Lifecycle: protocol.AgentStatus(fa.status)}
 	ag.SetFinalText(fa.finalText)
 	return ag
 }
@@ -402,7 +402,13 @@ func TestParseVerifyResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			passed, reason := parseVerifyResult(tc.input)
+			passed, reason, err := parseVerifyResult(tc.input)
+			if (tc.name == "empty" || tc.name == "garbage") != (err != nil) {
+				t.Errorf("unexpected error: %v", err)
+			}
+			if err != nil {
+				reason = err.Error()
+			}
 			if passed != tc.wantPassed {
 				t.Errorf("passed = %v, want %v", passed, tc.wantPassed)
 			}
@@ -593,5 +599,36 @@ func TestEngineStopCancelsRunningLoops(t *testing.T) {
 	rec, _ = store.Get(record.ID)
 	if rec.Status != string(StatusStopped) {
 		t.Errorf("expected stopped after cancel, got %s", rec.Status)
+	}
+}
+
+func TestFailedWorkerNeverPassesWithoutVerification(t *testing.T) {
+	mgr := newFakeLoopAgentManager()
+	store := NewStore(WithLogger(testLogger()))
+	rec, err := store.Create(protocol.LoopRunRequest{Prompt: "test", MaxIterations: intPtr(1)}, func() (string, error) { return "mock", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.onSend = func(id, _ string) { mgr.mu.Lock(); delete(mgr.agents, id); mgr.mu.Unlock() }
+	NewEngineWithManager(store, mgr, testLogger()).run(context.Background(), rec.ID)
+	got, _ := store.Get(rec.ID)
+	if got.Status != "failed" {
+		t.Fatal("missing worker counted as success", got.Status)
+	}
+}
+
+func TestInconclusiveVerificationDoesNotReplayWorker(t *testing.T) {
+	mgr := newFakeLoopAgentManager()
+	mgr.onSend = func(id, _ string) { mgr.setAgentFinalText(id, `{"reason":"could not review"}`) }
+	store := NewStore(WithLogger(testLogger()))
+	prompt := "verify tests"
+	rec, err := store.Create(protocol.LoopRunRequest{Prompt: "run once", VerifyPrompt: &prompt, MaxIterations: intPtr(3), SleepMs: intPtr(0)}, func() (string, error) { return "mock", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	NewEngineWithManager(store, mgr, testLogger()).run(t.Context(), rec.ID)
+	got, _ := store.Get(rec.ID)
+	if got.Status != "failed" || len(got.Iterations) != 1 || len(mgr.sentMessages()) != 2 {
+		t.Fatalf("inconclusive review caused %d calls", len(mgr.sentMessages()))
 	}
 }

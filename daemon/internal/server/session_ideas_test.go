@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,16 @@ func (mockIdeaClient) Provider() string { return "codex" }
 func TestIdeaFromQueueToAgentResult(t *testing.T) {
 	run := runIdeaFixture(t, mockIdeaClient{agent.NewMockAgentClient()}, t.TempDir(), "hello")
 	if run.Output != "Mock response to: "+schedule.IdeaRunPrompt("hello") || run.Instructions != "hello" || run.Summary == "" {
+		t.Fatalf("run %+v", run)
+	}
+}
+
+func TestVerifiedTaskFromQueueToAgentResult(t *testing.T) {
+	run := runIdeaFixture(t, mockIdeaClient{agent.NewMockAgentClient()}, t.TempDir(), "fix tests", func(p *protocol.IdeaPlan) {
+		p.Attempts = 2
+		p.Check = "if [ ! -f marker ]; then touch marker; echo diagnostic; exit 1; fi"
+	})
+	if len(run.Attempts) != 2 || run.Attempts[0].Status != "rejected" || run.Attempts[1].Status != "passed" || !strings.Contains(run.Output, "diagnostic") {
 		t.Fatalf("run %+v", run)
 	}
 }
@@ -75,11 +86,14 @@ func TestLiveKimiIdeaQueue(t *testing.T) {
 	t.Logf("Kimi scheduled turn: %s / %s", run.Description, run.Summary)
 }
 
-func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string) protocol.IdeaRun {
+func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string, configure ...func(*protocol.IdeaPlan)) protocol.IdeaRun {
 	t.Helper()
 	storeDir := t.TempDir()
 	start := time.Now().UTC().Add(-time.Minute).Truncate(time.Minute)
 	plan := protocol.IdeaPlan{Cwd: dir, Zone: "UTC", Date: start.Format("2006-01-02"), Start: start.Format("15:04"), End: start.Add(time.Hour).Format("15:04"), Provider: "auto", Repeat: "once", Reserve: 20}
+	for _, fn := range configure {
+		fn(&plan)
+	}
 	i := protocol.Idea{ID: "test", Version: 1, Title: "review", Prompt: prompt, Runs: []protocol.IdeaRun{}, Task: &protocol.IdeaTask{Status: "queued", Plan: plan, NextAt: start.Format(time.RFC3339)}}
 	data, err := json.Marshal(map[string]protocol.Idea{i.ID: i})
 	if err != nil {
@@ -121,7 +135,7 @@ func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string) 
 			}
 			reloaded := schedule.NewStore(schedule.WithDataPath(filepath.Join(storeDir, "schedules.json")))
 			saved, err := reloaded.Ideas.Apply(protocol.IdeasRequest{Action: "list"})
-			if err != nil || len(saved) != 1 || len(saved[0].Runs) != 1 || saved[0].Runs[0] != got.Runs[0] {
+			if err != nil || len(saved) != 1 || len(saved[0].Runs) != 1 || !reflect.DeepEqual(saved[0].Runs[0], got.Runs[0]) {
 				t.Fatalf("saved result: %v, %v", saved, err)
 			}
 			return got.Runs[0]

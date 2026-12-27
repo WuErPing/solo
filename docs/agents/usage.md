@@ -60,7 +60,7 @@ Use the returned ID for follow-up actions. Replace `<id>` in each command. Inspe
 | Wait for a result | `solo-cli agent wait <id>` |
 | Stop the current run | `solo-cli agent stop <id>` |
 
-Check `solo-cli agent --help` and `solo-cli loop --help` for the installed version. Use the Web or Android UI for Ideas and Schedules.
+Check `solo-cli agent --help` and `solo-cli loop --help` for the installed version. Use the Web or Android UI for Ideas and Tasks.
 
 ## Navigate Web and Android
 
@@ -71,9 +71,9 @@ On **Home**, **Continue** reopens the last workspace when it is available. Host 
 | **Inbox** | Find approvals, failed runs, running agents, and new replies across hosts or on one computer. |
 | **Usage** | Compare reported quotas, balances, and reset times. Cached results remain visible during reconnects. |
 | **Ideas** | Save instructions on a host, edit them, or queue a run for later. |
-| **Schedules** | Review scheduled runs across hosts and open the Idea task queue. |
+| **Tasks** | See running, waiting and scheduled work across hosts. Open a task to inspect results, stop a run or edit its plan. |
 | **Projects** and **Recent** | Open a project, expand its workspaces, or return to a recent session. Projects and the sidebar share the same list and ordering. |
-| **Tmux** and **Loops** | Control live panes or run a task iteratively on the selected host. |
+| **Tmux** | Control live panes on the selected host. |
 
 On Android, the menu opens the host sidebar. Press Back to close it in place. On the web, press **Cmd/Ctrl + K** to find an approval, tab, agent, project, or tmux session.
 
@@ -95,25 +95,29 @@ Solo checks the pane identity before restoring an input draft or sending text. I
 
 | Goal | Choose | How it works |
 | --- | --- | --- |
-| Run once overnight or repeat when quota allows | **Ideas → Task queue** | Pick a start window and a minimum remaining quota for Kimi or Codex. |
-| Run at a set time or interval | **Schedules** | Preview upcoming runs and review the UTC expression for cron schedules. The optional [Schedule Assistant](../architecture/schedule-assistant.md) proposes changes for you to confirm. |
-| Iterate until a check passes or a limit is reached | **Loops** | Set a working directory, provider, permissions, verification step, and iteration limit. Each run has its own history. |
+| Run once overnight or repeat when quota allows | **Ideas → Schedule** | Pick a start window and a minimum remaining quota for Kimi or Codex. |
+| Run immediately or on a timer | **Tasks → New** | Choose Now, a calendar schedule, local Cron or an interval in minutes. **Describe schedule** opens the optional [Schedule Assistant](../architecture/schedule-assistant.md). |
+| Fix a failing build | **Verify & retry** | Provide a trusted command such as `make ci` or review instructions for a fresh agent. Choose the total attempts and timeout. |
 
 ### Queue an overnight review
 
 1. Open **Usage** on the intended host. Check that usage reporting and the coding CLI refer to the same account.
 2. In **Ideas → New**, enter a title and instructions such as “Review the parser tests and list uncovered edge cases. Leave the files unchanged.” **Save idea** stores a draft without starting an agent.
 3. Choose **Schedule**, select the project directory, then choose tomorrow, **Once**, **00:00–08:00**, and **Auto**. Select **Add to queue**. For recurring work choose **Daily**, **Weekdays**, or **Weekly**.
-4. Check **Task queue → Run history** for the actual provider, elapsed time, **What ran** and **Result summary**. **Task** shows a launch-time instruction excerpt if the agent omitted its activity report. Open **Show details** to inspect timing, the working directory and retained output. For **No result**, verify the project and CLI login before scheduling another run.
+4. Check **Tasks → select the task → Run history** for the actual provider, elapsed time, **What ran** and **Result summary**. **Task** shows a launch-time instruction excerpt if the agent omitted its activity report. Open **Show details** to inspect timing, the working directory and retained output. For **No result**, verify the project and CLI login before scheduling another run.
 5. **Edit** changes the title and instructions for the next run while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
 
-To change the time or project, choose **Cancel schedule** and schedule the saved Idea again.
+Choose **Edit schedule** to change the project, cadence or execution settings. **Cancel schedule** keeps the idea and its history. **Stop run** interrupts only the current run. Check the working tree for partial changes before retrying.
 
-The window controls when a run can **start**. Solo saves the time zone shown in the form. Keep the host awake and its daemon running. The phone and browser can disconnect. Each host runs one queued Idea at a time, with a five-minute timeout per run.
+For **Verify & retry**, Solo runs a command in Bash as the host user, outside the agent sandbox. Only enter commands you trust. Diagnostics from a failed check go to the next worker. A separate agent review uses another turn on the selected provider. A reviewer is instructed to avoid edits. That instruction is not a filesystem restriction. Only an explicit failed check or negative verdict triggers another attempt. Open **Show details** for each attempt and its verification result.
 
-**Auto** compares each available provider’s lowest remaining percentage across applicable quota windows. It chooses the provider with the most headroom above the threshold, **20%** by default. If no provider has enough verified quota, Solo checks again about every five minutes within the window. This check cannot cap spending. See [Ideas and task queue](../product/ideas.md) for missed windows and interrupted runs.
+The window controls when a run can **start**. Solo saves the time zone shown in the form. Keep the host awake and its daemon running. The phone and browser can disconnect. Each host runs one queued Idea at a time. The default timeout is five minutes for all attempts combined. In **Advanced options**, choose a timeout up to 120 minutes. Kimi and Codex recheck the start window and quota before each additional agent call.
 
-For Kimi Ideas, sign in with `kimi login` on the execution host. Solo starts a fresh `kimi acp` session using the CLI's default model and thinking effort. In `yolo` mode routine commands and file edits can proceed automatically. A request for manual permission fails the run. Check for partial work before retrying. Set `KIMI_CODE_PATH` to an absolute executable path if the daemon cannot find Kimi Code. See [Kimi scheduling](../product/ideas.md#kimi-code-定时执行) for lookup order and legacy hosts.
+Existing schedules and loops appear in **Tasks** with their original identifiers, targets and history. Schedules created with **Describe schedule** use the classic scheduler. Its UTC cron expressions and provider settings stay intact. Use **New** or **Ideas → Schedule** for quota checks and verification. Avoid creating a second schedule for the same work.
+
+**Auto** compares each available provider’s lowest remaining percentage across applicable quota windows. It chooses the provider with the most headroom above the threshold, **20%** by default. If no provider has enough verified quota, Solo checks again about every five minutes within the window. This check cannot cap spending. See [Ideas and Tasks](../product/ideas.md) for missed windows and interrupted runs.
+
+For Kimi tasks, sign in with `kimi login` on the execution host. Solo starts a fresh `kimi acp` session. It uses the CLI's default model and thinking effort unless you set them under **Advanced options**. In `yolo` mode routine commands and file edits can proceed automatically. A request for manual permission fails the run. Check for partial work before retrying. Set `KIMI_CODE_PATH` to an absolute executable path if the daemon cannot find Kimi Code. See [Kimi scheduling](../product/ideas.md#kimi-code-定时执行) for lookup order and legacy hosts.
 
 ### Usage tracking
 

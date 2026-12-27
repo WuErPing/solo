@@ -27,6 +27,26 @@ export function newPlan(
 
 export function planError(plan: IdeaPlan): string | null {
   if (!plan.cwd.trim()) return "Choose a project or enter its path on this host.";
+  if (
+    plan.attempts !== undefined &&
+    (!Number.isInteger(plan.attempts) ||
+      plan.attempts < 1 ||
+      plan.attempts > 10 ||
+      !(plan.check?.trim() || plan.verifyPrompt?.trim()))
+  )
+    return "Enter a verification command or review criteria and choose 1–10 attempts.";
+  if (plan.repeat === "now") return null;
+  if (plan.repeat === "cron")
+    return plan.cron?.trim().split(/\s+/).length === 5 ? null : "Enter a five-field cron expression.";
+  if (plan.repeat === "interval") {
+    const n = plan.intervalMinutes ?? 0;
+    return Number.isInteger(n) && n >= 1 && n <= 525600
+      ? null
+      : "Use a whole number of minutes from 1 to 525600.";
+  }
+  return windowError(plan);
+}
+function windowError(plan: IdeaPlan) {
   const day = new Date(plan.date + "T00:00:00Z");
   if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== plan.date)
     return "Use a valid date in YYYY-MM-DD format.";
@@ -37,36 +57,44 @@ export function planError(plan: IdeaPlan): string | null {
 }
 
 export const providerName = (id: string) =>
-  ({ auto: "Auto", kimi: "Kimi", codex: "Codex" })[id] ?? id;
+  ({ auto: "Auto", kimi: "Kimi", codex: "Codex", claude: "Claude", pi: "Pi", opencode: "OpenCode" })[id] ??
+  id;
 export const repeatName = (id: string) =>
-  ({ once: "Once", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly" })[id] ?? id;
+  ({
+    now: "Now",
+    cron: "Cron",
+    interval: "Interval",
+    once: "Once",
+    daily: "Daily",
+    weekdays: "Weekdays",
+    weekly: "Weekly",
+  })[id] ?? id;
+export const metered = (provider: string) => ["auto", "codex", "kimi"].includes(provider);
+export function planLabel(p: IdeaPlan) {
+  const timing =
+    p.repeat === "interval"
+      ? "Every " + p.intervalMinutes + " min"
+      : p.repeat === "cron"
+        ? "Cron · " + p.cron + " · " + p.zone
+        : p.repeat === "now"
+          ? "Now"
+          : repeatName(p.repeat) + " · " + p.start + "–" + p.end;
+  return [
+    timing,
+    providerName(p.provider) + (metered(p.provider) ? " > " + p.reserve + "%" : ""),
+    p.attempts ? "Verify · up to " + p.attempts + " attempts" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 export function scheduled(idea: Idea) {
   return ["running", "queued", "waiting", "paused"].includes(idea.task?.status ?? "");
 }
-function rank(item: Idea) {
-  switch (item.task?.status) {
-    case "running":
-      return 0;
-    case "queued":
-    case "waiting":
-      return 1;
-    case "paused":
-      return 2;
-    default:
-      return 3;
-  }
-}
-export function orderedIdeas(items: Idea[], tasks: boolean, search: string) {
+export function filterIdeas(items: Idea[], search: string) {
   const q = search.toLowerCase().trim();
-  const list = items.filter(
-    (item) => (!tasks || item.task) && (!q || (item.title + " " + item.prompt).toLowerCase().includes(q)),
-  );
-  return tasks
-    ? list.sort(
-        (a, b) => rank(a) - rank(b) || (a.task?.nextAt ?? "").localeCompare(b.task?.nextAt ?? ""),
-      )
-    : list;
+  return q ? items.filter((item) => (item.title + " " + item.prompt).toLowerCase().includes(q)) : items;
 }
+
 export function formatAt(value: string, zone?: string) {
   return new Date(value).toLocaleString(undefined, {
     timeZone: zone,
@@ -94,24 +122,43 @@ function oldResult(text: string) {
   return chars.length > 280 ? chars.slice(0, 279).join("") + "…" : chars.join("");
 }
 
+function runDescription(run: IdeaRun) {
+  return run.description?.trim() || run.instructions?.trim() || "";
+}
+
 // Older hosts didn't snapshot the task. Never substitute the current prompt
 // or project, which may have changed between runs.
 export function describeRun(run: IdeaRun) {
   const duration = elapsed(run);
-  const description = run.description?.trim() || run.instructions?.trim() || "";
+  const description = runDescription(run);
   const saved = run.summary?.trim();
+  if (run.status === "stopped")
+    return { status: "Stopped", summary: saved || "Stopped by user", problem: true, duration, description };
+  const last = run.attempts?.at(-1);
   if (run.status === "running") {
-    return { status: "Running", summary: "Work in progress", problem: false, duration, description };
+    return {
+      status: "Running",
+      summary: last ? "Attempt " + run.attempts?.length + " · " + last.status : "Work in progress",
+      problem: false,
+      duration,
+      description,
+    };
   }
   if (run.status === "failed" || run.status === "interrupted" || run.error?.trim()) {
     const interrupted = run.status === "interrupted";
-    const fallback = interrupted ? "Run interrupted. Check the project before retrying." : "The agent reported a failure.";
+    const fallback = interrupted
+      ? "Run interrupted. Check the project before retrying."
+      : "The agent reported a failure.";
     const summary = oldResult(run.error || "") || saved || fallback;
     return { status: interrupted ? "Interrupted" : "Failed", problem: true, summary, duration, description };
   }
-  const result = saved || oldResult(run.output || "");
+  return finishedReport(run, description, duration);
+}
+function finishedReport(run: IdeaRun, description: string, duration: string) {
+  const last = run.attempts?.at(-1);
+  const result = run.summary?.trim() || oldResult(run.output || "");
   return {
-    status: result ? "Completed" : "No result",
+    status: last?.status === "passed" ? "Verified" : result ? "Completed" : "No result",
     summary: result || "No result was saved. Check the project and CLI login before retrying.",
     problem: !result,
     duration,

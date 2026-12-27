@@ -11,9 +11,8 @@ import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-ac
 import {
   describeRun,
   formatAt,
-  orderedIdeas,
-  providerName,
-  repeatName,
+  filterIdeas,
+  planLabel,
   scheduled,
   type Idea,
   type IdeasAction,
@@ -40,20 +39,51 @@ function TaskStatus({ item }: { item: Idea }) {
   return <Text style={[styles.status, statusColor(status)]}>{status ?? "Draft"}</Text>;
 }
 
-function IdeaCard({
+function scheduleLabel(item: Idea, advanced: boolean) {
+  if (!item.task) return "Schedule";
+  return advanced && item.task.status !== "completed" ? "Retry…" : "Schedule again";
+}
+
+function PlanDetails({ task }: { task: NonNullable<Idea["task"]> }) {
+  const plan = task.plan;
+  return (
+    <View style={styles.stack}>
+      <Text style={styles.label}>{planLabel(plan)}</Text>
+      {task.nextAt && !["paused", "running"].includes(task.status) && (
+        <Text style={styles.meta}>
+          {task.checkAt ? "Recheck" : "Next start"} · {formatAt(task.checkAt || task.nextAt, plan.zone)} ·{" "}
+          {plan.zone}
+        </Text>
+      )}
+      <Text numberOfLines={2} ellipsizeMode="middle" style={styles.meta}>
+        {plan.cwd}
+      </Text>
+      {(plan.check || plan.verifyPrompt) && (
+        <Text style={styles.meta} numberOfLines={3}>
+          {plan.check ? "Check" : "Review"} · {plan.check || plan.verifyPrompt}
+        </Text>
+      )}
+      {task.reason && <Text style={styles.meta}>{task.reason}</Text>}
+    </View>
+  );
+}
+
+export function IdeaCard({
+  advanced,
   item,
   disabled,
   open,
   save,
 }: {
   item: Idea;
+  advanced: boolean;
   disabled: boolean;
   open: (editor: Editor) => void;
   save: (action: IdeasAction) => void;
 }) {
   const { task, id, version } = item;
-  const plan = task?.plan;
   const status = task?.status;
+  const canAdjust = advanced && scheduled(item);
   const paused = status === "paused";
   const [expanded, setExpanded] = useState(false);
   return (
@@ -71,27 +101,21 @@ function IdeaCard({
           {item.prompt}
         </Text>
       </Pressable>
-      {plan && task && (
-        <View style={styles.stack}>
-          <Text style={styles.label}>
-            {repeatName(plan.repeat)} · {plan.start}–{plan.end} · {providerName(plan.provider)} &gt;{" "}
-            {plan.reserve}%
-          </Text>
-          {task.nextAt && !paused && task.status !== "running" && (
-            <Text style={styles.meta}>
-              {task.checkAt ? "Recheck" : "Next start"} ·{" "}
-              {formatAt(task.checkAt || task.nextAt, plan.zone)} · {plan.zone}
-            </Text>
-          )}
-          <Text numberOfLines={2} ellipsizeMode="middle" style={styles.meta}>
-            {plan.cwd}
-          </Text>
-          {task.reason && <Text style={styles.meta}>{task.reason}</Text>}
-        </View>
-      )}
+      {task && <PlanDetails task={task} />}
       <RunHistory item={item} />
       {status === "running" ? (
-        <Text style={styles.meta}>Editing is available after this run finishes.</Text>
+        advanced ? (
+          <Button
+            testID="task-stop"
+            variant="secondary"
+            disabled={disabled}
+            onPress={() => open({ action: "stop", item })}
+          >
+            Stop run
+          </Button>
+        ) : (
+          <Text style={styles.meta}>Editing is available after this run finishes.</Text>
+        )
       ) : (
         <View style={styles.row}>
           {scheduled(item) ? (
@@ -112,7 +136,7 @@ function IdeaCard({
               leftIcon={CalendarClock}
               onPress={() => open({ action: "schedule", item })}
             >
-              {task ? "Schedule again" : "Schedule"}
+              {scheduleLabel(item, advanced)}
             </Button>
           )}
           <Button
@@ -124,6 +148,17 @@ function IdeaCard({
           >
             Edit
           </Button>
+          {canAdjust && (
+            <Button
+              size="sm"
+              disabled={disabled}
+              variant="secondary"
+              testID="task-edit-plan"
+              onPress={() => open({ action: "schedule", item })}
+            >
+              Edit schedule
+            </Button>
+          )}
           {scheduled(item) ? (
             <Button
               disabled={disabled}
@@ -151,50 +186,30 @@ function IdeaCard({
   );
 }
 
-function Empty({
-  tasks,
-  search,
-  onPress,
-}: {
-  tasks: boolean;
-  search: string;
-  onPress: () => void;
-}) {
+function Empty({ search, onPress }: { search: boolean; onPress: () => void }) {
   const { theme } = useUnistyles();
-  const Icon = tasks ? CalendarClock : Lightbulb;
   return (
     <View style={styles.empty}>
-      <Icon size={34} color={theme.colors.accent} />
-      <Text style={styles.heading}>
-        {search ? "No matches" : tasks ? "No scheduled tasks" : "Capture your first idea"}
-      </Text>
+      <Lightbulb size={34} color={theme.colors.accent} />
+      <Text style={styles.heading}>{search ? "No matches" : "Capture your first idea"}</Text>
       {!search && (
         <Text style={[styles.meta, styles.center]}>
-          {tasks
-            ? "Open an idea and choose Schedule to set its project, agent and time."
-            : "Save instructions now. Schedule them for Kimi or Codex when you’re ready."}
+          Save instructions now. Choose a project, time and agent when you’re ready.
         </Text>
       )}
       <Button variant="secondary" onPress={onPress}>
-        {search ? "Clear search" : tasks ? "View ideas" : "Create idea"}
+        {search ? "Clear search" : "Create idea"}
       </Button>
     </View>
   );
 }
 
-export function IdeasScreen({
-  initialHost,
-  initialTasks,
-}: {
-  initialHost?: string;
-  initialTasks: boolean;
-}) {
+export function IdeasScreen({ initialHost }: { initialHost?: string }) {
   const hosts = useHosts();
   const last = useLastNavigationWorkspaceRouteSelection();
   const [fallback] = useState(last?.serverId);
   const host =
-    hosts.find((h) => h.serverId === (initialHost ?? fallback)) ??
-    (initialHost ? undefined : hosts[0]);
+    hosts.find((h) => h.serverId === (initialHost ?? fallback)) ?? (initialHost ? undefined : hosts[0]);
   if (!host)
     return (
       <View style={styles.screen}>
@@ -216,7 +231,6 @@ export function IdeasScreen({
       key={host.serverId}
       serverId={host.serverId}
       host={host.label}
-      initialTasks={initialTasks}
       hosts={hosts}
       choose={(id) => router.setParams({ serverId: id })}
     />
@@ -226,13 +240,11 @@ export function IdeasScreen({
 function HostIdeas({
   serverId,
   host,
-  initialTasks,
   hosts,
   choose,
 }: {
   serverId: string;
   host: string;
-  initialTasks: boolean;
   hosts: ReturnType<typeof useHosts>;
   choose: (id: string) => void;
 }) {
@@ -241,10 +253,6 @@ function HostIdeas({
   const focused = useIsFocused();
   const state = useIdeas(serverId, focused);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const tasks = initialTasks;
-  function setTasks(tab: boolean) {
-    router.setParams({ serverId, tab: tab ? "tasks" : "ideas" });
-  }
   const [search, setSearch] = useState("");
   const activeEditor = useRef<Editor | null>(null);
   useLayoutEffect(() => {
@@ -254,8 +262,7 @@ function HostIdeas({
     };
   }, [focused, editor]);
   const searchTerm = useDeferredValue(search);
-  const visible = useMemo(() => orderedIdeas(state.items, tasks, searchTerm), [state.items, tasks, searchTerm]);
-  const taskCount = useMemo(() => state.items.filter((item) => item.task).length, [state.items]);
+  const visible = useMemo(() => filterIdeas(state.items, searchTerm), [state.items, searchTerm]);
   function open(next: Editor | null) {
     state.reset();
     setEditor(next);
@@ -264,16 +271,15 @@ function HostIdeas({
     if (!(await state.save(action))) return;
     // A saved draft must never move a different page back to this host.
     if (!editor || activeEditor.current !== editor) return;
-    if (action.action === "schedule" || action.action === "create") {
-      setTasks(action.action === "schedule");
-      setSearch("");
+    if (action.action === "create") setSearch("");
+    if (action.action === "schedule" || action.action === "plan") {
+      router.replace({ pathname: "/tasks", params: { serverId, taskId: action.id } });
     }
     setEditor((current) => (current === editor ? null : current));
   }
   const create = () => open({ action: "create" });
   function emptyAction() {
     if (search) setSearch("");
-    else if (tasks) setTasks(false);
     else create();
   }
   return (
@@ -281,13 +287,7 @@ function HostIdeas({
       <BackHeader
         title="Ideas"
         rightContent={
-          <Button
-            size="sm"
-            leftIcon={Plus}
-            testID="idea-new"
-            disabled={state.disabled}
-            onPress={create}
-          >
+          <Button size="sm" leftIcon={Plus} testID="idea-new" disabled={state.disabled} onPress={create}>
             New
           </Button>
         }
@@ -327,25 +327,14 @@ function HostIdeas({
                 <RefreshCw color={theme.colors.foregroundMuted} size={16} />
               </Pressable>
             </View>
-            <View style={styles.tabs}>
-              {[false, true].map((tab) => (
-                <Pressable
-                  key={String(tab)}
-                  testID={tab ? "ideas-queue" : "ideas-inbox"}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: tasks === tab }}
-                  aria-selected={tasks === tab}
-                  style={[styles.tab, tasks === tab && styles.selected]}
-                  onPress={() => setTasks(tab)}
-                >
-                  <Text style={[styles.label, tasks === tab && styles.active]}>
-                    {tab
-                      ? `Task queue · ${taskCount}`
-                      : `Ideas · ${state.items.length}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            <Button
+              variant="secondary"
+              size="sm"
+              testID="ideas-queue"
+              onPress={() => router.replace({ pathname: "/tasks", params: { serverId } })}
+            >
+              View tasks
+            </Button>
             {(state.items.length > 1 || search !== "") && (
               <TextInput
                 style={styles.input}
@@ -356,18 +345,25 @@ function HostIdeas({
                 placeholderTextColor={theme.colors.foregroundMuted}
               />
             )}
-            {state.reconnecting ? <Text style={styles.meta}>Reconnecting…</Text> :
-              state.loading && <Text style={styles.meta}>Loading ideas…</Text>}
-            {state.offline && <Button variant="secondary" onPress={() => void state.refresh()}>Retry</Button>}
+            {state.reconnecting ? (
+              <Text style={styles.meta}>Reconnecting…</Text>
+            ) : (
+              state.loading && <Text style={styles.meta}>Loading ideas…</Text>
+            )}
+            {state.offline && (
+              <Button variant="secondary" onPress={() => void state.refresh()}>
+                Retry
+              </Button>
+            )}
             {state.issue && <Text style={styles.error}>{state.issue}</Text>}
             {!editor && state.error && <Text style={styles.error}>{state.error}</Text>}
             {!state.issue && !state.loading && !visible.length && (
-              <Empty tasks={tasks} search={search} onPress={emptyAction} />
+              <Empty search={!!search} onPress={emptyAction} />
             )}
           </View>
         }
         renderItem={({ item }) => (
-          <IdeaCard item={item} disabled={state.disabled} open={open} save={save} />
+          <IdeaCard advanced={state.advanced} item={item} disabled={state.disabled} open={open} save={save} />
         )}
       />
       {editor && (
@@ -375,8 +371,7 @@ function HostIdeas({
           editor={editor}
           saving={state.saving}
           conflict={Boolean(
-            editor.item &&
-              state.items.find((i) => i.id === editor.item?.id)?.version !== editor.item.version,
+            editor.item && state.items.find((i) => i.id === editor.item?.id)?.version !== editor.item.version,
           )}
           serverId={serverId}
           host={host}
