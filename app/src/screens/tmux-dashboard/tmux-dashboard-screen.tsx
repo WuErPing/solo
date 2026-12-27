@@ -109,7 +109,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   const { agents, otherPanes, commandHistory, isLoading, isInitialLoad, error, refreshAll } =
     useAggregatedTmuxAgents({ serverId, enabled: focused });
   const { createSession, isLoading: isCreating, error: createError } = useTmuxNewSession();
-  const { killSession, isLoading: closing, error: closeError } = useTmuxKillSession();
+  const { killSession, isLoading: closing, error: closeError } = useTmuxKillSession(focused, serverId);
   const { deleteCommand, isLoading: deleting, error: deleteError } = useTmuxDeleteCommandHistory();
   const [selectedTab, setSelectedTab] = useState<DashboardTab | null>(null);
   const [filters, setFilters] = useState<Partial<Record<DashboardTab, DashboardFilter>>>({});
@@ -241,15 +241,15 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
       destructive: true,
     });
     if (!confirmed) return;
-    if (await killSession(item.serverId, item.sessionName)) {
+    if (await killSession(item)) {
       queryClient.removeQueries({
         queryKey: tmuxStatusLineQueryKey(item.serverId, item.sessionName),
       });
       queryClient.removeQueries({
         queryKey: tmuxCapturePanePanePrefix(item.serverId, item.paneId),
       });
-      refreshAll();
     }
+    refreshAll();
   };
 
   const removeCommand = async (entry: AgentCommandEntry) => {
@@ -267,6 +267,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
     setColumns(Math.max(1, Math.min(3, Math.floor(width / 350))));
   }, []);
 
+  const onlineHosts = useMemo(() => new Set(connected.map((host) => host.serverId)), [connected]);
   const renderRow = ({ item }: { item: DashboardItem }) => (
     <View style={{ width: `${100 / columns}%`, padding: 5 }}>
       {"paneId" in item ? (
@@ -276,15 +277,15 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
           statusRight={titles.get(item.serverId + ":" + item.sessionName)}
           onOpen={openPane}
           onClose={closeSession}
-          closing={closing}
+          closing={closing || !onlineHosts.has(item.serverId)}
         />
       ) : (
         <HistoryCard
           entry={item}
           onRun={runCommand}
           onDelete={removeCommand}
-          running={isCreating}
-          deleting={deleting}
+          running={isCreating || !onlineHosts.has(item.serverId)}
+          deleting={deleting || !onlineHosts.has(item.serverId)}
         />
       )}
     </View>

@@ -69,11 +69,24 @@ function TmuxPaneXtermScreenInner() {
   } = useTmuxCapturePane(agent?.serverId ?? "", agent?.paneId ?? "", Boolean(agent), undefined, agent ? paneKey(agent) : undefined);
 
   const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
+  const [prefixDraft, setPrefixDraft] = useState(false);
   const [hiddenSlash, setHiddenSlash] = useState<string | null>(null);
   const slashCommands = useMemo(
-    () => hiddenSlash === inputText ? [] : filterSlashCommands(agentName ?? "", inputText),
-    [agentName, inputText, hiddenSlash],
+    () => hiddenSlash === inputText ? [] : filterSlashCommands(agentName ?? "", prefixDraft ? "/" : inputText),
+    [agentName, inputText, hiddenSlash, prefixDraft],
   );
+
+  function openCommands() {
+    setHiddenSlash(null);
+    setPrefixDraft(Boolean(inputText && !filterSlashCommands(agentName ?? "", inputText).length));
+    if (!inputText) setInputText("/");
+    inputRef.current?.focus();
+  }
+  function changeInput(value: string) {
+    setPrefixDraft(false);
+    setHiddenSlash(null);
+    setInputText(value);
+  }
 
   const forcedCols = paneCols ?? undefined;
 
@@ -230,7 +243,7 @@ function TmuxPaneXtermScreenInner() {
           <TmuxKeyBar
             onSendKey={(key) => void sendKeys(key, false)}
             onSendCommand={(cmd) => void sendKeys(cmd, true)}
-            onRequestSlashMenu={() => { setHiddenSlash(null); setInputText("/"); inputRef.current?.focus(); }}
+            onRequestSlashMenu={openCommands}
             content={content}
             extraButtons={[
               {
@@ -269,7 +282,10 @@ function TmuxPaneXtermScreenInner() {
                 <Pressable
                   key={cmd.command}
                   testID={`slash-command-${cmd.label}`}
-                  onPress={() => setInputText(cmd.command + " ")}
+                  onPress={() => {
+                    changeInput(cmd.command + " " + (prefixDraft ? inputText : ""));
+                    inputRef.current?.focus();
+                  }}
                   style={({ pressed }) => [
                     styles.slashItem,
                     pressed ? { backgroundColor: theme.colors.surface1 } : null,
@@ -294,7 +310,7 @@ function TmuxPaneXtermScreenInner() {
               placeholder="Type a command..."
               placeholderTextColor={theme.colors.foregroundMuted}
               value={inputText}
-              onChangeText={(text) => { setHiddenSlash(null); setInputText(text); }}
+              onChangeText={changeInput}
               onSubmitEditing={submit}
               accessibilityLabel="Command"
               autoCorrect={false}

@@ -264,6 +264,16 @@ describe("TmuxPaneXtermScreen", () => {
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
   });
 
+  it("does not replace a draft when opening or selecting a slash command", () => {
+    render(<TmuxPaneXtermScreen />);
+    const input = screen.getByTestId("tmux-xterm-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "review docs" } });
+    fireEvent.click(screen.getByTestId("tmux-xterm-slash-menu"));
+    expect(input.value).toBe("review docs");
+    fireEvent.click(screen.getByTestId("slash-command-compact"));
+    expect(input.value).toBe("/compact review docs");
+  });
+
   it("preserves the draft after a rejected send", async () => {
     mockSendKeys.mockResolvedValueOnce({ error: "pane unavailable" });
     render(<TmuxPaneXtermScreen />);

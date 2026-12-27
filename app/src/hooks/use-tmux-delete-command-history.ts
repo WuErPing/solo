@@ -1,16 +1,21 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { withLiveTmuxClient } from "@/utils/tmux-rpc";
 
 export function useTmuxDeleteCommandHistory() {
+  const pending = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const deleteCommand = useCallback(async (serverId: string, launchCmd: string) => {
+    if (pending.current) return false;
+    pending.current = true;
     setIsLoading(true);
     setError(null);
     try {
-      const result = await withLiveTmuxClient(serverId, (client) =>
-        client.tmuxDeleteCommandHistory(launchCmd),
+      const result = await withLiveTmuxClient(
+        serverId,
+        (client) => client.tmuxDeleteCommandHistory(launchCmd),
+        { retry: false },
       );
       if (result.error) {
         setError(result.error);
@@ -22,6 +27,7 @@ export function useTmuxDeleteCommandHistory() {
       setError(message);
       return false;
     } finally {
+      pending.current = false;
       setIsLoading(false);
     }
   }, []);

@@ -49,7 +49,7 @@ function useVerifiedPane() {
   }, []);
 
   useEffect(() => {
-    if (!ready || !target || !connected || !client) return;
+    if (!ready || !visible || !target || !connected || !client) return;
     let cancelled = false;
     // Validate before mounting either terminal. A pane id alone can be reused
     // by a restarted tmux server. Cancel obsolete reads when the target changes.
@@ -61,7 +61,7 @@ function useVerifiedPane() {
       if (!cancelled) setResult({ check, error: error instanceof Error ? error.message : "Pane unavailable" });
     });
     return () => { cancelled = true; };
-  }, [ready, target, connected, client, serverId, label, check]);
+  }, [ready, visible, target, connected, client, serverId, label, check]);
 
   const error = paneUnavailable(Boolean(target), Boolean(host) && availability !== "offline", label)
     ?? (verified ? result?.error : undefined);

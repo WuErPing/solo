@@ -551,13 +551,23 @@ describe("TmuxDashboardScreen", () => {
     expect(mockRefreshAll).toHaveBeenCalled();
   });
 
+  it("disables close on cached panes of a disconnected host while other hosts remain online", () => {
+    configured = [hosts[0]];
+    agentsOverride = [{ ...mockAgents[0], serverId: "s2", serverLabel: "remote" }];
+    renderScreen();
+    fireEvent.click(screen.getByLabelText("Close session"));
+    expect(mockConfirmDialog).not.toHaveBeenCalled();
+  });
+
   it("kills a session on the host that owns it, not the first connected host", async () => {
     agentsOverride = [{ ...mockAgents[0], serverId: "s2", serverLabel: "remote" }];
     mockConfirmDialog.mockResolvedValueOnce(true);
     renderScreen();
     fireEvent.click(screen.getByLabelText("Close session"));
     await waitFor(() => {
-      expect(mockKillSession).toHaveBeenCalledWith("s2", "dev");
+      expect(mockKillSession).toHaveBeenCalledWith(expect.objectContaining({
+        serverId: "s2", sessionName: "dev", paneId: expect.any(String), panePid: expect.any(Number),
+      }));
     });
   });
 

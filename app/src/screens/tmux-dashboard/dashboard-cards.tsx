@@ -123,8 +123,9 @@ export function PaneCard({
           accessibilityLabel="Close session"
           testID="close-session"
           disabled={closing}
+          accessibilityState={{ disabled: closing }}
           onPress={() => onClose(pane)}
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.iconButton, closing && styles.dimmed, pressed && styles.pressed]}
         >
           <X size={19} color={theme.colors.foregroundMuted} />
         </Pressable>
