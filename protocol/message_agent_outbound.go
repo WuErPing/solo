@@ -458,3 +458,26 @@ type ProvidersSnapshotPayload struct {
 }
 
 func (m *ProvidersSnapshotUpdate) MsgType() string { return "providers_snapshot_update" }
+
+// CloseItemsResponse reports successful archives and the outcome of each
+// terminal close. A missing agent must stay visible to the caller.
+type CloseItemsResponse struct {
+	Type    string            `json:"type"`
+	Payload CloseItemsPayload `json:"payload"`
+}
+
+func (m *CloseItemsResponse) MsgType() string { return "close_items_response" }
+
+type CloseItemsPayload struct {
+	RequestID string           `json:"requestId"`
+	Agents    []ClosedAgent    `json:"agents"`
+	Terminals []ClosedTerminal `json:"terminals"`
+}
+type ClosedAgent struct {
+	AgentID    string `json:"agentId"`
+	ArchivedAt string `json:"archivedAt"`
+}
+type ClosedTerminal struct {
+	TerminalID string `json:"terminalId"`
+	Success    bool   `json:"success"`
+}

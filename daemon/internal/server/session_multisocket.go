@@ -154,7 +154,7 @@ func (s *Session) AttachSocket(conn WSConn) {
 	// sendProviderSnapshotTo may block while fetching live models (e.g. ListModels
 	// for OpenCode makes an HTTP request). Run it in a goroutine so readLoopFor
 	// starts immediately and can process inbound messages without delay.
-	go s.sendProviderSnapshotTo(entry)
+	go s.sendProviderSnapshotTo(entry.sendQueue)
 
 	// Replay any critical messages that were buffered during grace period.
 	// This matches ReplaceConn's behavior for the legacy single-socket path.
@@ -307,22 +307,20 @@ func (s *Session) pushActiveAgentsTo(entry socketEntry) {
 	}
 }
 
-// sendProviderSnapshotTo sends the provider snapshot directly to a specific socket entry.
-// Safe to call from a goroutine: uses recover to handle the case where the socket
-// disconnects (and entry.sendQueue is closed) while ListModels is still running.
-func (s *Session) sendProviderSnapshotTo(entry socketEntry) {
-	defer func() { _ = recover() }() // intentional: guard against send-on-closed-channel
+// Capture the original queue before model discovery. Push ignores a closed
+// queue, so a late response never reaches a replacement connection.
+func (s *Session) sendProviderSnapshotTo(queue *sendQueue) {
 	entries := s.registry.ToProviderSnapshotEntries()
 	msg := protocol.NewSessionMessage(&protocol.ProvidersSnapshotUpdate{
 		Type: "providers_snapshot_update",
 		Payload: protocol.ProvidersSnapshotPayload{
 			Entries:     entries,
-			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+			GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		},
 	})
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
-	entry.sendQueue.Push(sendQueueItem{msgType: websocket.TextMessage, data: data})
+	queue.Push(sendQueueItem{msgType: websocket.TextMessage, data: data})
 }

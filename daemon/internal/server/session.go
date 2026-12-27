@@ -310,8 +310,8 @@ func (s *Session) Run() {
 	// are not yet in the store (which would cause messages to be invisible).
 	s.pushActiveAgents()
 
-	// Send provider snapshot
-	s.sendProviderSnapshot()
+	// Model discovery can involve slow provider I/O. Start reading immediately.
+	go s.sendProviderSnapshotTo(s.sendQueue)
 
 	s.runReadLoop()
 }
@@ -781,7 +781,7 @@ func (s *Session) ReplaceConn(newConn WSConn) error {
 
 	// Push current state to the reconnected client
 	s.pushActiveAgents()
-	s.sendProviderSnapshot()
+	go s.sendProviderSnapshotTo(s.sendQueue)
 
 	// Replay buffered critical messages (turn_completed, agent_update, etc.)
 	// that arrived during grace period. These are enqueued directly into the

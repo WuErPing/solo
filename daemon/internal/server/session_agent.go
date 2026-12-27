@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,9 +23,30 @@ func (s *Session) handleCreateAgent(m *protocol.CreateAgentRequest) {
 	if provisionalTitle != nil {
 		m.Config.Title = provisionalTitle
 	}
-	ag, err := s.agentMgr.CreateAgent(context.Background(), &m.Config, m.Labels)
+	created := func(ag *agent.ManagedAgent) {
+		s.sendMessage(protocol.NewSessionMessage(&protocol.StatusMessage{
+			Type: "status",
+			Payload: protocol.AgentCreatedPayload{
+				Status: "agent_created", Agent: ag.ToSnapshot(), AgentID: ag.ID, RequestID: m.RequestID,
+			},
+		}))
+	}
+	var ag *agent.ManagedAgent
+	var err error
+	if stringPtrValue(m.InitialPrompt) != "" || len(m.Images) > 0 || len(m.Attachments) > 0 {
+		ag, err = s.agentMgr.CreateWithMessage(context.Background(), m, created)
+	} else {
+		ag, err = s.agentMgr.CreateAgent(context.Background(), &m.Config, m.Labels)
+		if err == nil {
+			created(ag)
+		}
+	}
 	if err != nil {
-		s.sendRPCError(m.RequestID, "create_agent_request", err.Error(), nil)
+		s.sendMessage(protocol.NewSessionMessage(&protocol.StatusMessage{
+			Type: "status", Payload: protocol.AgentCreateFailedPayload{
+				Status: "agent_create_failed", RequestID: m.RequestID, Error: err.Error(),
+			},
+		}))
 		return
 	}
 
@@ -32,17 +54,6 @@ func (s *Session) handleCreateAgent(m *protocol.CreateAgentRequest) {
 	if err != nil {
 		s.logger.Warn("failed to ensure workspace for created agent", "agentId", ag.ID, "cwd", ag.Cwd, "error", err)
 	}
-
-	// Send agent_created status
-	s.sendMessage(protocol.NewSessionMessage(&protocol.StatusMessage{
-		Type: "status",
-		Payload: protocol.AgentCreatedPayload{
-			Status:    "agent_created",
-			Agent:     ag.ToSnapshot(),
-			AgentID:   ag.ID,
-			RequestID: m.RequestID,
-		},
-	}))
 
 	// Broadcast agent_update to all sessions (not just the creator) so that
 	// remote clients (e.g. iOS via relay) see the new agent immediately.
@@ -63,14 +74,6 @@ func (s *Session) handleCreateAgent(m *protocol.CreateAgentRequest) {
 
 	if workspaceCreated {
 		s.emitWorkspaceUpdate(workspaceForAgent)
-	}
-
-	// Handle initial prompt if provided
-	if m.InitialPrompt != nil && *m.InitialPrompt != "" {
-		messageID := stringPtrValue(m.ClientMessageID)
-		if err := s.agentMgr.SendAgentMessage(context.Background(), ag.ID, *m.InitialPrompt, nil, nil, messageID); err != nil {
-			s.logger.Warn("failed to send initial prompt", "agentId", ag.ID, "error", err)
-		}
 	}
 }
 
@@ -990,19 +993,40 @@ func parseLLMModels(raw []interface{}) []config.LLMModelConfig {
 	return out
 }
 
+// Sort by the same update order as Recent. A fixed-width UTC timestamp
+// plus ID keeps ties stable even if newer agents arrive between page reads.
+func agentHistoryPage(entries []protocol.FetchAgentsEntry, page *protocol.FetchPage) ([]protocol.FetchAgentsEntry, protocol.FetchPageInfo) {
+	if page == nil || page.Limit <= 0 {
+		return entries, protocol.FetchPageInfo{}
+	}
+	keys := make(map[string]string, len(entries))
+	for i := range entries {
+		snapshot := &entries[i].Agent
+		t, _ := time.Parse(time.RFC3339Nano, snapshot.UpdatedAt)
+		keys[snapshot.ID] = t.UTC().Format("2006-01-02T15:04:05.000000000Z") + "/" + snapshot.ID
+	}
+	key := func(i int) string { return keys[entries[i].Agent.ID] }
+	sort.Slice(entries, func(i, j int) bool { return key(i) > key(j) })
+	if page.Cursor != nil && *page.Cursor != "" {
+		start := sort.Search(len(entries), func(i int) bool { return key(i) < *page.Cursor })
+		entries = entries[start:]
+	}
+	if len(entries) <= page.Limit {
+		return entries, protocol.FetchPageInfo{}
+	}
+	cursor := key(page.Limit - 1)
+	return entries[:page.Limit], protocol.FetchPageInfo{HasMore: true, NextCursor: &cursor}
+}
+
 func (s *Session) handleFetchAgentHistory(m *protocol.FetchAgentHistoryRequest) {
 	agents := s.agentMgr.ListAllAgents()
-	entries := s.collectAgentDirectoryEntries(agents, m.Filter, true)
+	entries, pageInfo := agentHistoryPage(s.collectAgentDirectoryEntries(agents, m.Filter, true), m.Page)
 	s.sendMessage(protocol.NewSessionMessage(&protocol.FetchAgentHistoryResponse{
 		Type: "fetch_agent_history_response",
 		Payload: protocol.FetchAgentHistoryResponsePayload{
 			RequestID: m.RequestID,
 			Entries:   entries,
-			PageInfo: protocol.FetchPageInfo{
-				NextCursor: nil,
-				PrevCursor: nil,
-				HasMore:    false,
-			},
+			PageInfo:  pageInfo,
 		},
 	}))
 }
@@ -1087,23 +1111,28 @@ func (s *Session) handleRefreshAgent(m *protocol.RefreshAgentRequest) {
 }
 
 func (s *Session) handleCloseItems(m *protocol.CloseItemsRequest) {
+	result := protocol.CloseItemsPayload{
+		RequestID: m.RequestID,
+		Agents:    make([]protocol.ClosedAgent, 0, len(m.AgentIDs)),
+		Terminals: make([]protocol.ClosedTerminal, 0, len(m.TerminalIDs)),
+	}
 	for _, agentID := range m.AgentIDs {
-		if err := s.agentMgr.DeleteAgent(agentID); err != nil {
-			s.logger.Warn("failed to close agent", "agentId", agentID, "error", err)
+		if err := s.agentMgr.ArchiveAgent(agentID); err != nil {
+			s.logger.Warn("failed to archive agent", "agentId", agentID, "error", err)
+			continue
 		}
+		result.Agents = append(result.Agents, protocol.ClosedAgent{AgentID: agentID, ArchivedAt: time.Now().UTC().Format(time.RFC3339)})
 	}
 	for _, terminalID := range m.TerminalIDs {
-		if err := s.terminalMgr.KillTerminalAndWait(terminalID); err != nil {
+		err := s.terminalMgr.KillTerminalAndWait(terminalID)
+		if err == nil {
+			s.releaseTerminalSlot(terminalID)
+		} else {
 			s.logger.Warn("failed to close terminal", "terminalId", terminalID, "error", err)
 		}
+		result.Terminals = append(result.Terminals, protocol.ClosedTerminal{TerminalID: terminalID, Success: err == nil})
 	}
-	s.sendMessage(protocol.NewSessionMessage(&protocol.SetAgentModeResponse{
-		Type: "close_items_response",
-		Payload: protocol.SetAgentModeResponsePayload{
-			RequestID: m.RequestID,
-			Accepted:  true,
-		},
-	}))
+	s.sendMessage(protocol.NewSessionMessage(&protocol.CloseItemsResponse{Type: "close_items_response", Payload: result}))
 }
 
 func (s *Session) handleListCommands(m *protocol.ListCommandsRequest) {

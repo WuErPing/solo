@@ -30,7 +30,7 @@ func createTmuxSession(name string, workingDir *string, command *string) error {
 func killTmuxSession(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "kill-session", "-t", name).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "tmux", "kill-session", "-t", "="+name).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tmux kill-session: %s: %w", strings.TrimSpace(string(out)), err)
 	}

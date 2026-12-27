@@ -373,7 +373,7 @@ func TestHandleUpdateAgent_Found(t *testing.T) {
 // ---- handleCloseItems ----
 
 func TestHandleCloseItems(t *testing.T) {
-	_, ts := newTestWSServer(t)
+	server, ts := newTestWSServer(t)
 	agentID := createTestAgent(t, ts.URL, "client-close-create", "mock", t.TempDir())
 
 	conn := dialAndHello(t, ts.URL, "client-close")
@@ -390,8 +390,20 @@ func TestHandleCloseItems(t *testing.T) {
 		}),
 	})
 
-	// close_items produces agent_update messages; just drain briefly
-	drainMessagesWithTimeout(t, conn, 500)
+	response := readUntilType(t, conn, "close_items_response")
+	payload := decodeSessionPayload[struct {
+		Agents []struct {
+			AgentID    string `json:"agentId"`
+			ArchivedAt string `json:"archivedAt"`
+		} `json:"agents"`
+		Terminals []any `json:"terminals"`
+	}](t, response)
+	if len(payload.Agents) != 1 || payload.Agents[0].AgentID != agentID || payload.Agents[0].ArchivedAt == "" || payload.Terminals == nil {
+		t.Fatalf("missing per-item acknowledgement: %+v", payload)
+	}
+	if record := server.agentMgr.GetPersistedAgent(agentID); record == nil || record.ToSnapshot().ArchivedAt == nil {
+		t.Fatal("bulk close must archive rather than delete the agent")
+	}
 }
 
 // ---- handleListCommands (no agent) ----

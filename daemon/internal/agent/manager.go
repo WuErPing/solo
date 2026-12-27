@@ -239,8 +239,8 @@ func (m *AgentManager) Initialize(_ context.Context) error {
 	return nil
 }
 
-// CreateAgent creates a new agent session.
-func (m *AgentManager) CreateAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
+// prepareAgent initializes a session privately, before other clients can send to it.
+func (m *AgentManager) prepareAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
 	agentID := uuid.New().String()
 	provider := config.Provider
 
@@ -280,23 +280,62 @@ func (m *AgentManager) CreateAgent(ctx context.Context, config *protocol.AgentSe
 	// Transition to idle
 	agent.SetLifecycle(protocol.AgentIdle)
 
-	// Store in memory
+	return agent, nil
+}
+
+func (m *AgentManager) publishAgent(agent *ManagedAgent) {
+	m.subscribeToSession(agent)
 	m.mu.Lock()
-	m.agents[agentID] = agent
+	m.agents[agent.ID] = agent
 	m.mu.Unlock()
+	m.logger.Info("agent created", "agentId", agent.ID, "provider", agent.Provider)
+}
 
-	// Persist to disk
-	if err := m.storage.ApplySnapshot(agent); err != nil {
-		m.logger.Warn("failed to persist agent", "agentId", agentID, "error", err)
+// CreateAgent creates an idle agent without an initial turn.
+func (m *AgentManager) CreateAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*ManagedAgent, error) {
+	agent, err := m.prepareAgent(ctx, config, labels)
+	if err != nil {
+		return nil, err
 	}
-
-	// Subscribe to session events
-	go m.subscribeToSession(agent)
-
-	// Emit state change
+	if err := m.storage.ApplySnapshot(agent); err != nil {
+		m.logger.Warn("failed to persist agent", "agentId", agent.ID, "error", err)
+	}
+	m.publishAgent(agent)
 	m.emitState(agent)
+	return agent, nil
+}
 
-	m.logger.Info("agent created", "agentId", agentID, "provider", provider)
+// CreateWithMessage admits the complete draft before exposing the new agent.
+// The first running snapshot also commits the receipt, so there is no idle
+// window in which a second client can start a different turn.
+func (m *AgentManager) CreateWithMessage(ctx context.Context, request *protocol.CreateAgentRequest, created func(*ManagedAgent)) (*ManagedAgent, error) {
+	var text, id string
+	if request.InitialPrompt != nil {
+		text = *request.InitialPrompt
+	}
+	if request.ClientMessageID != nil {
+		id = *request.ClientMessageID
+	}
+	receipt, err := newReceipt(id, text, request.Images, request.Attachments)
+	if err != nil {
+		return nil, err
+	}
+	agent, err := m.prepareAgent(ctx, &request.Config, request.Labels)
+	if err != nil {
+		return nil, err
+	}
+	agent.submitMu.Lock()
+	defer agent.submitMu.Unlock()
+	err = m.startTurn(ctx, agent, text, request.Images, request.Attachments, id, false, receipt, func() {
+		m.publishAgent(agent)
+		created(agent)
+	}, nil)
+	if err != nil {
+		if sess := agent.GetSession(); sess != nil {
+			_ = sess.Close()
+		}
+		return nil, err
+	}
 	return agent, nil
 }
 
@@ -353,7 +392,7 @@ func (m *AgentManager) ResumeAgentFromPersistence(ctx context.Context, handle *p
 	if err := m.storage.ApplySnapshot(ag); err != nil {
 		m.logger.Warn("failed to persist resumed agent", "agentId", agentID, "error", err)
 	}
-	go m.subscribeToSession(ag)
+	m.subscribeToSession(ag)
 	m.emitState(ag)
 	m.logger.Info("agent resumed", "agentId", agentID, "provider", handle.Provider)
 	return ag, nil
@@ -494,11 +533,17 @@ func (m *AgentManager) ArchiveAgent(agentID string) error {
 	agent.SetLifecycle(protocol.AgentClosed)
 	now := timeNowUTC().Format(time.RFC3339)
 	agent.mu.Lock()
+	previous := agent.ArchivedAt
 	agent.ArchivedAt = &now
 	agent.mu.Unlock()
 
 	if err := m.storage.ApplySnapshot(agent); err != nil {
-		m.logger.Warn("failed to persist archive", "agentId", agentID, "error", err)
+		// Closing the provider cannot be undone, but the archive can be retried.
+		agent.mu.Lock()
+		agent.ArchivedAt = previous
+		agent.mu.Unlock()
+		m.emitState(agent)
+		return errors.Join(closeErr, fmt.Errorf("persist archive: %w", err))
 	}
 
 	m.mu.Lock()
@@ -560,7 +605,7 @@ func (m *AgentManager) RestoreArchivedAgent(ctx context.Context, agentID string)
 	if err := m.storage.ApplySnapshot(ag, WithUnarchived()); err != nil {
 		m.logger.Warn("failed to persist restored agent", "agentId", agentID, "error", err)
 	}
-	go m.subscribeToSession(ag)
+	m.subscribeToSession(ag)
 	m.emitState(ag)
 	m.logger.Info("agent restored with new context", "agentId", agentID, "provider", ag.Provider)
 	return ag, nil
@@ -691,7 +736,9 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 	// Persist state change
 	if err := m.storage.ApplySnapshot(agent, func(o *snapshotOptions) { o.receipt = receipt }); err != nil {
 		agent.SetError("Message could not be saved")
-		m.emitState(agent)
+		if m.GetAgent(agent.ID) == agent {
+			m.emitState(agent)
+		}
 		return fmt.Errorf("persist message: %w", err)
 	}
 	if onAccepted != nil {
@@ -900,7 +947,7 @@ func (m *AgentManager) ensureAgentSession(ctx context.Context, agent *ManagedAge
 	if err := m.storage.ApplySnapshot(agent); err != nil {
 		m.logger.Warn("failed to persist ensured agent session", "agentId", agent.ID, "error", err)
 	}
-	go m.subscribeToSession(agent)
+	m.subscribeToSession(agent)
 	m.emitState(agent)
 	m.logger.Info("agent session restored", "agentId", agent.ID, "provider", agent.Provider)
 	return agent, nil
@@ -1182,6 +1229,12 @@ func (m *AgentManager) subscribeToSession(agent *ManagedAgent) {
 		return
 	}
 
+	// Register synchronously so Run cannot broadcast its first event before
+	// this subscriber exists. Only the drain loop runs in the background.
+	go m.drainSession(agent, ch)
+}
+
+func (m *AgentManager) drainSession(agent *ManagedAgent, ch <-chan AgentStreamEvent) {
 	workCh := make(chan AgentStreamEvent, workChCapacity.Load())
 	go func() {
 		for event := range workCh {

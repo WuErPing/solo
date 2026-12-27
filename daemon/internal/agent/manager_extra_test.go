@@ -210,6 +210,47 @@ func TestAgentManagerDeleteAgent(t *testing.T) {
 	}
 }
 
+func TestPublishAgentSubscribesBeforeReturning(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	ag, err := m.prepareAgent(context.Background(), &protocol.AgentSessionConfig{Provider: "mock", Cwd: "/tmp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := newSubscribeSignalSession(ag.GetSession())
+	defer sess.Close()
+	ag.SetSession(sess)
+	m.publishAgent(ag)
+	select {
+	case <-sess.subscribed:
+	default:
+		t.Fatal("first turn could run before session subscription")
+	}
+}
+
+func TestArchiveWriteFailureAllowsRetry(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	ag, err := m.CreateAgent(context.Background(), &protocol.AgentSessionConfig{Provider: "mock", Cwd: "/tmp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file in place of the storage directory also fails for privileged users.
+	original := m.storage.baseDir
+	m.storage.baseDir = m.storage.recordPath(m.storage.Get(ag.ID))
+	if err := m.ArchiveAgent(ag.ID); err == nil {
+		t.Fatal("reported archive success on write failure")
+	}
+	m.storage.baseDir = original
+	if m.GetAgent(ag.ID) != ag || ag.ArchivedAt != nil || m.storage.Get(ag.ID).ArchivedAt != nil {
+		t.Fatal("failed archive should remain visible for retry")
+	}
+	if err := m.ArchiveAgent(ag.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m.storage.Get(ag.ID).ArchivedAt == nil || m.GetAgent(ag.ID) != nil {
+		t.Fatal("retry did not persist the archive")
+	}
+}
+
 func TestAgentManagerArchiveAgent(t *testing.T) {
 	m := createTestManagerWithMock(t)
 

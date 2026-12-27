@@ -156,17 +156,6 @@ func (s *Session) sendAgentStream(agentID string, event interface{}, timestamp t
 	}))
 }
 
-func (s *Session) sendProviderSnapshot() {
-	entries := s.registry.ToProviderSnapshotEntries()
-	s.sendMessage(protocol.NewSessionMessage(&protocol.ProvidersSnapshotUpdate{
-		Type: "providers_snapshot_update",
-		Payload: protocol.ProvidersSnapshotPayload{
-			Entries:     entries,
-			GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		},
-	}))
-}
-
 func (s *Session) handleGetProvidersSnapshot(m *protocol.GetProvidersSnapshotRequest) {
 	entries := s.registry.ToProviderSnapshotEntries()
 	s.sendMessage(protocol.NewSessionMessage(&protocol.GetProvidersSnapshotResponse{
