@@ -9,6 +9,7 @@ import {
   useHosts,
 } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { isNative } from "@/constants/platform";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import { settingsStyles } from "@/styles/settings";
 import { Button } from "@/components/ui/button";
@@ -600,6 +601,7 @@ function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?:
         >
           <Text style={styles.confirmText}>
             Remove {host.label}? This will delete its saved connections.
+            {isNative && " Any unsynced ideas, drafts and cached tasks for this host will also be removed from this device."}
           </Text>
           <View style={styles.confirmActions}>
             <Button

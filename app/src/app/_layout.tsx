@@ -1,6 +1,7 @@
 import "@/styles/unistyles";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { IdeaSync } from "@/screens/ideas/idea-sync";
 import * as Linking from "expo-linking";
 import * as Notifications from "@/utils/notifications";
 import {
@@ -968,6 +969,7 @@ function AppShell() {
 function RuntimeProviders({ children }: { children: ReactNode }) {
   return (
     <HostRuntimeBootstrapProvider>
+      {isNative && <IdeaSync />}
       <PushNotificationRouter />
       <SidebarCalloutProvider>
         <ToastProvider>

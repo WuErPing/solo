@@ -37,9 +37,8 @@ export function TaskDetails({
       )}
       {id && item ? (
         <IdeaCard
-          advanced={state.advanced}
+          state={state}
           item={item}
-          disabled={state.disabled}
           open={(e) => {
             state.reset();
             setEditor(e);
@@ -48,7 +47,12 @@ export function TaskDetails({
         />
       ) : id ? (
         <Text style={styles.meta}>
-          {state.loading ? "Loading task…" : state.issue || "Task no longer available."}
+          {state.loading
+            ? "Loading task…"
+            : state.issue ||
+              (state.book && !state.online
+                ? "Only the summary is saved on this device. Reconnect to load details."
+                : "Task no longer available.")}
         </Text>
       ) : null}
       {!editor && (
@@ -60,17 +64,12 @@ export function TaskDetails({
       {editor && (
         <IdeaEditor
           editor={editor}
-          saving={state.saving}
-          reconnecting={state.reconnecting}
-          retry={state.offline ? state.refresh : undefined}
-          conflict={!!editor.item && editor.item.version !== item?.version}
+          state={state}
           serverId={serverId}
           host={host}
-          disabled={state.disabled}
-          error={state.error ?? state.issue}
           close={close}
-          save={async (action) => {
-            if (await state.save(action)) {
+          save={async (action, draftKey) => {
+            if (await state.save(action, draftKey)) {
               setEditor(null);
               if (!id || action.action === "delete" || action.action === "cancel") onClose();
             }

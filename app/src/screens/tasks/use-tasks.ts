@@ -3,6 +3,7 @@ import { useAppVisible } from "@/hooks/use-app-visible";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { useConnectedHostsSnapshot } from "@/hooks/use-connected-hosts";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { getIdeaLibrary } from "@/stores/local-ideas";
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { Idea, TaskSummary } from "@server/server/schedule/ideas-schemas";
 import { countPending, type Task } from "./task-model";
@@ -88,17 +89,22 @@ export function useTasks(home = false) {
   const queries = useQueries({
     queries: hosts.map(({ serverId }) => {
       const client = getHostRuntimeStore().getClient(serverId);
+      const book = getIdeaLibrary(serverId);
       return {
         queryKey: ["tasks", serverId],
+        initialData: () => book?.tasks(),
+        initialDataUpdatedAt: 0,
         enabled: enabled && !!client && connected.some((h) => h.serverId === serverId),
         staleTime: 5000,
         refetchOnMount: true,
         refetchInterval: home ? 30000 : 10000,
         retry: 1,
         networkMode: "always" as const,
-        queryFn: () => {
+        queryFn: async () => {
           if (!client) throw new Error("Reconnect this host to continue.");
-          return overview(client);
+          const tasks = await overview(client);
+          if (client === getHostRuntimeStore().getClient(serverId)) book?.saveTasks(tasks);
+          return tasks;
         },
       };
     }),

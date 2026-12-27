@@ -36,6 +36,7 @@ import { getIsElectron, isDev, isNative } from "@/constants/platform";
 import { replaceFetchedAgentDirectory } from "@/utils/agent-directory-sync";
 import { useSessionStore } from "@/stores/session-store";
 import { clearHostVersionSnapshot } from "@/stores/host-version-snapshots-store";
+import { removeIdeaLibrary } from "@/stores/local-ideas";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
 
@@ -1579,6 +1580,7 @@ export class HostRuntimeStore {
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.setHostsAndSync(remaining);
     await this.persistHosts();
+    removeIdeaLibrary(serverId);
     clearHostVersionSnapshot(serverId);
     void AsyncStorage.removeItem(`solo:last-online:${serverId}`).catch(() => undefined);
   }
@@ -1606,6 +1608,7 @@ export class HostRuntimeStore {
       .filter((entry): entry is HostProfile => entry !== null);
     this.setHostsAndSync(next);
     await this.persistHosts();
+    if (!next.some(host => host.serverId === serverId)) removeIdeaLibrary(serverId);
   }
 
   private async upsertHostConnection(input: {

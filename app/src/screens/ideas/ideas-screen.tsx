@@ -20,7 +20,8 @@ import {
 import { IdeaEditor, type Editor } from "./idea-editor";
 import { Choices, styles } from "./idea-ui";
 import { useIsFocused } from "@/hooks/use-is-focused";
-import { useIdeas } from "./use-ideas";
+import { useIdeas, type IdeasState } from "./use-ideas";
+import { LocalDrafts, SyncStatus } from "./idea-local-ui";
 import { RunHistory } from "./idea-run-history";
 
 function statusColor(status?: string) {
@@ -69,19 +70,20 @@ function PlanDetails({ task }: { task: NonNullable<Idea["task"]> }) {
 }
 
 export function IdeaCard({
-  advanced,
+  state,
   item,
-  disabled,
   open,
   save,
 }: {
   item: Idea;
-  advanced: boolean;
-  disabled: boolean;
+  state: IdeasState;
   open: (editor: Editor) => void;
   save: (action: IdeasAction) => void;
 }) {
   const { task, id, version } = item;
+  const { advanced, disabled, online } = state;
+  const change = state.book?.snapshot().changes.find((c) => c.item.id === id);
+  const controlsDisabled = disabled || !online || !!change;
   const status = task?.status;
   const canAdjust = advanced && scheduled(item);
   const paused = status === "paused";
@@ -101,14 +103,15 @@ export function IdeaCard({
           {item.prompt}
         </Text>
       </Pressable>
+      {change && <SyncStatus state={state} change={change} />}
       {task && <PlanDetails task={task} />}
       <RunHistory item={item} />
-      {status === "running" ? (
+      {change?.conflict || change?.deleted ? null : status === "running" ? (
         advanced ? (
           <Button
             testID="task-stop"
             variant="secondary"
-            disabled={disabled}
+            disabled={controlsDisabled}
             onPress={() => open({ action: "stop", item })}
           >
             Stop run
@@ -120,7 +123,7 @@ export function IdeaCard({
         <View style={styles.row}>
           {scheduled(item) ? (
             <Button
-              disabled={disabled}
+              disabled={controlsDisabled}
               size="sm"
               variant="secondary"
               testID={paused ? "idea-resume" : "idea-pause"}
@@ -161,7 +164,7 @@ export function IdeaCard({
           )}
           {scheduled(item) ? (
             <Button
-              disabled={disabled}
+              disabled={controlsDisabled}
               size="sm"
               variant="ghost"
               testID="idea-cancel"
@@ -267,8 +270,8 @@ function HostIdeas({
     state.reset();
     setEditor(next);
   }
-  async function save(action: IdeasAction) {
-    if (!(await state.save(action))) return;
+  async function save(action: IdeasAction, draftKey?: string) {
+    if (!(await state.save(action, draftKey))) return;
     // A saved draft must never move a different page back to this host.
     if (!editor || activeEditor.current !== editor) return;
     if (action.action === "create") setSearch("");
@@ -345,7 +348,10 @@ function HostIdeas({
                 placeholderTextColor={theme.colors.foregroundMuted}
               />
             )}
-            {state.reconnecting ? (
+            <LocalDrafts state={state} open={open} />
+            {state.book && state.offline ? (
+              <Text style={styles.meta}>Offline · Ideas save on this device and sync when connected.</Text>
+            ) : state.reconnecting ? (
               <Text style={styles.meta}>Reconnecting…</Text>
             ) : (
               state.loading && <Text style={styles.meta}>Loading ideas…</Text>
@@ -357,28 +363,19 @@ function HostIdeas({
             )}
             {state.issue && <Text style={styles.error}>{state.issue}</Text>}
             {!editor && state.error && <Text style={styles.error}>{state.error}</Text>}
-            {!state.issue && !state.loading && !visible.length && (
+            {!state.issue && !state.loading && !visible.length && !state.book?.snapshot().drafts.length && (
               <Empty search={!!search} onPress={emptyAction} />
             )}
           </View>
         }
-        renderItem={({ item }) => (
-          <IdeaCard advanced={state.advanced} item={item} disabled={state.disabled} open={open} save={save} />
-        )}
+        renderItem={({ item }) => <IdeaCard state={state} item={item} open={open} save={save} />}
       />
       {editor && (
         <IdeaEditor
           editor={editor}
-          saving={state.saving}
-          conflict={Boolean(
-            editor.item && state.items.find((i) => i.id === editor.item?.id)?.version !== editor.item.version,
-          )}
+          state={state}
           serverId={serverId}
           host={host}
-          disabled={state.disabled}
-          error={state.error ?? state.issue}
-          reconnecting={state.reconnecting}
-          retry={state.offline ? state.refresh : undefined}
           close={() => open(null)}
           save={save}
         />

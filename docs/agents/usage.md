@@ -99,6 +99,12 @@ Solo checks the pane identity before restoring an input draft or sending text. I
 | Run immediately or on a timer | **Tasks → New** | Choose Now, a calendar schedule, local Cron or an interval in minutes. **Describe schedule** opens the optional [Schedule Assistant](../architecture/schedule-assistant.md). |
 | Fix a failing build | **Verify & retry** | Provide a trusted command such as `make ci` or review instructions for a fresh agent. Choose the total attempts and timeout. |
 
+### Android offline workflow
+
+Open **Ideas** for a paired host to work with its cached list. **Continue editing** restores a local draft. Saving, editing or deleting an idea updates the device first. Solo syncs pending changes when the app is in the foreground and the host connects, including on the next launch. Check **Pending sync**, **Retry sync** or any conflict before relying on the host copy. **Save as a new idea** preserves both versions without copying the schedule. Removing a host clears its local drafts and unsynced changes. Web writes require a live connection.
+
+Treat offline **Tasks** rows as cached summaries. **Save draft on device** stores a schedule locally. Reconnect, review the host and start window, then explicitly choose **Add to queue** or **Save schedule**. Task controls require a live connection. The host may still execute the previous instructions until a change syncs.
+
 ### Queue an overnight review
 
 1. Open **Usage** on the intended host. Check that usage reporting and the coding CLI refer to the same account.

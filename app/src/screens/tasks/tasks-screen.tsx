@@ -14,6 +14,7 @@ import {
   buildHostScheduleCreateRoute,
 } from "@/utils/host-routes";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { isNative } from "@/constants/platform";
 import { Choices, styles } from "../ideas/idea-ui";
 import { formatAt, providerName } from "../ideas/idea-model";
 import { useTasks } from "./use-tasks";
@@ -121,7 +122,13 @@ export function TasksScreen() {
   const [assistant, setAssistant] = useState(false);
   const chosen = hosts.find((h) => h.serverId === create);
   const visible = visibleTasks(rows, tab, filter, term);
+  const draftHosts = isNative
+    ? hosts
+        .filter((h) => !filter || h.serverId === filter)
+        .map((h) => ({ serverId: h.serverId, serverLabel: h.label }))
+    : null;
   const targets = connected.filter((h) => !filter || h.serverId === filter);
+  const options = draftHosts ?? targets;
   const hostName = (id: string) => hosts.find((h) => h.serverId === id)?.label ?? "All hosts";
   const detached = hosts.filter((h) => !connected.some((c) => c.serverId === h.serverId));
   function open(t: Task) {
@@ -131,7 +138,10 @@ export function TasksScreen() {
   }
   function add(id: string) {
     setChoose(false);
-    if (!getHostRuntimeStore().getClient(id)?.getLastServerInfoMessage()?.capabilities?.tasks) {
+    if (
+      targets.some((t) => t.serverId === id) &&
+      !getHostRuntimeStore().getClient(id)?.getLastServerInfoMessage()?.capabilities?.tasks
+    ) {
       router.push(buildHostScheduleCreateRoute(id));
       return;
     }
@@ -157,8 +167,8 @@ export function TasksScreen() {
               testID="task-new"
               size="sm"
               leftIcon={Plus}
-              disabled={!targets.length}
-              onPress={() => (targets.length === 1 ? add(targets[0].serverId) : setChoose(true))}
+              disabled={!options.length}
+              onPress={() => (options.length === 1 ? add(options[0].serverId) : setChoose(true))}
             >
               New
             </Button>
@@ -292,7 +302,7 @@ export function TasksScreen() {
       )}
       <AdaptiveModalSheet visible={choose} title="Run on which host?" onClose={() => setChoose(false)}>
         <View style={styles.form}>
-          {targets.map((h) => (
+          {options.map((h) => (
             <Button key={h.serverId} variant="secondary" onPress={() => add(h.serverId)}>
               {h.serverLabel}
             </Button>
