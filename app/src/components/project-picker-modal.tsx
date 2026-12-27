@@ -1,3 +1,4 @@
+import { useScreenRequest } from "@/hooks/use-screen-request";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -89,13 +90,20 @@ export function ProjectPickerModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const openProject = useOpenProject(serverId);
+  const { begin, cancel } = useScreenRequest(open, serverId);
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => setSearch(query), 160);
+    return () => clearTimeout(timer);
+  }, [open, query]);
 
   const directorySuggestionsQuery = useQuery({
-    queryKey: ["project-picker-directory-suggestions", serverId, query],
+    queryKey: ["project-picker-directory-suggestions", serverId, search],
     queryFn: async () => {
       if (!client) return [];
       const result = await client.getDirectorySuggestions({
-        query,
+        query: search,
         includeDirectories: true,
         includeFiles: false,
         limit: 30,
@@ -104,7 +112,7 @@ export function ProjectPickerModal() {
         result.entries?.flatMap((entry) => (entry.kind === "directory" ? [entry.path] : [])) ?? []
       );
     },
-    enabled: Boolean(client) && isConnected && open,
+    enabled: Boolean(client) && isConnected && open && query === search,
     staleTime: 15_000,
     retry: false,
   });
@@ -113,39 +121,44 @@ export function ProjectPickerModal() {
     () =>
       buildWorkingDirectorySuggestions({
         recommendedPaths,
-        serverPaths: directorySuggestionsQuery.data ?? [],
+        serverPaths: query === search ? directorySuggestionsQuery.data ?? [] : [],
         query,
       }),
-    [query, directorySuggestionsQuery.data, recommendedPaths],
+    [query, search, directorySuggestionsQuery.data, recommendedPaths],
   );
 
   const trimmedQuery = query.trim();
 
   const handleClose = useCallback(() => {
+    cancel();
     setOpen(false);
-  }, [setOpen]);
+  }, [cancel, setOpen]);
 
   const handleSelectPath = useCallback(
     async (path: string) => {
       const trimmed = path.trim();
       if (!trimmed || !client || !serverId) return;
 
+      const request = begin();
+      if (!request) return;
       setIsSubmitting(true);
       setErrorMessage(null);
       try {
-        const didOpenProject = await openProject(trimmed);
+        const didOpenProject = await openProject(trimmed, request.signal);
+        if (request.signal.aborted) return;
         if (didOpenProject) {
           setOpen(false);
         } else {
           setErrorMessage(`Couldn't open ${trimmed}. Check the path and try again.`);
         }
       } catch (error) {
-        setErrorMessage(toErrorMessage(error));
+        if (!request.signal.aborted) setErrorMessage(toErrorMessage(error));
       } finally {
-        setIsSubmitting(false);
+        request.finish();
+        if (!request.signal.aborted) setIsSubmitting(false);
       }
     },
-    [client, openProject, serverId, setOpen],
+    [begin, client, openProject, serverId, setOpen],
   );
 
   const handleSubmitCustom = useCallback(() => {
@@ -164,12 +177,14 @@ export function ProjectPickerModal() {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- initialization: reset form state when modal opens
       setQuery("");
+      setSearch("");
+      setIsSubmitting(false);
       setActiveIndex(0);
       setErrorMessage(null);
       const id = setTimeout(() => inputRef.current?.focus(), 0);
       return () => clearTimeout(id);
     }
-  }, [open]);
+  }, [open, serverId]);
 
   // Clamp active index
   useEffect(() => {
@@ -190,7 +205,7 @@ export function ProjectPickerModal() {
 
       if (key === "Escape") {
         event.preventDefault();
-        setOpen(false);
+        handleClose();
         return;
       }
 
@@ -219,7 +234,7 @@ export function ProjectPickerModal() {
 
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [activeIndex, handleSelectPath, handleSubmitCustom, open, options, trimmedQuery, setOpen]);
+  }, [activeIndex, handleSelectPath, handleSubmitCustom, open, options, trimmedQuery, handleClose]);
 
   const panelStyle = useMemo(
     () => [

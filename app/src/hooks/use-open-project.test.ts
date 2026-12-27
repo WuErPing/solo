@@ -116,6 +116,29 @@ describe("openProjectDirectly", () => {
     expect(replaceRoute).toHaveBeenCalledWith("/h/server-1/workspace/1");
   });
 
+  it("ignores an open result after the picker has closed", async () => {
+    const cancel = new AbortController();
+    const pending = openProjectDirectly({
+      serverId: SERVER_ID,
+      projectPath: WORKSPACE_ID,
+      isConnected: true,
+      signal: cancel.signal,
+      client: {
+        openProject: vi.fn(async () => ({
+          requestId: "old", error: null, workspace: { id: "late" } as never,
+        })),
+      },
+      mergeWorkspaces: useSessionStore.getState().mergeWorkspaces,
+      setHasHydratedWorkspaces: useSessionStore.getState().setHasHydratedWorkspaces,
+      openDraftTab: createOpenDraftTab(),
+      replaceRoute,
+    });
+    cancel.abort();
+    expect(await pending).toBe(false);
+    expect(useWorkspaceLayoutStore.getState().layoutByWorkspace).toEqual({});
+    expect(replaceRoute).not.toHaveBeenCalled();
+  });
+
   it("does not navigate or seed tabs when openProject fails", async () => {
     const result = await openProjectDirectly({
       serverId: SERVER_ID,

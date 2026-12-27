@@ -1,7 +1,7 @@
 import { MenuHeader } from "@/components/headers/menu-header";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { Button } from "@/components/ui/button";
-import { useHosts, useHostAvailability } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts, useHostAvailability, useHostGroupAvailability } from "@/runtime/host-runtime";
 import { groupWorkbench, WORKBENCH_LABELS, WORKBENCH_ORDER } from "@/utils/workbench";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, Pressable, ScrollView, RefreshControl } from "react-native";
@@ -135,12 +135,15 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
-  const { agents, isInitialLoad, isRevalidating, refreshAll } = useAggregatedAgents();
+  const [scope, setScope] = useState<string | null>(serverId ?? null);
+  const [limit, setLimit] = useState(30);
+  const { agents, isInitialLoad, isRevalidating, refreshAll } = useAggregatedAgents({ serverId: scope ?? undefined });
 
   const [selectedBucket, setSelectedBucket] = useState<SidebarStateBucket | null>(null);
 
   const hosts = useHosts();
-  const [scope, setScope] = useState<string | null>(serverId ?? null);
+  const shownHosts = useMemo(() => scope ? hosts.filter((host) => host.serverId === scope) : hosts, [scope, hosts]);
+  const availability = useHostGroupAvailability(shownHosts);
   const groups = useMemo(() => groupWorkbench(agents, scope), [agents, scope]);
   const displayedAgents = useMemo(
     () => (selectedBucket ? groups[selectedBucket] : WORKBENCH_ORDER.flatMap((key) => groups[key])),
@@ -186,6 +189,7 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
               variant={scope === host.serverId ? "secondary" : "ghost"}
               accessibilityState={{ selected: scope === host.serverId }}
               onPress={() => {
+                setLimit(30);
                 setScope(host.serverId);
                 setSelectedBucket(null);
               }}
@@ -203,13 +207,23 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
               icon={icons[bucket]}
               color={getStatusDotColor({ theme, bucket }) ?? theme.colors.foregroundMuted}
               isActive={selectedBucket === bucket}
-              onPress={() => setSelectedBucket(selectedBucket === bucket ? null : bucket)}
+              onPress={() => {
+                setLimit(30);
+                setSelectedBucket(selectedBucket === bucket ? null : bucket);
+              }}
             />
           ))}
         </View>
 
         {/* Agent Grid */}
-        {isInitialLoad ? (
+        {shownHosts.length > 0 && availability === "offline" && !displayedAgents.length ? (
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyTitle}>Host offline</Text>
+            <Button onPress={() => shownHosts.forEach((host) => {
+              void getHostRuntimeStore().retryConnection(host.serverId);
+            })}>Retry</Button>
+          </View>
+        ) : isInitialLoad ? (
           <View style={styles.loadingContainer}>
             <Activity size={32} color={theme.colors.foregroundMuted} />
             <Text style={styles.loadingText}>Loading agents...</Text>
@@ -230,10 +244,13 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
           </View>
         ) : (
           <View style={isCompact ? styles.agentGridCompact : styles.agentGrid}>
-            {displayedAgents.map((agent) => (
+            {displayedAgents.slice(0, limit).map((agent) => (
               <AgentCard key={`${agent.serverId}:${agent.id}`} agent={agent} />
             ))}
           </View>
+        )}
+        {displayedAgents.length > limit && (
+          <Button onPress={() => setLimit((count) => count + 30)}>Load more</Button>
         )}
       </ScrollView>
       {serverId ? <WorkbenchNav serverId={serverId} current="Inbox" /> : null}

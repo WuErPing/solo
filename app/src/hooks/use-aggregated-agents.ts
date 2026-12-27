@@ -20,17 +20,20 @@ export interface AggregatedAgentsResult {
 
 export function useAggregatedAgents(options?: {
   includeArchived?: boolean;
+  serverId?: string;
 }): AggregatedAgentsResult {
   const daemons = useHosts();
+  const only = options?.serverId;
+  const hosts = useMemo(() => only ? daemons.filter((host) => host.serverId === only) : daemons, [daemons, only]);
   const runtime = getHostRuntimeStore();
   const includeArchived = options?.includeArchived ?? false;
   const readLoading = useCallback(
     () =>
-      daemons.some(({ serverId }) => {
+      hosts.some(({ serverId }) => {
         const status = runtime.getSnapshot(serverId)?.agentDirectoryStatus ?? "initial_loading";
         return status === "initial_loading" || status === "revalidating";
       }),
-    [daemons, runtime],
+    [hosts, runtime],
   );
   const isLoading = useSyncExternalStore(
     (onStoreChange) => runtime.subscribeAll(onStoreChange),
@@ -41,8 +44,8 @@ export function useAggregatedAgents(options?: {
   const sessionAgents = useSessionStore(
     useShallow((state) => {
       const result: Record<string, Map<string, Agent> | undefined> = {};
-      for (const [serverId, session] of Object.entries(state.sessions)) {
-        result[serverId] = session.agents;
+      for (const { serverId } of hosts) {
+        result[serverId] = state.sessions[serverId]?.agents;
       }
       return result;
     }),
@@ -55,7 +58,7 @@ export function useAggregatedAgents(options?: {
   const agents = useMemo(() => {
     const allAgents: AggregatedAgent[] = [];
     const serverLabelById = new Map(
-      daemons.map((daemon) => [daemon.serverId, daemon.label] as const),
+      hosts.map((daemon) => [daemon.serverId, daemon.label] as const),
     );
 
     // Derive agent directory from all sessions
@@ -105,7 +108,7 @@ export function useAggregatedAgents(options?: {
     });
 
     return allAgents;
-  }, [daemons, includeArchived, sessionAgents]);
+  }, [hosts, includeArchived, sessionAgents]);
 
   return {
     agents,

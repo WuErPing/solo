@@ -17,6 +17,7 @@ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 interface OpenProjectDirectlyInput {
   serverId: string;
   projectPath: string;
+  signal?: AbortSignal;
   isConnected: boolean;
   client: Pick<DaemonClient, "openProject"> | null;
   mergeWorkspaces: (serverId: string, workspaces: Iterable<WorkspaceDescriptor>) => void;
@@ -33,7 +34,7 @@ export async function openProjectDirectly(input: OpenProjectDirectlyInput): Prom
   }
 
   const payload = await input.client.openProject(trimmedPath);
-  if (payload.error || !payload.workspace) {
+  if (input.signal?.aborted || payload.error || !payload.workspace) {
     return false;
   }
 
@@ -54,7 +55,7 @@ export async function openProjectDirectly(input: OpenProjectDirectlyInput): Prom
   return true;
 }
 
-export function useOpenProject(serverId: string | null): (path: string) => Promise<boolean> {
+export function useOpenProject(serverId: string | null): (path: string, signal?: AbortSignal) => Promise<boolean> {
   const normalizedServerId = serverId?.trim() ?? "";
   const client = useHostRuntimeClient(normalizedServerId);
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
@@ -62,10 +63,11 @@ export function useOpenProject(serverId: string | null): (path: string) => Promi
   const setHasHydratedWorkspaces = useSessionStore((state) => state.setHasHydratedWorkspaces);
 
   return useCallback(
-    async (path: string) => {
+    async (path: string, signal?: AbortSignal) => {
       return openProjectDirectly({
         serverId: normalizedServerId,
         projectPath: path,
+        signal,
         isConnected,
         client,
         mergeWorkspaces,

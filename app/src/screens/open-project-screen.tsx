@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { availabilityLabel } from "@/runtime/host-recovery";
-import { useHosts, useHostAvailability } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts, useHostAvailability } from "@/runtime/host-runtime";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { groupWorkbench, recentWorkspaces } from "@/utils/workbench";
@@ -39,16 +39,15 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
   const label = status === "offline" ? "Offline snapshot" : availabilityLabel[status];
   const host = hosts.find((h) => h.serverId === serverId);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
-  const { agents } = useAggregatedAgents();
+  const { agents } = useAggregatedAgents({ serverId });
   const last = useLastNavigationWorkspaceRouteSelection();
   const { groups, first } = useMemo(() => {
-    const local = agents.filter((agent) => agent.serverId === serverId);
     const [first] = recentWorkspaces(
       Array.from(workspaces?.values() ?? []),
-      local,
+      agents,
       last?.serverId === serverId ? last.workspaceId : undefined,
     );
-    return { groups: groupWorkbench(local, serverId), first };
+    return { groups: groupWorkbench(agents, serverId), first };
   }, [agents, last, serverId, workspaces]);
   const openInbox = useCallback(
     () => router.navigate(buildHostDashboardRoute(serverId)),
@@ -183,6 +182,7 @@ function ProjectRow({
 }
 
 export function OpenProjectScreen({ serverId }: { serverId: string }) {
+  const phase = useHostAvailability(serverId);
   const openDesktopAgentList = usePanelStore((s) => s.openDesktopAgentList);
   const openProjectPicker = useOpenProjectPicker(serverId);
   const hasHydrated = useSessionStore((s) => s.sessions[serverId]?.hasHydratedWorkspaces ?? false);
@@ -217,6 +217,7 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
       variant={hasProjects ? "outline" : "default"}
       size={hasProjects ? "sm" : "md"}
       leftIcon={FolderOpen}
+      disabled={phase !== "online"}
       onPress={handleOpenPicker}
       testID="open-project-submit"
     >
@@ -244,13 +245,20 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
             <View style={styles.logo}>
               <SoloLogo size={56} />
             </View>
-            <Text style={styles.heading}>What shall we build today?</Text>
-            {hasHydrated ? (
+            <Text style={styles.heading}>
+              {phase === "offline" ? "Host offline" : phase !== "online" || !hasHydrated
+                ? "Loading projects…" : "What shall we build today?"}
+            </Text>
+            {phase === "online" && hasHydrated ? (
               <Text style={styles.subtitle}>
                 Add a project folder to start running agents on your codebase
               </Text>
             ) : null}
-            <View style={styles.cta}>{addProject}</View>
+            <View style={styles.cta}>
+              {phase === "offline" ?
+                <Button onPress={() => void getHostRuntimeStore().retryConnection(serverId)}>Retry</Button> :
+                addProject}
+            </View>
           </View>
         }
         ListFooterComponent={

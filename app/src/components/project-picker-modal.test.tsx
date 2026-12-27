@@ -287,7 +287,7 @@ describe("ProjectPickerModal", () => {
     typePath("/Users/andy/code/new-repo");
     await pressSubmit();
 
-    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/new-repo");
+    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/new-repo", expect.any(AbortSignal));
     await vi.waitFor(() => {
       expect(setProjectPickerOpen).toHaveBeenCalledWith(false);
     });
@@ -301,7 +301,7 @@ describe("ProjectPickerModal", () => {
 
     await pressKeyboardGo();
 
-    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/solo");
+    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/solo", expect.any(AbortSignal));
   });
 
   it("offers the raw typed path as a row when nothing matches", () => {
@@ -362,7 +362,7 @@ describe("ProjectPickerModal", () => {
 
     // A bare substring is not a confirmable path, so Enter commits the
     // highlighted suggestion at activeIndex 0.
-    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/solo");
+    expect(openProject).toHaveBeenCalledWith("/Users/andy/code/solo", expect.any(AbortSignal));
   });
 
   it("clears a previous error when the query changes", async () => {

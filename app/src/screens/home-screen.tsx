@@ -1,3 +1,4 @@
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { memo, useState } from "react";
 import { router, type Href } from "expo-router";
 import {
@@ -94,7 +95,7 @@ const HostCard = memo(function HostCard({ host }: { host: HostProfile }) {
   const transports = Array.from(
     new Set(host.connections.map(({ type }) => (type === "relay" ? "Relay" : "Direct"))),
   ).join(" + ");
-  async function retry() {
+  const retry = useExclusiveAction(async () => {
     setRetrying(true);
     try {
       await getHostRuntimeStore().retryConnection(host.serverId);
@@ -103,7 +104,7 @@ const HostCard = memo(function HostCard({ host }: { host: HostProfile }) {
     } finally {
       setRetrying(false);
     }
-  }
+  });
   const color = online ? theme.colors.accentBright : theme.colors.foregroundMuted;
   return (
     <View style={styles.card} testID={`home-card-${host.serverId}`}>
@@ -159,6 +160,7 @@ function ContinueWorkspace({ hosts }: { hosts: HostProfile[] }) {
     last ? state.sessions[last.serverId]?.workspaces.get(last.workspaceId) : undefined,
   );
   const host = hosts.find(({ serverId }) => serverId === last?.serverId);
+  const status = useHostAvailability(last?.serverId ?? "");
   if (!last || !host || !workspace) return null;
   return (
     <Pressable
@@ -169,10 +171,11 @@ function ContinueWorkspace({ hosts }: { hosts: HostProfile[] }) {
     >
       <View style={styles.details}>
         <Text style={styles.muted} numberOfLines={1}>
-          Continue · {host.label}
+          Continue · {host.label}{status === "offline" ? " · Offline" : ""}
         </Text>
         <Text style={styles.name} numberOfLines={1}>
-          {workspace.projectDisplayName} / {workspace.name}
+          {workspace.projectDisplayName && workspace.projectDisplayName !== workspace.name ?
+            workspace.projectDisplayName + " / " : ""}{workspace.name}
         </Text>
       </View>
       <ArrowRight size={20} color={theme.colors.accentBright} />

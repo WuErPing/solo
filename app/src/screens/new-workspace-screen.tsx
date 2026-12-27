@@ -1,3 +1,4 @@
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PressableStateCallbackType } from "react-native";
@@ -623,7 +624,7 @@ export function NewWorkspaceScreen({
     [buildCreateWorktreeInput, createdWorkspace, mergeWorkspaces, serverId, withConnectedClient],
   );
 
-  const handleCreateChatAgent = useCallback(
+  const handleCreateChatAgent = useExclusiveAction(
     async (payload: MessagePayload) => {
       try {
         setPendingAction("chat");
@@ -642,7 +643,6 @@ export function NewWorkspaceScreen({
         toast.error(message);
       }
     },
-    [composerState, draftKey, ensureWorkspace, serverId, toast],
   );
 
   const workspaceTitle = computeWorkspaceTitle(workspace, displayName, sourceDirectory);
