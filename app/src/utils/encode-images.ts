@@ -6,5 +6,9 @@ type ImageInput = AttachmentMetadata;
 export async function encodeImages(
   images?: ImageInput[],
 ): Promise<{ data: string; mimeType: string }[] | undefined> {
-  return await encodeAttachmentsForSend(images);
+  const encoded = await encodeAttachmentsForSend(images);
+  if (images?.length && encoded?.length !== images.length) {
+    throw new Error("Image unavailable. Edit the message and attach it again.");
+  }
+  return encoded;
 }

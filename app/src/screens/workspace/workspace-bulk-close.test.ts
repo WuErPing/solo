@@ -73,92 +73,46 @@ describe("workspace bulk close helpers", () => {
     );
   });
 
-  it("closes all tabs immediately and fires one mixed closeItems RPC in the background", async () => {
+  it("keeps unconfirmed sessions visible and closes only acknowledged or local tabs", async () => {
     const groups = classifyBulkClosableTabs([
-      makeAgentTab("a1"),
-      makeTerminalTab("t1"),
-      makeTerminalTab("t2"),
-      makeFileTab("/repo/README.md"),
+      makeAgentTab("a1"), makeTerminalTab("t1"), makeTerminalTab("t2"), makeFileTab("/repo/README.md"),
     ]);
-    const closedTabIds: string[] = [];
-    const cleanupCalls: { tabId: string; target?: WorkspaceTabDescriptor["target"] }[] = [];
-    const closeItems = vi.fn(async () => ({
-      agents: [{ agentId: "a1", archivedAt: "2026-04-01T04:00:00.000Z" }],
-      terminals: [
-        { terminalId: "t1", success: true },
-        { terminalId: "t2", success: false },
-      ],
-      requestId: "req-1",
-    }));
-
-    await closeBulkWorkspaceTabs({
-      groups,
-      client: { closeItems },
-      closeTab: async (tabId, action) => {
-        closedTabIds.push(tabId);
-        await action();
-      },
-      closeWorkspaceTabWithCleanup: (input) => {
-        cleanupCalls.push(input);
-      },
-      logLabel: "all tabs",
+    const acknowledgement = Promise.withResolvers<void>();
+    const archive = vi.fn(() => acknowledgement.promise);
+    const closeTerminal = vi.fn(async (id: string) => {
+      if (id === "t2") throw new Error("offline");
     });
-
-    expect(closeItems).toHaveBeenCalledTimes(1);
-    expect(closeItems).toHaveBeenCalledWith({
-      agentIds: ["a1"],
-      terminalIds: ["t1", "t2"],
+    const cleanup = vi.fn();
+    const warn = vi.fn();
+    const closing = closeBulkWorkspaceTabs({
+      groups, archive, closeTerminal,
+      closeTab: async (_, action) => action(),
+      closeWorkspaceTabWithCleanup: cleanup,
+      logLabel: "all", warn,
     });
-    expect(closedTabIds).toEqual([
-      "agent_a1",
-      "terminal_t1",
-      "terminal_t2",
-      "file_/repo/README.md",
-    ]);
-    expect(cleanupCalls).toEqual([
-      { tabId: "agent_a1", target: { kind: "agent", agentId: "a1" } },
-      { tabId: "terminal_t1", target: { kind: "terminal", terminalId: "t1" } },
-      { tabId: "terminal_t2", target: { kind: "terminal", terminalId: "t2" } },
-      { tabId: "file_/repo/README.md" },
+    expect(cleanup).not.toHaveBeenCalledWith(expect.objectContaining({ tabId: "agent_a1" }));
+    acknowledgement.resolve();
+    await closing;
+    expect(archive).toHaveBeenCalledWith("a1");
+    expect(closeTerminal).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(cleanup.mock.calls.map(([item]) => item.tabId).sort()).toEqual([
+      "agent_a1", "file_/repo/README.md", "terminal_t1",
     ]);
   });
 
-  it("still closes all tabs when the mixed closeItems RPC fails", async () => {
-    const groups = classifyBulkClosableTabs([
-      makeAgentTab("a1"),
-      makeTerminalTab("t1"),
-      makeFileTab("/repo/README.md"),
-    ]);
-    const closedTabIds: string[] = [];
-    const cleanupCalls: { tabId: string; target?: WorkspaceTabDescriptor["target"] }[] = [];
+  it("retains the original agent tab if the host rejects the archive", async () => {
+    const cleanup = vi.fn();
     const warn = vi.fn();
-
     await closeBulkWorkspaceTabs({
-      groups,
-      client: {
-        closeItems: async () => {
-          throw new Error("rpc failed");
-        },
-      },
-      closeTab: async (tabId, action) => {
-        closedTabIds.push(tabId);
-        await action();
-      },
-      closeWorkspaceTabWithCleanup: (input) => {
-        cleanupCalls.push(input);
-      },
-      warn,
-      logLabel: "others",
+      groups: classifyBulkClosableTabs([makeAgentTab("a1")]),
+      archive: async () => { throw new Error("cannot connect"); },
+      closeTerminal: vi.fn(),
+      closeTab: async (_, action) => action(),
+      closeWorkspaceTabWithCleanup: cleanup,
+      logLabel: "others", warn,
     });
-
-    await Promise.resolve();
-
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(closedTabIds).toEqual(["agent_a1", "terminal_t1", "file_/repo/README.md"]);
-    expect(cleanupCalls).toEqual([
-      { tabId: "agent_a1", target: { kind: "agent", agentId: "a1" } },
-      { tabId: "terminal_t1", target: { kind: "terminal", terminalId: "t1" } },
-      { tabId: "file_/repo/README.md" },
-    ]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(cleanup).not.toHaveBeenCalled();
   });
 });

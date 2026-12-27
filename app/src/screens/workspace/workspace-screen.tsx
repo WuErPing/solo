@@ -417,6 +417,7 @@ function WorkspaceScreenContent({
     },
   });
   const killTerminalMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (terminalId: string) => {
       if (!client) {
         throw new Error("Host is not connected");
@@ -428,7 +429,7 @@ function WorkspaceScreenContent({
       return payload;
     },
   });
-  const { archiveAgent } = useArchiveAgent();
+  const { archiveAgent } = useArchiveAgent({ optimistic: false });
 
   useEffect(() => {
     if (!isRouteFocused || !client || !isConnected || !workspaceDirectory) {
@@ -1106,6 +1107,13 @@ function WorkspaceScreenContent({
           return;
         }
 
+        try {
+          await killTerminalAsync(terminalId);
+        } catch {
+          void queryClient.invalidateQueries({ queryKey: terminalsQueryKey });
+          toast.error("Terminal close unconfirmed. Check the host and retry.");
+          return;
+        }
         queryClient.setQueryData<ListTerminalsPayload>(
           terminalsQueryKey,
           removeTerminalFromPayload(terminalId),
@@ -1119,15 +1127,13 @@ function WorkspaceScreenContent({
           });
         }
 
-        void killTerminalAsync(terminalId).catch(() => {
-          void queryClient.invalidateQueries({ queryKey: terminalsQueryKey });
-        });
       });
     },
     [
       closeTab,
       closeWorkspaceTabWithCleanup,
       killTerminalAsync,
+      toast,
       persistenceKey,
       queryClient,
       terminalsQueryKey,
@@ -1160,6 +1166,12 @@ function WorkspaceScreenContent({
           }
         }
 
+        try {
+          await archiveAgent({ serverId: normalizedServerId, agentId });
+        } catch {
+          toast.error("Archive unconfirmed. Check the host and retry.");
+          return;
+        }
         setHoveredTabKey((current) => (current === tabId ? null : current));
         setHoveredCloseTabKey((current) => (current === tabId ? null : current));
         if (persistenceKey) {
@@ -1169,11 +1181,9 @@ function WorkspaceScreenContent({
           });
         }
 
-        // Errors (e.g. timeout) are handled by the mutation's onSettled callback
-        void archiveAgent({ serverId: normalizedServerId, agentId }).catch(() => {});
       });
     },
-    [archiveAgent, closeTab, closeWorkspaceTabWithCleanup, normalizedServerId, persistenceKey],
+    [archiveAgent, closeTab, closeWorkspaceTabWithCleanup, normalizedServerId, persistenceKey, toast],
   );
 
   const handleCloseDraftOrFileTab = useCallback(
@@ -1330,7 +1340,8 @@ function WorkspaceScreenContent({
       }
 
       await closeBulkWorkspaceTabs({
-        client,
+        archive: (agentId) => archiveAgent({ serverId: normalizedServerId, agentId }),
+        closeTerminal: killTerminalAsync,
         groups,
         closeTab,
         closeWorkspaceTabWithCleanup: (cleanupInput) => {
@@ -1340,16 +1351,14 @@ function WorkspaceScreenContent({
           closeWorkspaceTabWithCleanup(cleanupInput);
         },
         logLabel,
-        warn: (message, payload) => {
-          console.warn(message, payload);
-        },
+        warn: (message) => toast.error(message),
       });
 
       const closedKeys = new Set(tabsToClose.map((tab) => tab.key));
       setHoveredTabKey((current) => (current && closedKeys.has(current) ? null : current));
       setHoveredCloseTabKey((current) => (current && closedKeys.has(current) ? null : current));
     },
-    [client, closeTab, closeWorkspaceTabWithCleanup, persistenceKey],
+    [archiveAgent, normalizedServerId, killTerminalAsync, closeTab, closeWorkspaceTabWithCleanup, persistenceKey, toast],
   );
 
   const handleCloseTabsToLeftInPane = useCallback(

@@ -1,3 +1,4 @@
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useHostLabel } from "@/runtime/host-runtime";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useMemo, useState, useCallback } from "react";
@@ -26,7 +27,7 @@ export function SessionsScreen({ serverId }: { serverId: string }) {
 function SessionsScreenContent({ serverId }: { serverId: string }) {
   const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
-  const { agents, hasMore, isInitialLoad, isLoadingMore, isRevalidating, loadMore, refreshAll } =
+  const { agents, hasMore, isInitialLoad, isLoadingMore, isLoadMoreError, isRevalidating, error, loadMore, refreshAll } =
     useAgentHistory({
       serverId,
     });
@@ -68,6 +69,10 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
     [hasMore, loadMore, isLoadingMore],
   );
 
+  const { pending, issue, retry } = useHostReadState(
+    serverId, sortedAgents.length > 0, isInitialLoad, error, isLoadMoreError ? loadMore : handleRefresh,
+  );
+
   return (
     <View style={styles.container}>
       <MenuHeader
@@ -78,12 +83,13 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
           </Text>
         }
       />
-      {isInitialLoad ? (
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating || isLoadingMore} />
+      {pending ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
         </View>
       ) : null}
-      {!isInitialLoad && sortedAgents.length === 0 ? (
+      {!pending && !issue && sortedAgents.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No sessions yet</Text>
           <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
@@ -91,7 +97,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
           </Button>
         </View>
       ) : null}
-      {!isInitialLoad && sortedAgents.length > 0 ? (
+      {!pending && sortedAgents.length > 0 ? (
         <AgentList
           agents={sortedAgents}
           showCheckoutInfo={false}

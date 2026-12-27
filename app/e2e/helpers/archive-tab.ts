@@ -263,7 +263,9 @@ export async function reloadWorkspace(page: Page, workspaceId: string): Promise<
 }
 
 export async function openSessions(page: Page): Promise<void> {
-  const sessionsButton = page.getByTestId("sidebar-sessions");
+  const sessionsButton = page.getByTestId("sidebar-sessions")
+    .or(page.getByTestId(`home-recent-${getServerId()}`))
+    .filter({ visible: true }).first();
   await expect(sessionsButton).toBeVisible({ timeout: 30_000 });
   await sessionsButton.click();
   await expect(page).toHaveURL(new RegExp(`${buildHostSessionsRoute(getServerId())}$`), {
@@ -298,24 +300,11 @@ export async function archiveAgentFromSessions(
 ): Promise<void> {
   const row = getSessionRowByTitle(page, input.title);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  const box = await row.boundingBox();
-  if (!box) {
-    throw new Error(`Could not read bounding box for session row ${input.agentId}.`);
-  }
-
-  // Long-press the row. Idle agents are archived immediately (no modal).
-  // Running/initializing agents show a confirmation modal instead.
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(900);
-  await page.mouse.up();
-
-  // If a confirmation modal appears (running agent), click the archive button.
-  const archiveButton = page.getByTestId("agent-action-archive").first();
-  const modalVisible = await archiveButton.isVisible().catch(() => false);
-  if (modalVisible) {
-    await archiveButton.click();
-  }
-
+  const action = page.getByTestId(`session-archive-${input.agentId}`);
+  await action.click();
+  await page.getByTestId("agent-action-cancel").click();
+  await expect(row).not.toContainText("Archived");
+  await action.click();
+  await page.getByTestId("agent-action-archive").click();
   await expectSessionRowArchived(page, input.title);
 }

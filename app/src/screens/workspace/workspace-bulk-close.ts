@@ -1,4 +1,3 @@
-import type { DaemonClient } from "@server/client/daemon-client";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 
 export interface BulkClosableTabGroups {
@@ -13,7 +12,8 @@ interface CloseWorkspaceTabWithCleanupInput {
 }
 
 interface CloseBulkWorkspaceTabsInput {
-  client: Pick<DaemonClient, "closeItems"> | null;
+  archive: (agentId: string) => Promise<void>;
+  closeTerminal: (terminalId: string) => Promise<unknown>;
   groups: BulkClosableTabGroups;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
   closeWorkspaceTabWithCleanup: (input: CloseWorkspaceTabWithCleanupInput) => void;
@@ -67,45 +67,33 @@ export function buildBulkCloseConfirmationMessage(input: BulkClosableTabGroups):
 }
 
 export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): Promise<void> {
-  const { client, groups, closeTab, closeWorkspaceTabWithCleanup, logLabel, warn } = input;
-  const hasDestructiveTabs = groups.agentTabs.length > 0 || groups.terminalTabs.length > 0;
-
-  if (hasDestructiveTabs && client) {
-    void client
-      .closeItems({
-        agentIds: groups.agentTabs.map((tab) => tab.agentId),
-        terminalIds: groups.terminalTabs.map((tab) => tab.terminalId),
-      })
-      .catch((error) => {
-        warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, { error });
-      });
-  } else if (hasDestructiveTabs) {
-    warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, {
-      error: new Error("Daemon client not available"),
+  const { groups, archive, closeTerminal, closeTab, closeWorkspaceTabWithCleanup } = input;
+  // Older hosts permanently delete agents in closeItems. Use the archive
+  // endpoint explicitly and commit only confirmed closes, including on LAN.
+  const failed: string[] = [];
+  const close = (tabId: string, target?: WorkspaceTabDescriptor["target"]) =>
+    closeTab(tabId, async () => {
+      try {
+        if (target?.kind === "agent") await archive(target.agentId);
+        if (target?.kind === "terminal") await closeTerminal(target.terminalId);
+        closeWorkspaceTabWithCleanup({ tabId, target });
+      } catch {
+        failed.push(tabId);
+      }
     });
+  const jobs = [
+    ...groups.otherTabs.map(({ tabId }) => () => close(tabId)),
+    ...groups.agentTabs.map(({ tabId, agentId }) => () => close(tabId, { kind: "agent", agentId })),
+    ...groups.terminalTabs.map(({ tabId, terminalId }) => () => close(tabId, { kind: "terminal", terminalId })),
+  ];
+  // Bound the number of simultaneous host requests for a large pane.
+  async function worker() {
+    for (let job = jobs.shift(); job; job = jobs.shift()) await job();
   }
-
-  for (const { tabId, agentId } of groups.agentTabs) {
-    void closeTab(tabId, async () => {
-      closeWorkspaceTabWithCleanup({
-        tabId,
-        target: { kind: "agent", agentId },
-      });
-    });
-  }
-
-  for (const { tabId, terminalId } of groups.terminalTabs) {
-    void closeTab(tabId, async () => {
-      closeWorkspaceTabWithCleanup({
-        tabId,
-        target: { kind: "terminal", terminalId },
-      });
-    });
-  }
-
-  for (const { tabId } of groups.otherTabs) {
-    void closeTab(tabId, async () => {
-      closeWorkspaceTabWithCleanup({ tabId });
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  if (failed.length) {
+    input.warn?.(`Could not confirm closing ${failed.length} tab(s). Check the host and retry.`, {
+      scope: input.logLabel, failed,
     });
   }
 }

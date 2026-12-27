@@ -329,7 +329,7 @@ export function clearArchiveAgentPending(input: IsAgentArchivingInput): void {
   });
 }
 
-export function useArchiveAgent() {
+export function useArchiveAgent({ optimistic = true } = {}) {
   const queryClient = useQueryClient();
 
   const pendingQuery = useQuery({
@@ -341,6 +341,7 @@ export function useArchiveAgent() {
   });
 
   const archiveMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: ArchiveAgentInput): Promise<{ archivedAt: string }> => {
       const client = useSessionStore.getState().sessions[input.serverId]?.client ?? null;
       if (!client) {
@@ -349,6 +350,7 @@ export function useArchiveAgent() {
       return await client.archiveAgent(input.agentId);
     },
     onMutate: (input) => {
+      if (!optimistic) return undefined;
       const context: ArchiveAgentMutationContext = {
         agent: getStoredAgentSnapshot(input),
         lists: getArchivedAgentListCacheSnapshot(queryClient, input.serverId),
@@ -370,6 +372,15 @@ export function useArchiveAgent() {
       return context;
     },
     onSuccess: (result, input) => {
+      if (!optimistic) {
+        applyArchivedAgentCloseResults({
+          queryClient,
+          serverId: input.serverId,
+          results: [{ agentId: input.agentId, archivedAt: result.archivedAt }],
+          invalidateQueries: false,
+        });
+        return;
+      }
       markAgentArchivedInStore({
         serverId: input.serverId,
         agentId: input.agentId,

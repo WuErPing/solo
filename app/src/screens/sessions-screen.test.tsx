@@ -15,6 +15,7 @@ const { historyResult, navigate } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
+  useHostAvailability: () => "online",
   useHostLabel: () => "Studio.local",
 }));
 
@@ -103,11 +104,13 @@ vi.mock("@/utils/host-routes", () => ({
 function makeHistoryResult(overrides: Partial<AgentHistoryResult> = {}): AgentHistoryResult {
   return {
     agents: [],
+    error: null,
     isLoading: false,
     isInitialLoad: false,
     isRevalidating: false,
     hasMore: false,
     isLoadingMore: false,
+    isLoadMoreError: false,
     refreshAll: vi.fn(),
     loadMore: vi.fn(),
     ...overrides,
@@ -166,6 +169,16 @@ describe("SessionsScreen", () => {
     expect(container?.querySelector('[data-testid="sessions-loading-spinner"]')).not.toBeNull();
     expect(container?.textContent).not.toContain("No sessions yet");
     expect(container?.textContent).not.toContain("Projects");
+  });
+
+  it("shows a retry instead of an empty history when the first read fails", () => {
+    const refreshAll = vi.fn();
+    historyResult.current = makeHistoryResult({ error: "Read interrupted", refreshAll });
+    act(() => root?.render(<SessionsScreen serverId="server-1" />));
+    expect(container?.textContent).not.toContain("No sessions yet");
+    expect(container?.textContent).toContain("Read interrupted");
+    act(() => container?.querySelector("button")?.click());
+    expect(refreshAll).toHaveBeenCalledOnce();
   });
 
   it("shows the empty state after history finishes loading with no sessions", () => {

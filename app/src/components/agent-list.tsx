@@ -1,3 +1,6 @@
+import { useToast } from "@/contexts/toast-context";
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { WORKBENCH_LABELS } from "@/utils/workbench";
 import {
@@ -159,6 +162,16 @@ function SessionBadge({
   );
 }
 
+function sessionStatusLabel(
+  agent: AggregatedAgent,
+  bucket: ReturnType<typeof deriveSidebarStateBucket>,
+  showReply: boolean,
+) {
+  if (bucket === "done" && agent.status === "closed") return "Closed";
+  if (bucket === "done" && agent.status === "initializing") return "Starting";
+  return showReply ? WORKBENCH_LABELS.done : WORKBENCH_LABELS[bucket];
+}
+
 function SessionRow({
   agent,
   isMobile,
@@ -180,9 +193,7 @@ function SessionRow({
   const isSelected = selectedAgentId === agentKey;
   const bucket = deriveSidebarStateBucket(agent);
   const showReply = showAttentionIndicator && bucket === "attention";
-  const statusLabel = bucket === "done" && agent.status === "closed" ? "Closed"
-    : bucket === "done" && agent.status === "initializing" ? "Starting"
-    : showReply ? WORKBENCH_LABELS.done : WORKBENCH_LABELS[bucket];
+  const statusLabel = sessionStatusLabel(agent, bucket, showReply);
   const projectPath = shortenPath(agent.cwd);
   const ProviderIcon = getProviderIcon(agent.provider);
 
@@ -197,7 +208,7 @@ function SessionRow({
   );
 
   const handlePress = useCallback(() => onPress(agent), [onPress, agent]);
-  const handleLongPress = useCallback(() => onLongPress(agent), [onLongPress, agent]);
+  const openActions = useCallback(() => onLongPress(agent), [onLongPress, agent]);
 
   const sessionTitleStyle = useMemo(
     () => [styles.sessionTitle, isSelected && styles.sessionTitleHighlighted],
@@ -210,63 +221,78 @@ function SessionRow({
   );
 
   return (
-    <Pressable
-      style={pressableStyle}
-      onPress={handlePress}
-      onLongPress={handleLongPress}
-      testID={`agent-row-${agent.serverId}-${agent.id}`}
-    >
-      <View style={styles.rowContent}>
-        <View style={styles.rowTitleRow}>
-          <View style={styles.providerIconWrap}>
-            <ProviderIcon size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
-          </View>
-          <Text style={sessionTitleStyle} numberOfLines={1}>
-            {agent.title || "New session"}
-          </Text>
-          {agent.archivedAt ? <SessionBadge label="Archived" icon={archivedIcon} /> : null}
-          {(agent.pendingPermissionCount ?? 0) > 0 ? (
-            <SessionBadge label={`${agent.pendingPermissionCount} pending`} tone="warning" />
-          ) : null}
-          {!isMobile && showReply ? (
-            <SessionBadge label={WORKBENCH_LABELS.attention} />
-          ) : null}
-        </View>
-        {isMobile && (
-          <View style={styles.rowMetaRow}>
-            <Text style={styles.sessionMetaText} numberOfLines={1}>
-              {projectPath}
+    <View style={styles.rowWithActions}>
+      <Pressable
+        style={pressableStyle}
+        onPress={handlePress}
+        onLongPress={agent.archivedAt ? undefined : openActions}
+        testID={`agent-row-${agent.serverId}-${agent.id}`}
+      >
+        <View style={styles.rowContent}>
+          <View style={styles.rowTitleRow}>
+            <View style={styles.providerIconWrap}>
+              <ProviderIcon size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
+            </View>
+            <Text style={sessionTitleStyle} numberOfLines={1}>
+              {agent.title || "New session"}
             </Text>
-            <Text style={styles.sessionMetaSeparator}>·</Text>
-            <Text style={styles.sessionMetaText}>{statusLabel}</Text>
-            <Text style={styles.sessionMetaSeparator}>·</Text>
-            <Text style={styles.sessionMetaText}>{timeAgo}</Text>
-            {agent.serverLabel ? (
-              <>
-                <Text style={styles.sessionMetaSeparator}>·</Text>
-                <Text style={styles.sessionMetaText} numberOfLines={1}>
-                  {agent.serverLabel}
-                </Text>
-              </>
+            {agent.archivedAt ? <SessionBadge label="Archived" icon={archivedIcon} /> : null}
+            {(agent.pendingPermissionCount ?? 0) > 0 ? (
+              <SessionBadge label={`${agent.pendingPermissionCount} pending`} tone="warning" />
+            ) : null}
+            {!isMobile && showReply ? (
+              <SessionBadge label={WORKBENCH_LABELS.attention} />
             ) : null}
           </View>
-        )}
-      </View>
-      {!isMobile && (
-        <>
-          <Text style={styles.columnMeta} numberOfLines={1}>
-            {projectPath}
-          </Text>
-          <Text style={styles.columnMetaFixed}>{statusLabel}</Text>
-          <Text style={styles.columnMetaFixed}>{timeAgo}</Text>
-        </>
-      )}
-      {isMobile && showReply ? (
-        <View style={styles.rowTrailing}>
-          <SessionBadge label={WORKBENCH_LABELS.attention} />
+          {isMobile && (
+            <View style={styles.rowMetaRow}>
+              <Text style={styles.sessionMetaText} numberOfLines={1}>
+                {projectPath}
+              </Text>
+              <Text style={styles.sessionMetaSeparator}>·</Text>
+              <Text style={styles.sessionMetaText}>{statusLabel}</Text>
+              <Text style={styles.sessionMetaSeparator}>·</Text>
+              <Text style={styles.sessionMetaText}>{timeAgo}</Text>
+              {agent.serverLabel ? (
+                <>
+                  <Text style={styles.sessionMetaSeparator}>·</Text>
+                  <Text style={styles.sessionMetaText} numberOfLines={1}>
+                    {agent.serverLabel}
+                  </Text>
+                </>
+              ) : null}
+            </View>
+          )}
         </View>
-      ) : null}
-    </Pressable>
+        {!isMobile && (
+          <>
+            <Text style={styles.columnMeta} numberOfLines={1}>
+              {projectPath}
+            </Text>
+            <Text style={styles.columnMetaFixed}>{statusLabel}</Text>
+            <Text style={styles.columnMetaFixed}>{timeAgo}</Text>
+          </>
+        )}
+        {isMobile && showReply ? (
+          <View style={styles.rowTrailing}>
+            <SessionBadge label={WORKBENCH_LABELS.attention} />
+          </View>
+        ) : null}
+      </Pressable>
+      {!agent.archivedAt && (
+        <Pressable
+          testID={`session-archive-${agent.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={`Archive ${agent.title || "session"}`}
+          onPress={openActions}
+          style={({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
+            styles.archiveAction, (hovered || pressed) && styles.rowHovered,
+          ]}
+        >
+          <Archive size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -283,14 +309,17 @@ export function AgentList({
   const insets = useSafeAreaInsets();
   const [actionAgent, setActionAgent] = useState<AggregatedAgent | null>(null);
   const isMobile = useIsCompactFormFactor();
-  const { archiveAgent } = useArchiveAgent();
+  const { archiveAgent } = useArchiveAgent({ optimistic: false });
+  const [archiving, setArchiving] = useState(false);
+  const connected = useHostRuntimeIsConnected(actionAgent?.serverId ?? "");
+  const toast = useToast();
 
   const actionClient = useSessionStore((state) =>
     actionAgent?.serverId ? (state.sessions[actionAgent.serverId]?.client ?? null) : null,
   );
 
   const isActionSheetVisible = actionAgent !== null;
-  const isActionDaemonUnavailable = Boolean(actionAgent?.serverId && !actionClient);
+  const isActionDaemonUnavailable = !connected || !actionClient;
 
   const handleAgentPress = useCallback(
     (agent: AggregatedAgent) => {
@@ -324,36 +353,26 @@ export function AgentList({
     [isActionSheetVisible, onAgentSelect],
   );
 
-  const handleAgentLongPress = useCallback(
-    (agent: AggregatedAgent) => {
-      const isRunning = agent.status === "running" || agent.status === "initializing";
-      if (isRunning) {
-        setActionAgent(agent);
-        return;
-      }
-
-      const client = useSessionStore.getState().sessions[agent.serverId]?.client ?? null;
-      if (!client) {
-        setActionAgent(agent);
-        return;
-      }
-      void archiveAgent({ serverId: agent.serverId, agentId: agent.id }).catch(() => {});
-    },
-    [archiveAgent],
-  );
-
-  const handleCloseActionSheet = useCallback(() => {
-    setActionAgent(null);
+  const openArchiveSheet = useCallback((agent: AggregatedAgent) => {
+    if (!agent.archivedAt) setActionAgent(agent);
   }, []);
 
-  const handleArchiveAgent = useCallback(() => {
-    if (!actionAgent || !actionClient) {
-      return;
+  const handleCloseActionSheet = useCallback(() => {
+    if (!archiving) setActionAgent(null);
+  }, [archiving]);
+
+  const handleArchiveAgent = useExclusiveAction(async () => {
+    if (!actionAgent || isActionDaemonUnavailable) return;
+    setArchiving(true);
+    try {
+      await archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Archive unconfirmed. Check Recent and retry.");
+    } finally {
+      setArchiving(false);
+      setActionAgent(null);
     }
-    // Timeout errors are swallowed — the daemon will still process the archive
-    void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id }).catch(() => {});
-    setActionAgent(null);
-  }, [actionAgent, actionClient, archiveAgent]);
+  });
 
   const flatItems = useMemo((): FlatListItem[] => {
     const order = ["Today", "Yesterday", "This week", "This month", "Older"] as const;
@@ -395,11 +414,11 @@ export function AgentList({
           selectedAgentId={selectedAgentId}
           showAttentionIndicator={showAttentionIndicator}
           onPress={handleAgentPress}
-          onLongPress={handleAgentLongPress}
+          onLongPress={openArchiveSheet}
         />
       );
     },
-    [handleAgentLongPress, handleAgentPress, isMobile, selectedAgentId, showAttentionIndicator],
+    [openArchiveSheet, handleAgentPress, isMobile, selectedAgentId, showAttentionIndicator],
   );
 
   const keyExtractor = useCallback((item: FlatListItem) => item.key, []);
@@ -457,23 +476,24 @@ export function AgentList({
             <Text style={styles.sheetTitle}>
               {isActionDaemonUnavailable
                 ? "Host offline"
-                : "This agent is still running. Archiving it will stop the agent."}
+                : `Archive “${actionAgent?.title || "New session"}”? This stops the agent and keeps its history in Recent.`}
             </Text>
             <View style={styles.sheetButtonRow}>
               <Pressable
                 style={SHEET_CANCEL_BUTTON_STYLE}
                 onPress={handleCloseActionSheet}
+                disabled={archiving}
                 testID="agent-action-cancel"
               >
                 <Text style={styles.sheetCancelText}>Cancel</Text>
               </Pressable>
               <Pressable
-                disabled={isActionDaemonUnavailable}
+                disabled={isActionDaemonUnavailable || archiving}
                 style={SHEET_ARCHIVE_BUTTON_STYLE}
                 onPress={handleArchiveAgent}
                 testID="agent-action-archive"
               >
-                <Text style={sheetArchiveTextStyle}>Archive</Text>
+                <Text style={sheetArchiveTextStyle}>{archiving ? "Archiving…" : "Archive"}</Text>
               </Pressable>
             </View>
           </View>
@@ -510,7 +530,20 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foregroundMuted,
   },
+  rowWithActions: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  archiveAction: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: theme.borderRadius.lg,
+  },
   row: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: theme.spacing[2],

@@ -22,6 +22,8 @@ export interface AgentHistoryResult {
   isRevalidating: boolean;
   hasMore: boolean;
   isLoadingMore: boolean;
+  isLoadMoreError: boolean;
+  error: string | null;
   refreshAll: () => void;
   loadMore: () => void;
 }
@@ -95,6 +97,7 @@ export function useAgentHistory(options: {
     queryKey,
     enabled: Boolean(enabled && serverId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) =>
       lastPage.pageInfo.hasMore ? lastPage.pageInfo.nextCursor : null,
@@ -112,15 +115,15 @@ export function useAgentHistory(options: {
     if (!serverId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId]);
 
   const loadMore = useCallback(() => {
-    if (!serverId || !client || !isConnected || !hasNextPage || isFetchingNextPage) {
+    if (!serverId || !client || !isConnected || !hasNextPage || isFetching) {
       return;
     }
-    void fetchNextPage();
-  }, [client, fetchNextPage, hasNextPage, isConnected, isFetchingNextPage, serverId]);
+    void fetchNextPage({ cancelRefetch: false });
+  }, [client, fetchNextPage, hasNextPage, isConnected, isFetching, serverId]);
 
   const agents = useMemo(
     () =>
@@ -138,11 +141,13 @@ export function useAgentHistory(options: {
 
   return {
     agents,
+    error: historyQuery.error?.message ?? null,
     isLoading,
     isInitialLoad,
     isRevalidating,
     hasMore: Boolean(hasNextPage),
     isLoadingMore: isFetchingNextPage,
+    isLoadMoreError: historyQuery.isFetchNextPageError,
     refreshAll,
     loadMore,
   };
