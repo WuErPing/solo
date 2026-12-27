@@ -33,6 +33,7 @@ Audit and coverage reports live in [`reports/`](reports/):
 
 | Report | Date | Summary |
 |--------|------|---------|
+| [Web and Android route review](reports/web-android-2026-12-26.md) | 2026-12-26 | 33 routes, interrupted connections, archive and task safeguards, Android checks |
 | [Web and Android](reports/web-android-2026-12-25.md) | 2026-12-25 | CI, selected Playwright scenarios, local Release APK and device checks |
 | [Test Coverage](reports/test-coverage.md) | 2026-10-06 | Unified coverage: Go + App + E2E + CI/Codecov |
 | [Test Quality Audit](reports/test-quality-audit-2026-07.md) | 2026-07-27 | Unit-test quality issues + prioritized fix tracking |

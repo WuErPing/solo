@@ -71,6 +71,7 @@ docs/
 │   ├── test-strategy.md                   # TDD rules, pyramid, commands, coverage goals
 │   └── reports/                           # Audit & coverage reports
 │       ├── test-coverage.md
+│       ├── web-android-2026-12-26.md      # Route review, reconnect and action safeguards
 │       ├── web-android-2026-12-25.md      # Web regression and Android device verification
 │       └── test-quality-audit-2026-07.md
 │
@@ -185,6 +186,7 @@ Six-layer verification strategy and reports (PADD §6).
 |----------|---------|
 | [Verification Strategy](verification/README.md) | Six-layer mapping to Solo tooling |
 | [Test Strategy](verification/test-strategy.md) | TDD rules, pyramid, commands, coverage goals |
+| [Web and Android route review](verification/reports/web-android-2026-12-26.md) | 2026-12-26 findings and verification for all 33 routes |
 | [Web and Android verification](verification/reports/web-android-2026-12-25.md) | 2026-12-25 regression coverage, APK digest, device results and outstanding checks |
 | [Test Coverage Report](verification/reports/test-coverage.md) | Unified coverage: Go + App + E2E |
 | [Test Quality Audit](verification/reports/test-quality-audit-2026-07.md) | Unit-test quality issues + fix tracking |

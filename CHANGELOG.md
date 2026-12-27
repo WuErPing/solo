@@ -18,11 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Web and Android** — Inbox loads 30 rows at a time. Ideas renders visible rows on demand. Tasks and usage keep the last successful result during refresh and offer a retry after failure. Recent now has a visible archive action with confirmation.
+- **Projects and settings** — Keep edits on the selected host across a disconnect. Protect form input while saving, and ignore results from a dismissed picker.
+
 - **App** — Saved hosts offer retry and switching. Desktop tabs scroll, the explorer can overlay narrow workspaces and split diffs depend on the measured pane width.
 - **App** — Schedule and Loop forms offer recent workspaces and a summary before submission. Schedules preview up to three local run times. Loops expose the permission mode and require confirmation before delegating unattended access to the host.
 - **App and daemon** — Approval links target the host, agent and request when available. The app waits for confirmation and can check unresolved requests. The daemon serializes competing replies to the same request.
 
 ### Fixed
+
+- **Web connections** — Browser tabs now use independent connection IDs so that opening a second page no longer disconnects the first. A reconnect within the same page keeps its ID.
+- **Agents and workspaces** — Subscribe before the first turn, acknowledge creation after accepting its message, and report archive failures. Batch close keeps history and leaves unconfirmed tabs open. Slow model discovery no longer blocks initial project navigation.
+- **Automation and tmux** — Prevent duplicate submissions and delayed writes after reconnect. Verify the live pane before closing a session and stop polling completed Loop runs. See the [route review](docs/verification/reports/web-android-2026-12-26.md).
 
 - **Tmux** — Restore unsent drafts by pane identity, check the live target before sending and require manual review after a lost delivery receipt.
 - **Automation** — Preserve Loop draft fields across layout changes, keep template and run IDs distinct, and handle fractional UTC offsets and weekday rollover for schedule presets.
