@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   FlatList, Platform, Pressable, Text, View,
   type ListRenderItemInfo, type NativeScrollEvent, type NativeSyntheticEvent,
@@ -6,8 +6,9 @@ import {
 import { TmuxPiPager, type PageKey } from "./tmux-pi-pager";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ArrowDownToLine } from "lucide-react-native";
-import { moveAnchor, restoreOffset, type ReadingAnchor } from "./tmux-scroll-restore";
+import { moveAnchor, restoreOffset, shouldFollowGrowth, type ReadingAnchor } from "./tmux-scroll-restore";
 import { AnsiTextLine } from "@/components/ansi-text-line";
+import { TmuxPaneLoading } from "@/components/tmux-pane-loading";
 import type { TmuxCapturePaneResult } from "@/hooks/use-tmux-capture-pane";
 import { useTmuxRecoveryStore, type PaneDraft } from "@/stores/tmux-recovery-store";
 import { splitSegmentsByLine } from "@/utils/ansi-line-splitter";
@@ -45,7 +46,6 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
   const { theme } = useUnistyles();
   const { content, isLoading, isLoadingMore, error, scrollbackLines, hasMoreHistory, loadMoreHistory } = capture;
   const list = useRef<FlatList<AnsiSegment[]>>(null);
-  const [timedOut, setTimedOut] = useState(false);
   const [reading, setReading] = useState<{ frame: string; depth: number } | null>(null);
   const restore = useRef(savedScroll);
   const viewport = useRef({ height: 0, contentHeight: 0, following: !savedScroll, offset: 0 });
@@ -72,12 +72,6 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
   const renderLine = useCallback(({ item }: ListRenderItemInfo<AnsiSegment[]>) => (
     <AnsiTextLine segments={item} style={textStyle} terminalColors={terminalColors} selectable={selectMode} />
   ), [textStyle, terminalColors, selectMode]);
-
-  useEffect(() => {
-    if (!isLoading || content) return;
-    const id = setTimeout(() => setTimedOut(true), 8000);
-    return () => clearTimeout(id);
-  }, [isLoading, content]);
 
   // Native inverted lists start at the newest line. No imperative scrolling
   // is needed on refresh, keyboard resize, or changes to the height of a row.
@@ -130,6 +124,10 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
     const atBottom = (INVERTED ? offset : remaining) <= EDGE;
     const atTop = (INVERTED ? remaining : offset) <= EDGE;
     const view = viewport.current;
+    if (shouldFollowGrowth(view, offset, contentSize.height, INVERTED)) {
+      layout(layoutMeasurement.height, contentSize.height);
+      return;
+    }
     view.height = layoutMeasurement.height;
     view.contentHeight = contentSize.height;
     view.following = atBottom;
@@ -144,7 +142,7 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
       prepend.current = { depth: scrollbackLines, height: contentSize.height, offset };
       loadMoreHistory();
     }
-  }, [content, identity, selectMode, isLoadingMore, scrollbackLines, hasMoreHistory, loadMoreHistory, onPage]);
+  }, [content, identity, selectMode, isLoadingMore, scrollbackLines, hasMoreHistory, loadMoreHistory, onPage, layout]);
 
   function jumpToLatest() {
     restore.current = null;
@@ -192,12 +190,11 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
       scrollEventThrottle={80}
       initialNumToRender={40}
       maxToRenderPerBatch={INVERTED ? 40 : 200}
-      ListEmptyComponent={
+      ListEmptyComponent={isLoading ? <TmuxPaneLoading color={terminalColors.foreground} /> : (
         <Text style={[styles.message, { color: terminalColors.foreground }]}>
-          {isLoading ? timedOut ? "Pane content too large or unavailable" : "Capturing pane content…"
-            : error || "(empty pane)"}
+          {error || "(empty pane)"}
         </Text>
-      }
+      )}
     />
   );
 

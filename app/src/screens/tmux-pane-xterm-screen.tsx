@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,6 +15,7 @@ import { BackHeader } from "@/components/headers/back-header";
 import { ErrorBoundary } from "@/components/error-boundary";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
 import { TmuxKeyBar } from "@/components/tmux-key-bar";
+import { TmuxPaneLoading } from "@/components/tmux-pane-loading";
 import { filterSlashCommands } from "@/constants/agent-commands";
 import { useTmuxCapturePane } from "@/hooks/use-tmux-capture-pane";
 import { paneKey } from "@/stores/tmux-recovery-store";
@@ -215,7 +215,7 @@ function TmuxPaneXtermScreenInner() {
         />
         {isLoading && !content ? (
           <View style={styles.loadingOverlay} pointerEvents="none">
-            <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+            <TmuxPaneLoading color={theme.colors.terminal.foreground} />
           </View>
         ) : null}
         {error && !content ? (
@@ -393,7 +393,6 @@ const styles = StyleSheet.create((theme) => ({
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.16)",
   },
   errorOverlay: {
     ...StyleSheet.absoluteFillObject,

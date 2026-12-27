@@ -20,6 +20,19 @@ export interface ReadingAnchor {
   offset: number;
 }
 
+// Web can deliver the scroll event for the previous end offset with the
+// next batch's height before onContentSizeChange. Keep following the output
+// unless the reader actually moved away from that offset.
+export function shouldFollowGrowth(
+  view: { following: boolean; contentHeight: number; offset: number },
+  offset: number,
+  contentHeight: number,
+  inverted: boolean,
+): boolean {
+  return !inverted && view.following && view.contentHeight > 0 &&
+    contentHeight > view.contentHeight && Math.abs(view.offset - offset) <= 2;
+}
+
 // While waiting for history, keep the user's most recent offset. Once rows
 // arrive only accept events that echo our own (pixel-rounded) adjustment.
 export function moveAnchor(

@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -342,6 +343,26 @@ describe("TmuxPaneXtermScreen", () => {
     release({});
     await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(2));
     expect(guarded.send).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "raw", keys: "bc" }));
+  });
+
+  it("does not dispatch queued raw keys across a recheck of the same pane", async () => {
+    guarded.enabled = true;
+    let release!: (receipt: object) => void;
+    guarded.send.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const view = (ready: boolean) => (
+      <TmuxPaneVerified.Provider value={ready}><TmuxPaneXtermScreen /></TmuxPaneVerified.Provider>
+    );
+    const { rerender } = render(view(true));
+    const surface = screen.getByTestId("tmux-xterm-surface");
+    guarded.input("a");
+    guarded.input("\r");
+    rerender(view(false));
+    guarded.input("x");
+    rerender(view(true));
+    release({});
+    await vi.waitFor(() => expect(screen.getByText(/delivery unknown/i)).toBeDefined());
+    expect(guarded.send).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("tmux-xterm-surface")).toBe(surface);
   });
 
   it("blocks the remainder of a raw burst after a rejected byte", async () => {

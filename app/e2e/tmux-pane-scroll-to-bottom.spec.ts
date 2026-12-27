@@ -11,6 +11,7 @@ import { mkdtemp, writeFile, chmod, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { test, expect } from "./fixtures";
+import { expectMountedAfterResume } from "./helpers/tmux-pane";
 
 test.describe("tmux pane keybar scroll-to-bottom", () => {
   test.describe.configure({ timeout: 90_000 });
@@ -137,6 +138,11 @@ process.stdin.on("data", () => process.stdout.write("REPLY-MARKER\\r\\n"));
     await expect(scrollButton).toBeVisible({ timeout: 10_000 });
     const input = page.getByPlaceholder("Type a command...");
     await input.fill("ping");
+    await expectMountedAfterResume(input);
+    await expect(input).toBeFocused();
+    await expect(page.getByTestId("send-button")).toBeEnabled();
+    await expect(input).toHaveValue("ping");
+    expect(Math.abs((await scrollInfo()).scrollTop - atTop.scrollTop)).toBeLessThan(5);
     await page.getByTestId("send-button").click();
     await expect(input).toHaveValue("");
     await expect(scrollButton).toContainText("New output");

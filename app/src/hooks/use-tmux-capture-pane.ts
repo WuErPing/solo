@@ -1,5 +1,6 @@
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { withLiveTmuxClient } from "@/utils/tmux-rpc";
@@ -86,8 +87,8 @@ type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "
 
 // A larger cached range may belong to an earlier visit. Keep showing the
 // current snapshot until the request succeeds, even on a cache hit.
-function resolveRange(query: UseQueryResult<Capture>, fallback?: Capture) {
-  const isLoadingMore = Boolean(fallback && query.isFetching);
+function resolveRange(query: UseQueryResult<Capture>, fallback: Capture | undefined, verified: boolean) {
+  const isLoadingMore = Boolean(fallback && (!verified || query.isFetching));
   return {
     data: fallback && (isLoadingMore || query.error || query.data?.error) ? fallback : query.data,
     captureError: isLoadingMore ? null : query.data?.error,
@@ -112,6 +113,8 @@ export function useTmuxCapturePane(
   const snapshot = store.getSnapshot(serverId);
   const isConnected = isHostRuntimeConnected(snapshot);
   const isAppVisible = useAppVisible();
+  const verified = useContext(TmuxPaneVerified);
+  const canRead = enabled && verified && Boolean(client) && isConnected;
 
   const identity = JSON.stringify([serverId, paneId, paneIdentity]);
   const [previousIdentity, setPreviousIdentity] = useState(identity);
@@ -122,12 +125,17 @@ export function useTmuxCapturePane(
 
   // Keep hashes tied to the exact capture range in the query cache. A late
   // reply for a different pane or history depth must never replace this one.
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(() => [
+    ...tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols), ...(paneIdentity ? [paneIdentity] : []),
+  ], [serverId, paneId, scrollbackLines, cols, paneIdentity]);
   const query = useQuery<Capture>({
-    queryKey: [...tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols), ...(paneIdentity ? [paneIdentity] : [])],
-    enabled: enabled && Boolean(client) && isConnected,
-    staleTime: range.fallback ? 0 : 5_000,
+    queryKey,
+    enabled: canRead,
+    staleTime: range.fallback ? 0 : autoRefresh ? 5_000 : Infinity,
+    refetchOnWindowFocus: false,
     refetchInterval:
-      enabled && isAppVisible && autoRefresh
+      canRead && isAppVisible && autoRefresh
         ? (query) => computeAdaptiveQueryInterval(query, Date.now())
         : false,
     placeholderData: (previous, query) => {
@@ -136,11 +144,12 @@ export function useTmuxCapturePane(
         ? previous : undefined;
     },
     retry: 1,
-    queryFn: async ({ client: cache, queryKey }) => {
+    queryFn: async ({ client: cache, signal }) => {
       const previous = cache.getQueryData<Capture>(queryKey);
-      const payload = await withLiveTmuxClient(serverId, (c) =>
-        c.tmuxCapturePane(paneId, -scrollbackLines, previous?.contentHash, cols),
-      );
+      const payload = await withLiveTmuxClient(serverId, (c) => {
+        if (signal.aborted) throw new Error("Pane capture cancelled");
+        return c.tmuxCapturePane(paneId, -scrollbackLines, previous?.contentHash, cols);
+      });
       if (payload.error && previous) {
         return { ...previous, contentHash: undefined, error: payload.error };
       }
@@ -164,49 +173,55 @@ export function useTmuxCapturePane(
   });
 
   const { error, refetch } = query;
-  const { data, captureError, isLoading, isLoadingMore } = resolveRange(query, range.fallback);
+  const { data, captureError, isLoading, isLoadingMore } = resolveRange(query, range.fallback, verified);
   if (range.fallback && !isLoadingMore && !error && !captureError && query.data) {
     setRange({ lines: scrollbackLines });
   }
 
-  // Foreground edge refetch: when the app transitions from hidden to visible
-  // while autoRefresh is on, refetch immediately instead of waiting for the
-  // next adaptive-poll tick (up to IDLE_POLL_INTERVAL = 5000ms).
-  const prevVisibleRef = useRef(isAppVisible);
+  // Disabling a query stops new polls, but an old in-flight response could
+  // still overwrite the last good frame while identity is being checked.
+  const readable = useRef(verified);
+  useLayoutEffect(() => {
+    readable.current = verified;
+    if (!verified) void queryClient.cancelQueries({ queryKey, exact: true });
+    return () => { readable.current = false; };
+  }, [verified, queryClient, queryKey]);
+
+  // The foreground edge can precede verification. Resume immediately once
+  // both are ready, sharing any fetch already started by React Query.
+  const live = isAppVisible && canRead;
+  const wasLive = useRef(live);
   useEffect(() => {
-    const wasVisible = prevVisibleRef.current;
-    prevVisibleRef.current = isAppVisible;
-    if (!wasVisible && isAppVisible && enabled && autoRefresh) {
-      void refetch();
-    }
-  }, [isAppVisible, enabled, autoRefresh, refetch]);
+    if (!wasLive.current && live && autoRefresh) void refetch({ cancelRefetch: false });
+    wasLive.current = live;
+  }, [live, autoRefresh, refetch]);
 
   // Push-driven refetch: the daemon broadcasts tmux/pane_changed when it
   // detects pane activity, so we refetch immediately instead of waiting
   // for the next adaptive-poll tick.
   useEffect(() => {
-    if (!client || !isConnected || !enabled || !autoRefresh || !isAppVisible) return;
+    if (!client || !live || !autoRefresh) return;
     return client.on?.("tmux/pane_changed", (message) => {
-      if (message.payload.paneIds.includes(paneId)) {
+      if (readable.current && message.payload.paneIds.includes(paneId)) {
         void refetch({ cancelRefetch: false });
       }
     });
-  }, [client, isConnected, enabled, isAppVisible, autoRefresh, paneId, refetch]);
+  }, [client, live, autoRefresh, paneId, refetch]);
 
   const loadMoreHistory = useCallback(() => {
-    if (scrollbackLines >= MAX_SCROLLBACK_LINES) return;
+    if (!verified || scrollbackLines >= MAX_SCROLLBACK_LINES) return;
     setRange((prev) => ({
       lines: Math.min(prev.lines + SCROLLBACK_INCREMENT, MAX_SCROLLBACK_LINES),
       fallback: data,
     }));
-  }, [scrollbackLines, data]);
+  }, [verified, scrollbackLines, data]);
 
   const hasMoreHistory = scrollbackLines < MAX_SCROLLBACK_LINES;
 
   return useMemo(
     () => ({
       content: data?.content ?? "",
-      isLoading,
+      isLoading: isLoading || (!verified && !data),
       isLoadingMore,
       error:
         captureError ??
@@ -214,7 +229,7 @@ export function useTmuxCapturePane(
           ? error.message
           : null),
       refetch: () => {
-        void refetch();
+        if (readable.current) void refetch();
       },
       scrollbackLines,
       loadMoreHistory,
@@ -226,6 +241,6 @@ export function useTmuxCapturePane(
       paneCols: data?.paneCols ?? null,
       piPaging: data?.piPaging === true,
     }),
-    [data, captureError, isLoading, isLoadingMore, error, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
+    [data, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
   );
 }

@@ -270,7 +270,7 @@ When the user switches to a different pane (`paneId` changes), `scrollbackLines`
 
 ### 6.1 Foreground Awareness
 
-Polling is gated by `useAppVisible`. When the app moves to the background, the `refetchInterval` is effectively suspended (the query stops refetching). When the app returns to the foreground, polling resumes immediately. The poll rate itself is adaptive (`computeAdaptiveQueryInterval`): 150ms while content changed within the last 5s, 1s for 5–10s, 5s when stable.
+When the app moves to the background, `useAppVisible` pauses polling and push updates. On return, the client keeps the last frame visible while it verifies the pane. With Auto enabled, a successful check triggers an immediate capture and resumes adaptive polling. The interval is 150 ms for the first five seconds after content changes, one second for the next five seconds and five seconds when stable.
 
 ```
 App State
@@ -279,7 +279,7 @@ App State
     │
     └── Background ──► pause refetch (no network, no CPU)
          │
-         └── Return Foreground ──► immediate stale-while-revalidate check
+         └── Return Foreground ──► verify identity ──► resume if Auto is on
 ```
 
 ### 6.2 Data Freshness Strategy
@@ -289,7 +289,7 @@ App State
 | Cached capture | Normal reads are fresh for five seconds. A history expansion revalidates its own range immediately. |
 | Pause on background | `useAppVisible` disables interval when app not focused |
 | Quick retry | `retry: 1` handles transient WS blips without user-visible error |
-| Timeout guard | `loadTimedOut` at 8s shows "Pane content too large or unavailable" |
+| First capture | After verification, show progress only if there is no frame after 500 ms. At eight seconds show "Pane content too large or unavailable". |
 
 ### 6.3 Auto Refresh Toggle
 
@@ -561,6 +561,10 @@ The slash button also opens the suggestions for an existing draft. A selection p
 
 The text and xterm screens share `TmuxPaneBoundary`. The recovery key includes `serverId`, `sessionName`, `paneId` and `panePid`. A new tmux server can reuse a pane ID, so the client checks the live agent and non-agent pane list on restore, reconnect and return to the foreground. If a target is unavailable, the user can retry the lookup, copy a draft, choose another pane or return to the project.
 
+A dashboard selection supplies enough metadata to open the terminal immediately. A cold restore shows the navigation header until the lookup returns. When the same pane reconnects briefly or returns to the foreground, the terminal stays mounted with its scroll position, draft, focus and display settings. The lookup runs silently. A different target, a failed identity check or a confirmed offline host clears the preview.
+
+During verification the user can edit the draft locally. The client cancels pending captures and blocks new reads, shortcuts and raw input. After verification it discards queued writes from the previous connection even if the pane key matches. It never resends a draft automatically.
+
 `tmux-pane-recovery-v1` holds the last target and up to 20 recent entries in browser tab `sessionStorage` or native `AsyncStorage`. Storage errors leave editing available in memory. The store contains unsent text, an unresolved delivery marker and, for the text view, the scroll offset and scrollback depth while reading history. Returning to the bottom clears the saved position. xterm shares draft recovery only.
 
 Draft text has no additional application-level encryption. Avoid leaving secrets in an unsent draft. This store excludes terminal output, raw keystrokes, error details and confirmed commands. The daemon's separate input history is described in §11.
@@ -808,7 +812,7 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 
 | Scenario | Behavior |
 |---|---|
-| **Pane content too large / slow** | 8-second timeout triggers `loadTimedOut` → UI shows "Pane content too large or unavailable" |
+| **Pane content too large / slow** | After eight seconds without a first frame, `TmuxPaneLoading` shows "Pane content too large or unavailable". |
 | **Send-keys failure** | Preserve the draft and distinguish an explicit error from a missing receipt (§13.2). |
 | **Transport disposed during request** | Read operations using the default `withLiveTmuxClient` policy can retry. Pane input and new-session creation explicitly opt out. |
 | **Component crash** | `ErrorBoundary` wraps both `TmuxDashboardScreen` and `TmuxPaneScreen` |

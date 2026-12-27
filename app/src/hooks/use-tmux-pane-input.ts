@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useMemo } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { TmuxAgentOrPane } from "@/hooks/use-tmux-agents";
 import {
@@ -67,17 +68,20 @@ function createPaneWriter(target: string) {
 }
 
 export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => void) {
+  const verified = useContext(TmuxPaneVerified);
   const key = agent ? paneKey(agent) : "";
   const write = useMemo(() => createPaneWriter(key), [key]);
   const draft = useTmuxRecoveryStore((state) => state.drafts[key] ?? emptyDraft);
   const update = useTmuxRecoveryStore((state) => state.update);
-  const active = useRef<string | null>(null);
-  useEffect(() => {
-    active.current = key;
+  // A fresh check can approve the same key. Queued input from before the
+  // interruption must still expire, even if the first receipt arrives late.
+  const active = useRef<{ key: string } | null>(null);
+  useLayoutEffect(() => {
+    active.current = verified ? { key } : null;
     return () => {
       active.current = null;
     };
-  }, [key]);
+  }, [key, verified]);
 
   const setInputText = useCallback((text: string) => update(key, { text }), [key, update]);
   const dismiss = useCallback(
@@ -92,7 +96,8 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
 
   const sendKeys = useCallback(
     async (keys: string, sendEnter = false, source: "draft" | "shortcut" | "raw" = "shortcut") => {
-      if (!agent || !keys) return;
+      const session = active.current;
+      if (!agent || !keys || session?.key !== key) return;
       const current = () => useTmuxRecoveryStore.getState().drafts[key] ?? emptyDraft;
       const previous = current();
       const raw = source === "raw";
@@ -123,7 +128,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
                 }
                 await resolveLivePane(client, agent);
               }
-              if (active.current !== key) throw new Error("Pane closed before sending.");
+              if (active.current !== session) throw new Error("Pane connection changed before sending.");
               dispatched = true;
               if (guarded) {
                 const { paneId, panePid, sessionName } = agent;
@@ -156,7 +161,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
             ...(source === "draft" && current().revision === previous.revision ? { text: "" } : {}),
           });
         }
-        if (active.current === key) void refetch();
+        if (active.current === session) void refetch();
       });
     },
     [agent, key, update, refetch, write],
@@ -165,6 +170,6 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
   const submit = useCallback(() => {
     if (draft.text.trim()) void sendKeys(draft.text, true, "draft");
   }, [draft.text, sendKeys]);
-  const disabled = !draft.text.trim() || draft.status === "sending" || draft.status === "unknown";
+  const disabled = !verified || !draft.text.trim() || draft.status === "sending" || draft.status === "unknown";
   return { draft, inputText: draft.text, setInputText, sendKeys, submit, disabled, dismiss };
 }
