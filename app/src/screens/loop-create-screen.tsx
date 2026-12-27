@@ -1,5 +1,6 @@
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useHostLabel } from "@/runtime/host-runtime";
-import { useCallback, useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
@@ -93,7 +94,7 @@ function LoopEditor({serverId}: {serverId: string}) {
     };
   }, [selectedProvider, cwd, model, systemPrompt, selectedMode]);
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = useExclusiveAction(async () => {
     setError(null);
     if (!prompt.trim()) {
       setError("Prompt is required");
@@ -141,19 +142,7 @@ function LoopEditor({serverId}: {serverId: string}) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create loop");
     }
-  }, [
-    prompt,
-    cwd,
-    name,
-    verifyCheck,
-    maxIterations,
-    isAgentOpen,
-    allowDefault, selectedProviderEntry, selectedMode, modeOptions.length,
-    selectedProvider,
-    agentTemplate,
-    createLoop,
-    serverId,
-  ]);
+  });
 
   return (
     <View style={styles.container}>
@@ -368,11 +357,11 @@ function LoopEditor({serverId}: {serverId: string}) {
           )}
           {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
         </View>
-        <Button variant="ghost" disabled={isCreating} onPress={() => {
+        <Button variant="ghost" loading={isCreating} onPress={() => {
           drafts.delete(serverId);
           router.replace(buildHostLoopsRoute(serverId));
         }}>Discard and return to loops</Button>
-        <Button onPress={handleSubmit} disabled={isCreating}>
+        <Button onPress={handleSubmit} loading={isCreating}>
           Create Loop
         </Button>
       </ScrollView>

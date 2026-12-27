@@ -1,10 +1,10 @@
-import { loopTemplateDetailQueryKey, loopTemplatesQueryKey } from "./use-loop-templates";
+import { type LoopTemplateDetailPayload, loopTemplateDetailQueryKey, loopTemplatesQueryKey } from "./use-loop-templates";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { LoopRecord } from "@server/server/loop/rpc-schemas";
 import type { AgentSessionConfig } from "@server/shared/agent-session-config";
 
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { loopsQueryKey } from "./use-loops";
 
 export interface CreateLoopInput {
@@ -29,12 +29,14 @@ export interface CreateLoopResult {
 
 export function useCreateLoop({ serverId }: { serverId: string }): CreateLoopResult {
   const client = useHostRuntimeClient(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: CreateLoopInput): Promise<LoopRecord> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.loopRun({
         ...(input.templateID ? { templateID: input.templateID } : {}),
@@ -58,11 +60,18 @@ export function useCreateLoop({ serverId }: { serverId: string }): CreateLoopRes
       }
       return payload.loop;
     },
-    onSuccess: (record) => {
+    onSuccess: async (record) => {
+      const key = loopTemplateDetailQueryKey(serverId, record.templateID || record.id);
+      await queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData<LoopTemplateDetailPayload>(key, (prev) =>
+        prev?.template ? {
+          ...prev,
+          latestRecord: record,
+          template: { ...prev.template, latestStatus: record.status },
+        } : prev,
+      );
       void queryClient.invalidateQueries({ queryKey: loopTemplatesQueryKey(serverId) });
-      void queryClient.invalidateQueries({
-        queryKey: loopTemplateDetailQueryKey(serverId, record.templateID || record.id),
-      });
+      void queryClient.invalidateQueries({ queryKey: key });
       void queryClient.invalidateQueries({ queryKey: loopsQueryKey(serverId) });
     },
   });

@@ -179,3 +179,19 @@ describe("useSchedules", () => {
     expect(mockClient.scheduleList).toHaveBeenCalledTimes(2);
   });
 });
+
+it("keeps the last good list while a failed refresh can be retried", async () => {
+  const item = makeScheduleSummary();
+  mockClient.scheduleList
+    .mockResolvedValueOnce({ schedules: [item] })
+    .mockResolvedValueOnce({ schedules: [], error: "Read interrupted" })
+    .mockResolvedValueOnce({ schedules: [] });
+  const { result } = renderSchedulesHook();
+  await waitFor(() => expect(result.current.schedules).toEqual([item]));
+  act(() => result.current.refreshAll());
+  await waitFor(() => expect(result.current.error).toBe("Read interrupted"));
+  expect(result.current.schedules).toEqual([item]);
+  act(() => result.current.refreshAll());
+  await waitFor(() => expect(result.current.schedules).toEqual([]));
+  expect(result.current.error).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useMemo } from "react";
 import { View, Text, ScrollView } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -78,13 +79,14 @@ function LoopInstanceDetailScreenContent({
   templateId: string;
 }) {
   const { theme } = useUnistyles();
-  const { loop, isLoading, error } = useLoopInspect({ serverId, loopId: instanceId });
+  const { loop, isLoading, error, refresh, isRevalidating } = useLoopInspect({ serverId, loopId: instanceId });
 
   const handleBack = useCallback(() => {
     goBackOrReplace(buildHostLoopDetailRoute(serverId, templateId));
   }, [serverId, templateId]);
 
-  if (isLoading) {
+  const { pending, issue, retry } = useHostReadState(serverId, Boolean(loop), isLoading, error, refresh);
+  if (pending) {
     return (
       <View style={styles.container}>
         <BackHeader title="Instance" onBack={handleBack} />
@@ -95,26 +97,14 @@ function LoopInstanceDetailScreenContent({
     );
   }
 
-  if (error) {
-    return (
-      <View style={styles.container}>
-        <BackHeader title="Instance" onBack={handleBack} />
-        <View style={styles.emptyContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-          <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
-            Back
-          </Button>
-        </View>
-      </View>
-    );
-  }
-
   if (!loop) {
     return (
       <View style={styles.container}>
         <BackHeader title="Instance" onBack={handleBack} />
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Instance not found</Text>
+          {issue ? <ReadIssue message={issue} retry={retry} busy={isRevalidating} /> : (
+            <Text style={styles.emptyText}>Instance not found</Text>
+          )}
           <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
             Back
           </Button>
@@ -129,6 +119,7 @@ function LoopInstanceDetailScreenContent({
     <View style={styles.container}>
       <BackHeader title={name} onBack={handleBack} />
 
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
           <View style={styles.sectionHeader}>

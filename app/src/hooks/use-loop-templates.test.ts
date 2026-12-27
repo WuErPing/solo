@@ -22,6 +22,8 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
 }));
 
+vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => true }));
+
 function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
@@ -275,4 +277,20 @@ describe("useLoopTemplateDetail", () => {
     expect(mockClient.loopTemplateGet).not.toHaveBeenCalled();
     expect(result.current.template).toBeNull();
   });
+});
+
+it("keeps the last good list while a failed refresh can be retried", async () => {
+  const item = makeLoopTemplateSummary();
+  mockClient.loopTemplateList
+    .mockResolvedValueOnce({ templates: [item] })
+    .mockResolvedValueOnce({ templates: [], error: "Read interrupted" })
+    .mockResolvedValueOnce({ templates: [] });
+  const { result } = renderTemplatesHook();
+  await waitFor(() => expect(result.current.templates).toEqual([item]));
+  act(() => result.current.refreshAll());
+  await waitFor(() => expect(result.current.error).toBe("Read interrupted"));
+  expect(result.current.templates).toEqual([item]);
+  act(() => result.current.refreshAll());
+  await waitFor(() => expect(result.current.templates).toEqual([]));
+  expect(result.current.error).toBeNull();
 });

@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ScheduleSummary, ScheduleCadence, ScheduleTarget } from "@server/server/schedule/types";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { scheduleInspectQueryKey } from "./use-schedule-inspect";
 import { schedulesQueryKey } from "./use-schedules";
 
 export interface ScheduleMutationsInput {
@@ -30,12 +31,21 @@ export interface ScheduleMutationsResult {
 
 export function useScheduleMutations({ serverId }: ScheduleMutationsInput): ScheduleMutationsResult {
   const client = useHostRuntimeClient(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const queryClient = useQueryClient();
 
+  async function refreshSchedule(id: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) }),
+      queryClient.invalidateQueries({ queryKey: scheduleInspectQueryKey(serverId, id) }),
+    ]);
+  }
+
   const pauseMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (scheduleId: string): Promise<ScheduleSummary> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.schedulePause({ id: scheduleId });
       if (payload.error) {
@@ -46,15 +56,14 @@ export function useScheduleMutations({ serverId }: ScheduleMutationsInput): Sche
       }
       return payload.schedule;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) });
-    },
+    onSuccess: (_, id) => refreshSchedule(id),
   });
 
   const resumeMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (scheduleId: string): Promise<ScheduleSummary> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.scheduleResume({ id: scheduleId });
       if (payload.error) {
@@ -65,15 +74,14 @@ export function useScheduleMutations({ serverId }: ScheduleMutationsInput): Sche
       }
       return payload.schedule;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) });
-    },
+    onSuccess: (_, id) => refreshSchedule(id),
   });
 
   const deleteMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (scheduleId: string): Promise<string> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.scheduleDelete({ id: scheduleId });
       if (payload.error) {
@@ -81,15 +89,14 @@ export function useScheduleMutations({ serverId }: ScheduleMutationsInput): Sche
       }
       return payload.scheduleId;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) });
-    },
+    onSuccess: (_, id) => refreshSchedule(id),
   });
 
   const updateMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: UpdateScheduleInput): Promise<ScheduleSummary> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.scheduleUpdate({
         id: input.scheduleId,
@@ -107,9 +114,7 @@ export function useScheduleMutations({ serverId }: ScheduleMutationsInput): Sche
       }
       return payload.schedule;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(serverId) });
-    },
+    onSuccess: (_, input) => refreshSchedule(input.scheduleId),
   });
 
   const pauseSchedule = useCallback(

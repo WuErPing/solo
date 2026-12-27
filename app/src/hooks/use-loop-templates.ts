@@ -1,3 +1,4 @@
+import { useAppVisible } from "@/hooks/use-app-visible";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import type { LoopTemplateSummary, LoopListItem, LoopRecord } from "@server/server/loop/rpc-schemas";
@@ -47,14 +48,16 @@ export function useLoopTemplates(options: {
     queryKey,
     enabled: Boolean(enabled && serverId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     queryFn: async () => {
       if (!client) {
         throw new Error("Daemon client not available");
       }
       const payload = await client.loopTemplateList();
+      if (payload.error) throw new Error(payload.error);
       return {
         templates: payload.templates ?? [],
-        error: payload.error ?? null,
+        error: null,
       };
     },
   });
@@ -65,7 +68,7 @@ export function useLoopTemplates(options: {
     if (!serverId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId]);
 
   const templates = data?.templates ?? [];
@@ -101,7 +104,7 @@ export function loopTemplateDetailQueryKey(serverId: string | null, templateId: 
   return ["loop-template-detail", serverId ?? "", templateId ?? ""];
 }
 
-interface LoopTemplateDetailPayload {
+export interface LoopTemplateDetailPayload {
   template: LoopTemplateSummary | null;
   instances: LoopListItem[];
   latestRecord: LoopRecord | null;
@@ -119,7 +122,7 @@ function normalizeTemplateDetailPayload(payload: {
     template: payload.template ?? null,
     instances: payload.instances ?? [],
     latestRecord: payload.latestRecord ?? null,
-    error: payload.error ?? null,
+    error: null,
   };
 }
 
@@ -135,17 +138,20 @@ export function useLoopTemplateDetail(options: {
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const queryKey = useMemo(() => loopTemplateDetailQueryKey(serverId, templateId), [serverId, templateId]);
 
+  const visible = useAppVisible();
   const query = useQuery<LoopTemplateDetailPayload, Error>({
     refetchInterval: (current) =>
-      current.state.data?.template?.latestStatus === "running" ? 2000 : false,
+      visible && current.state.data?.template?.latestStatus === "running" ? 2000 : false,
     queryKey,
     enabled: Boolean(enabled && serverId && templateId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     queryFn: async () => {
       if (!client || !templateId) {
         throw new Error("Daemon client not available");
       }
       const payload = await client.loopTemplateGet({ templateID: templateId });
+      if (payload.error) throw new Error(payload.error);
       return normalizeTemplateDetailPayload(payload);
     },
   });
@@ -156,7 +162,7 @@ export function useLoopTemplateDetail(options: {
     if (!serverId || !templateId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId, templateId]);
 
   const template = data?.template ?? null;

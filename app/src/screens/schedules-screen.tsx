@@ -1,3 +1,7 @@
+import { confirmDialog } from "@/utils/confirm-dialog";
+import { useToast } from "@/contexts/toast-context";
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useMemo, useState } from "react";
 import {
   View,
@@ -97,25 +101,36 @@ function ScheduleCard({
   serverId,
   schedule,
   onEdit,
-  onPause,
-  onResume,
-  onDelete,
-  isPausing,
-  isResuming,
-  isDeleting,
+  connected,
 }: {
   serverId: string;
   schedule: ScheduleSummary;
   onEdit: (schedule: ScheduleSummary) => void;
-  onPause: (id: string) => void;
-  onResume: (id: string) => void;
-  onDelete: (id: string) => void;
-  isPausing: boolean;
-  isResuming: boolean;
-  isDeleting: boolean;
+  connected: boolean;
 }) {
   const { theme } = useUnistyles();
+  const toast = useToast();
   const name = schedule.name ?? "Untitled";
+  const actions = useScheduleMutations({ serverId });
+  const isPausing = actions.isPausing(schedule.id);
+  const isResuming = actions.isResuming(schedule.id);
+  const isDeleting = actions.isDeleting(schedule.id);
+  const busy = !connected || isDeleting || isPausing || isResuming;
+  const run = useExclusiveAction(async (action: "pause" | "resume" | "delete") => {
+    if (busy) return;
+    if (action === "delete" && !await confirmDialog({
+      title: "Delete schedule",
+      message: `Delete "${name}" and all its runs? This cannot be undone.`,
+      destructive: true,
+      confirmLabel: "Delete",
+    })) return;
+    try {
+      const operation = { pause: actions.pauseSchedule, resume: actions.resumeSchedule, delete: actions.deleteSchedule };
+      await operation[action](schedule.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to " + action + " schedule");
+    }
+  });
   const cadenceText = formatCadence(schedule.cadence);
 
   const handleOpenDetail = useCallback(() => {
@@ -142,6 +157,7 @@ function ScheduleCard({
       <View style={styles.cardActions}>
         <Pressable
           style={styles.actionButton}
+          disabled={busy}
           onPress={() => onEdit(schedule)}
           testID={`schedule-edit-${schedule.id}`}
           data-action={`edit-${schedule.id}`}
@@ -152,18 +168,18 @@ function ScheduleCard({
         {schedule.status === "active" ? (
           <Pressable
             style={styles.actionButton}
-            onPress={() => onPause(schedule.id)}
-            disabled={isPausing}
+            onPress={() => run("pause")}
+            disabled={busy}
             data-action={`pause-${schedule.id}`}
           >
             <Pause size={16} color={theme.colors.foregroundMuted} />
             <Text style={styles.actionText}>{isPausing ? "Pausing..." : "Pause"}</Text>
           </Pressable>
-        ) : (
+        ) : schedule.status === "paused" ? (
           <Pressable
             style={styles.actionButton}
-            onPress={() => onResume(schedule.id)}
-            disabled={isResuming}
+            onPress={() => run("resume")}
+            disabled={busy}
             data-action={`resume-${schedule.id}`}
           >
             <Play size={16} color={theme.colors.palette.green[400]} />
@@ -171,11 +187,11 @@ function ScheduleCard({
               {isResuming ? "Resuming..." : "Resume"}
             </Text>
           </Pressable>
-        )}
+        ) : null}
         <Pressable
           style={styles.actionButton}
-          onPress={() => onDelete(schedule.id)}
-          disabled={isDeleting}
+          onPress={() => run("delete")}
+          disabled={busy}
           data-action={`delete-${schedule.id}`}
         >
           <Trash2 size={16} color={theme.colors.palette.red[500]} />
@@ -198,8 +214,6 @@ function SchedulesScreenContent({
   const { theme } = useUnistyles();
   const isCompact = useIsCompactFormFactor();
   const { schedules, isInitialLoad, isRevalidating, error, refreshAll } = useSchedules({ serverId });
-  const { pauseSchedule, resumeSchedule, deleteSchedule, isPausing, isResuming, isDeleting } =
-    useScheduleMutations({ serverId });
 
   const [isManualRefresh, setIsManualRefresh] = useState(false);
   const [isCreateModalVisible, setIsCreateModalVisible] = useState(initialCreateOpen);
@@ -223,39 +237,6 @@ function SchedulesScreenContent({
   const openProjects = useCallback(() => {
     router.navigate(buildHostOpenProjectRoute(serverId));
   }, [serverId]);
-
-  const handlePause = useCallback(
-    async (id: string) => {
-      try {
-        await pauseSchedule(id);
-      } catch {
-        // Error is handled by mutation; UI can be enhanced later
-      }
-    },
-    [pauseSchedule],
-  );
-
-  const handleResume = useCallback(
-    async (id: string) => {
-      try {
-        await resumeSchedule(id);
-      } catch {
-        // Error is handled by mutation
-      }
-    },
-    [resumeSchedule],
-  );
-
-  const handleDelete = useCallback(
-    async (id: string) => {
-      try {
-        await deleteSchedule(id);
-      } catch {
-        // Error is handled by mutation
-      }
-    },
-    [deleteSchedule],
-  );
 
   const handleOpenCreateModal = useCallback(() => {
     router.push(buildHostScheduleCreateRoute(serverId));
@@ -291,6 +272,10 @@ function SchedulesScreenContent({
     setEditingSchedule(null);
   }, []);
 
+  const { pending, issue, retry, connected } = useHostReadState(
+    serverId, schedules.length > 0, isInitialLoad, error, handleRefresh,
+  );
+
   return (
     <View style={styles.container}>
       <MenuHeader
@@ -302,6 +287,7 @@ function SchedulesScreenContent({
               variant="ghost"
               size="sm"
               leftIcon={isCompact ? undefined : Sparkles}
+              disabled={!connected}
               onPress={handleOpenAssistant}
               testID="schedule-assistant-button"
             >
@@ -311,6 +297,7 @@ function SchedulesScreenContent({
               variant="ghost"
               size="sm"
               leftIcon={Plus}
+              disabled={!connected}
               onPress={handleOpenCreateModal}
               testID="new-schedule-button"
             >
@@ -329,13 +316,14 @@ function SchedulesScreenContent({
         Idea task queue
       </Button>
 
-      {isInitialLoad ? (
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
+      {pending ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
         </View>
       ) : null}
 
-      {!isInitialLoad && schedules.length === 0 ? (
+      {!pending && !issue && schedules.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No schedules yet</Text>
           <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
@@ -344,35 +332,25 @@ function SchedulesScreenContent({
         </View>
       ) : null}
 
-      {!isInitialLoad && schedules.length > 0 ? (
+      {!pending && schedules.length > 0 ? (
         <ScrollView
           style={styles.list}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
               refreshing={isManualRefresh && isRevalidating}
-              onRefresh={handleRefresh}
+              onRefresh={retry}
               tintColor={theme.colors.foregroundMuted}
             />
           }
         >
-          {error ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
           {schedules.map((schedule) => (
             <ScheduleCard
               key={schedule.id}
               serverId={serverId}
               schedule={schedule}
               onEdit={handleOpenEditModal}
-              onPause={handlePause}
-              onResume={handleResume}
-              onDelete={handleDelete}
-              isPausing={isPausing(schedule.id)}
-              isResuming={isResuming(schedule.id)}
-              isDeleting={isDeleting(schedule.id)}
+              connected={connected}
             />
           ))}
         </ScrollView>
@@ -503,15 +481,5 @@ const styles = StyleSheet.create((theme) => ({
   statusText: {
     fontSize: theme.fontSize.sm,
     textTransform: "capitalize",
-  },
-  errorBanner: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing[4],
-    marginBottom: theme.spacing[3],
-  },
-  errorText: {
-    color: theme.colors.palette.red[500],
-    fontSize: theme.fontSize.sm,
   },
 }));

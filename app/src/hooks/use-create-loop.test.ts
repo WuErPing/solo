@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LoopRecord } from "@server/server/loop/rpc-schemas";
+import { loopTemplateDetailQueryKey } from "./use-loop-templates";
 import { useCreateLoop } from "./use-create-loop";
 
 const { mockClient } = vi.hoisted(() => {
@@ -30,8 +31,7 @@ function createQueryClient(): QueryClient {
   });
 }
 
-function renderCreateLoopHook(serverId: string) {
-  const queryClient = createQueryClient();
+function renderCreateLoopHook(serverId: string, queryClient = createQueryClient()) {
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
 
@@ -80,6 +80,21 @@ afterEach(() => {
 });
 
 describe("useCreateLoop", () => {
+  it("updates the last run immediately even if detail revalidation is delayed", async () => {
+    const queryClient = createQueryClient();
+    const key = loopTemplateDetailQueryKey("host", "template");
+    const record = makeLoopRecord({ templateID: "template" });
+    queryClient.setQueryData(key, { template: { latestStatus: "failed" }, instances: [] });
+    mockClient.loopRun.mockResolvedValueOnce({ loop: record });
+    const { result } = renderCreateLoopHook("host", queryClient);
+    await act(async () => {
+      await result.current.createLoop({ templateID: "template", prompt: "run", cwd: "/repo" });
+    });
+    expect(queryClient.getQueryData(key)).toMatchObject({
+      template: { latestStatus: "running" }, latestRecord: record,
+    });
+  });
+
   it("creates a loop and returns the record", async () => {
     mockClient.loopRun.mockResolvedValueOnce({
       requestId: "req-1",

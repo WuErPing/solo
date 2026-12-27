@@ -1,3 +1,4 @@
+import { ReadIssue } from "@/components/host-read-state";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
@@ -28,7 +29,7 @@ import { ScheduleAssistantPanel } from "@/components/schedule-assistant/schedule
 import { useHostGroupAvailability } from "@/runtime/host-runtime";
 import { useAggregatedSchedules } from "@/hooks/use-aggregated-schedules";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { buildHostScheduleCreateRoute, buildHostSchedulesRoute } from "@/utils/host-routes";
+import { buildHostScheduleCreateRoute, buildHostScheduleDetailRoute } from "@/utils/host-routes";
 import type { AggregatedSchedule } from "@/hooks/use-aggregated-schedules";
 import type { ScheduleStatus } from "@server/server/schedule/types";
 
@@ -111,9 +112,9 @@ function ScheduleCard({ schedule }: { schedule: AggregatedSchedule }) {
   }, [schedule.status, theme]);
 
   const handlePress = useCallback(() => {
-    const route = buildHostSchedulesRoute(schedule.serverId);
+    const route = buildHostScheduleDetailRoute(schedule.serverId, schedule.id);
     router.navigate(route as never);
-  }, [schedule.serverId]);
+  }, [schedule.serverId, schedule.id]);
 
   return (
     <Pressable
@@ -164,7 +165,7 @@ export function SchedulesDashboardScreen() {
     isRevalidating,
     error,
     refreshAll,
-  } = useAggregatedSchedules();
+  } = useAggregatedSchedules(isFocused);
   const availability = useHostGroupAvailability(configuredHosts);
 
   const [selectedStatus, setSelectedStatus] = useState<ScheduleStatus | null>(null);
@@ -321,11 +322,7 @@ export function SchedulesDashboardScreen() {
           </ScrollView>
         ) : null}
 
-        {error ? (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
+        <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} />
 
         {/* Schedule Grid */}
         {isInitialLoad ? (
@@ -333,7 +330,7 @@ export function SchedulesDashboardScreen() {
             <Activity size={32} color={theme.colors.foregroundMuted} />
             <Text style={styles.loadingText}>Loading schedules...</Text>
           </View>
-        ) : displayedSchedules.length === 0 ? (
+        ) : error && schedules.length === 0 ? null : displayedSchedules.length === 0 ? (
           <View style={styles.emptyContainer}>
             <LayoutDashboard size={48} color={theme.colors.foregroundMuted} />
             {configuredHosts.length === 0 ? (
@@ -358,6 +355,7 @@ export function SchedulesDashboardScreen() {
                 <Text style={styles.emptySubtitle}>
                   Try selecting a different filter
                 </Text>
+                <Button onPress={() => setSelectedStatus(null)}>Show all</Button>
               </>
             ) : (
               <>
@@ -550,15 +548,6 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
-  },
-  errorBanner: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-    padding: 12,
-  },
-  errorText: {
-    color: theme.colors.palette.red[500],
-    fontSize: theme.fontSize.sm,
   },
   loadingContainer: {
     flex: 1,

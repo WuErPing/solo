@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LoopRecord } from "@server/server/loop/rpc-schemas";
 import type { AgentSessionConfig } from "@server/shared/agent-session-config";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { loopsQueryKey } from "./use-loops";
 import { loopInspectQueryKey } from "./use-loop-inspect";
 import { loopTemplatesQueryKey, loopTemplateDetailQueryKey } from "./use-loop-templates";
@@ -37,12 +37,14 @@ export interface LoopMutationsResult {
 
 export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutationsResult {
   const client = useHostRuntimeClient(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const queryClient = useQueryClient();
 
   const updateMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: UpdateLoopInput): Promise<LoopRecord> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.loopUpdate({
         id: input.loopId,
@@ -85,9 +87,10 @@ export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutation
   });
 
   const deleteMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (loopId: string): Promise<string> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.loopDelete({ id: loopId });
       if (payload.error) {
@@ -106,9 +109,10 @@ export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutation
   });
 
   const deleteTemplateMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (templateId: string): Promise<string> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.loopTemplateDelete({ templateID: templateId });
       if (payload.error) {
@@ -129,9 +133,10 @@ export function useLoopMutations({ serverId }: LoopMutationsInput): LoopMutation
   });
 
   const stopMutation = useMutation({
+    networkMode: "always",
     mutationFn: async (loopId: string): Promise<LoopRecord> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.loopStop({ id: loopId });
       if (payload.error) {

@@ -1,3 +1,4 @@
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { isValidCron, detectPreset, buildCronFromPreset, type FrequencyPreset, type CadenceType } from "@/utils/schedule-preview";
 import { SchedulePreview, WorkspaceChoices } from "@/components/automation-context";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -116,7 +117,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
     onClose();
   }, [onClose]);
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = useExclusiveAction(async () => {
     if (!schedule) return;
     setError(null);
     if (!prompt.trim()) {
@@ -159,13 +160,13 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update schedule");
     }
-  }, [schedule, prompt, providerOptions, selectedProviderId, cadenceType, utcCron, everyMs, name, cwd, timezone, updateSchedule, handleClose]);
+  });
 
   const updating = schedule ? isUpdating(schedule.id) : false;
 
   return (
-    <AdaptiveModalSheet title="Edit Schedule" visible={visible} onClose={handleClose} scrollable={false} testID="schedule-edit-modal">
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <AdaptiveModalSheet title="Edit Schedule" visible={visible} onClose={() => { if (!updating) handleClose(); }} scrollable={false} testID="schedule-edit-modal">
+      <ScrollView pointerEvents={updating ? "none" : "auto"} style={styles.scroll} contentContainerStyle={styles.content}>
         {error ? (
           <View style={styles.errorBanner} testID="schedule-edit-error">
             <Text style={styles.errorText}>{error}</Text>
@@ -174,7 +175,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
 
         <View style={styles.field}>
           <Text style={styles.label}>Name</Text>
-          <AdaptiveTextInput
+          <AdaptiveTextInput editable={!updating}
             style={styles.input}
             placeholder="Optional name"
             value={name}
@@ -185,7 +186,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
 
         <View style={styles.field}>
           <Text style={styles.label}>Working Directory</Text>
-          <AdaptiveTextInput
+          <AdaptiveTextInput editable={!updating}
             style={styles.input}
             placeholder="/path/to/project"
             value={cwd}
@@ -198,7 +199,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
 
         <View style={styles.field}>
           <Text style={styles.label}>Prompt *</Text>
-          <AdaptiveTextInput
+          <AdaptiveTextInput editable={!updating}
             style={[styles.input, styles.textArea]}
             placeholder="What should the agent do?"
             value={prompt}
@@ -245,7 +246,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
                 <View style={styles.timeRow}>
                   {frequencyPreset !== "hourly" && (<>
                   <View style={styles.timeField}>
-                    <AdaptiveTextInput
+                    <AdaptiveTextInput editable={!updating}
                       style={styles.timeInput}
                       placeholder="00"
                       value={hour}
@@ -258,7 +259,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
                   </View>
                   <Text style={styles.timeSeparator}>:</Text></>)}
                   <View style={styles.timeField}>
-                    <AdaptiveTextInput
+                    <AdaptiveTextInput editable={!updating}
                       style={styles.timeInput}
                       placeholder="00"
                       value={minute}
@@ -277,7 +278,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
             {frequencyPreset === "custom" ? (
               <View style={styles.field}>
                 <Text style={styles.label}>Cron Expression</Text>
-                <AdaptiveTextInput
+                <AdaptiveTextInput editable={!updating}
                   style={styles.input}
                   placeholder="0 9 * * *"
                   value={cronExpression}
@@ -314,7 +315,7 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
         ) : (
           <View style={styles.field}>
             <Text style={styles.label}>Interval (ms)</Text>
-            <AdaptiveTextInput
+            <AdaptiveTextInput editable={!updating}
               style={styles.input}
               placeholder="3600000"
               value={everyMs}
@@ -373,16 +374,17 @@ export function ScheduleEditModal({ visible, onClose, serverId, schedule, onOpen
               variant="ghost"
               size="sm"
               leftIcon={Sparkles}
+              disabled={updating}
               onPress={onOpenAssistant}
               testID="schedule-edit-ask-ai"
             >
               Ask AI
             </Button>
           ) : null}
-          <Button variant="ghost" onPress={handleClose}>
+          <Button variant="ghost" disabled={updating} onPress={handleClose}>
             Cancel
           </Button>
-          <Button onPress={handleSubmit} disabled={updating} testID="schedule-edit-submit-button">
+          <Button onPress={handleSubmit} loading={updating} testID="schedule-edit-submit-button">
             {updating ? "Saving..." : "Save Changes"}
           </Button>
         </View>

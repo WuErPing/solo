@@ -14,6 +14,7 @@ const { inspectResult } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>

@@ -1,3 +1,7 @@
+import { confirmDialog } from "@/utils/confirm-dialog";
+import { useToast } from "@/contexts/toast-context";
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, ScrollView, RefreshControl, Pressable } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -56,11 +60,13 @@ function LoopCard({
   template,
   onDelete,
   isDeleting,
+  connected,
 }: {
   serverId: string;
   template: LoopTemplateSummary;
   onDelete: (id: string) => void;
   isDeleting: boolean;
+  connected: boolean;
 }) {
   const { theme } = useUnistyles();
   const name = template.name || "Untitled";
@@ -70,36 +76,38 @@ function LoopCard({
   }, [serverId, template.id]);
 
   return (
-    <Pressable style={styles.card} onPress={handleOpenDetail}>
-      <View style={styles.cardHeader}>
-        <View style={styles.cardTitleRow}>
-          <Text style={styles.cardTitle} numberOfLines={1}>
-            {name}
-          </Text>
-          <View style={styles.instanceCountBadge}>
-            <Text style={styles.instanceCountText}>{template.instanceCount}</Text>
+    <View style={styles.card}>
+      <Pressable accessibilityRole="button" onPress={handleOpenDetail}>
+        <View style={styles.cardHeader}>
+          <View style={styles.cardTitleRow}>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {name}
+            </Text>
+            <View style={styles.instanceCountBadge}>
+              <Text style={styles.instanceCountText}>{template.instanceCount}</Text>
+            </View>
           </View>
+          {template.latestStatus ? (
+            <LoopStatusBadge status={template.latestStatus} />
+          ) : null}
         </View>
-        {template.latestStatus ? (
-          <LoopStatusBadge status={template.latestStatus} />
-        ) : null}
-      </View>
 
-      <View style={styles.cardMetaRow}>
-        <Text style={styles.cardMetaText}>{template.cwd}</Text>
-        {template.provider ? (
-          <Text style={styles.cardMetaText}>
-            · {template.provider}
-            {template.model ? ` / ${template.model}` : ""}
-          </Text>
-        ) : null}
-      </View>
+        <View style={styles.cardMetaRow}>
+          <Text style={styles.cardMetaText}>{template.cwd}</Text>
+          {template.provider ? (
+            <Text style={styles.cardMetaText}>
+              · {template.provider}
+              {template.model ? ` / ${template.model}` : ""}
+            </Text>
+          ) : null}
+        </View>
 
+      </Pressable>
       <View style={styles.cardActions}>
         <Pressable
           style={styles.actionButton}
           onPress={() => onDelete(template.id)}
-          disabled={isDeleting}
+          disabled={isDeleting || !connected}
         >
           <Trash2 size={16} color={theme.colors.palette.red[500]} />
           <Text style={[styles.actionText, { color: theme.colors.palette.red[500] }]}>
@@ -107,7 +115,7 @@ function LoopCard({
           </Text>
         </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -139,15 +147,24 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
     router.push(buildHostLoopCreateRoute(serverId));
   }, [serverId]);
 
-  const handleDelete = useCallback(
-    async (id: string) => {
-      try {
-        await deleteTemplate(id);
-      } catch {
-        // Error is surfaced by mutation
-      }
-    },
-    [deleteTemplate],
+  const toast = useToast();
+  const handleDelete = useExclusiveAction(async (id: string) => {
+    const item = templates.find((entry) => entry.id === id);
+    if (!item || !await confirmDialog({
+      title: "Delete loop",
+      message: `Delete "${item.name || "Untitled"}" and all its runs? This cannot be undone.`,
+      destructive: true,
+      confirmLabel: "Delete",
+    })) return;
+    try {
+      await deleteTemplate(id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete loop");
+    }
+  });
+
+  const { pending, issue, retry, connected } = useHostReadState(
+    serverId, templates.length > 0, isInitialLoad, error, handleRefresh,
   );
 
   return (
@@ -156,19 +173,20 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
         showHome
         title="Loops"
         rightContent={
-          <Button variant="ghost" size="sm" leftIcon={Plus} onPress={handleCreate}>
+          <Button variant="ghost" size="sm" disabled={!connected} leftIcon={Plus} onPress={handleCreate}>
             New Loop
           </Button>
         }
       />
 
-      {isInitialLoad ? (
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
+      {pending ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
         </View>
       ) : null}
 
-      {!isInitialLoad && templates.length === 0 ? (
+      {!pending && !issue && templates.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No loops found.</Text>
           <Button variant="ghost" leftIcon={FolderOpen} onPress={openProjects}>
@@ -177,29 +195,25 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
         </View>
       ) : null}
 
-      {!isInitialLoad && templates.length > 0 ? (
+      {!pending && templates.length > 0 ? (
         <ScrollView
           style={styles.list}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
               refreshing={isManualRefresh && isRevalidating}
-              onRefresh={handleRefresh}
+              onRefresh={retry}
               tintColor={theme.colors.foregroundMuted}
             />
           }
         >
-          {error ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
           {templates.map((template) => (
             <LoopCard
               key={template.id}
               serverId={serverId}
               template={template}
               onDelete={handleDelete}
+              connected={connected}
               isDeleting={isDeletingTemplate}
             />
           ))}
@@ -321,15 +335,5 @@ const styles = StyleSheet.create((theme) => ({
   statusText: {
     fontSize: theme.fontSize.sm,
     textTransform: "capitalize",
-  },
-  errorBanner: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing[4],
-    marginBottom: theme.spacing[3],
-  },
-  errorText: {
-    color: theme.colors.palette.red[500],
-    fontSize: theme.fontSize.sm,
   },
 }));

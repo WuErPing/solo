@@ -3,7 +3,6 @@ import { useCallback, useMemo } from "react";
 import type { LoopRecord } from "@server/server/loop/rpc-schemas";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { computeAdaptiveQueryInterval } from "@/hooks/use-tmux-capture-pane";
 
 export interface LoopInspectOptions {
   serverId?: string | null;
@@ -47,18 +46,18 @@ export function useLoopInspect(options: LoopInspectOptions): LoopInspectResult {
     queryKey,
     enabled: Boolean(enabled && serverId && loopId && client && isConnected),
     staleTime: 30_000,
-    refetchInterval:
-      enabled && isAppVisible
-        ? (query) => computeAdaptiveQueryInterval(query, Date.now())
-        : false,
+    refetchOnMount: true,
+    refetchInterval: (current) =>
+      isAppVisible && current.state.data?.loop?.status === "running" ? 2000 : false,
     queryFn: async () => {
       if (!client) {
         throw new Error("Daemon client not available");
       }
       const payload = await client.loopInspect({ id: loopId! });
+      if (payload.error) throw new Error(payload.error);
       return {
         loop: payload.loop ?? null,
-        error: payload.error ?? null,
+        error: null,
       };
     },
   });
@@ -69,7 +68,7 @@ export function useLoopInspect(options: LoopInspectOptions): LoopInspectResult {
     if (!serverId || !loopId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId, loopId]);
 
   const loop = data?.loop ?? null;

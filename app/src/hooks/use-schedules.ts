@@ -33,14 +33,16 @@ export function useSchedules(options: {
     queryKey,
     enabled: Boolean(enabled && serverId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     queryFn: async () => {
       if (!client) {
         throw new Error("Daemon client not available");
       }
       const payload = await client.scheduleList();
+      if (payload.error) throw new Error(payload.error);
       return {
         schedules: payload.schedules ?? [],
-        error: payload.error ?? null,
+        error: null,
       };
     },
   });
@@ -51,7 +53,7 @@ export function useSchedules(options: {
     if (!serverId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId]);
 
   const schedules = data?.schedules ?? [];

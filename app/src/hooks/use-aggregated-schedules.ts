@@ -21,7 +21,7 @@ export interface AggregatedSchedulesResult {
   refreshAll: () => void;
 }
 
-export function useAggregatedSchedules(): AggregatedSchedulesResult {
+export function useAggregatedSchedules(enabled = true): AggregatedSchedulesResult {
   const hosts = useHosts();
   const queryClient = useQueryClient();
 
@@ -50,16 +50,17 @@ export function useAggregatedSchedules(): AggregatedSchedulesResult {
 
       return {
         queryKey: schedulesQueryKey(host.serverId),
-        enabled: Boolean(client && isConnected),
+        enabled: Boolean(enabled && client && isConnected),
         staleTime: 30_000,
         queryFn: async () => {
           if (!client) {
             throw new Error("Daemon client not available");
           }
           const payload = await client.scheduleList();
+          if (payload.error) throw new Error(payload.error);
           return {
             schedules: payload.schedules ?? [],
-            error: payload.error ?? null,
+            error: null,
             serverId: host.serverId,
             serverLabel: host.label,
           };
@@ -130,7 +131,7 @@ export function useAggregatedSchedules(): AggregatedSchedulesResult {
 
   const refreshAll = useCallback(() => {
     for (const host of connectedHosts) {
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(host.serverId) });
+      void queryClient.invalidateQueries({ queryKey: schedulesQueryKey(host.serverId) }, { cancelRefetch: false });
     }
   }, [connectedHosts, queryClient]);
 

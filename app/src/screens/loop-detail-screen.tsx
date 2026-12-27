@@ -1,6 +1,8 @@
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useHostLabel } from "@/runtime/host-runtime";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, ScrollView, Pressable } from "react-native";
+import { useExclusiveAction } from "@/hooks/use-exclusive-action";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { goBackOrReplace } from "@/utils/home-navigation";
@@ -74,7 +76,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
   const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
   const toast = useToast();
-  const { template, instances, latestRecord, isLoading, error } = useLoopTemplateDetail({ serverId, templateId: loopId });
+  const { template, instances, latestRecord, isLoading, error, refreshAll: refresh, isRevalidating } = useLoopTemplateDetail({ serverId, templateId: loopId });
   const { updateLoop, deleteLoop, deleteTemplate, isUpdating, isDeleting, isDeletingTemplate } = useLoopMutations({ serverId });
   const { createLoop, isCreating } = useCreateLoop({ serverId });
 
@@ -268,8 +270,10 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
     }
   }, [deleteLoop, selectedInstanceId, toast]);
 
-  const handleRetry = useCallback(async () => {
-    if (!loop) {
+  const { pending, issue, retry, connected } = useHostReadState(serverId, Boolean(template), isLoading, error, refresh);
+  const retryDisabled = isCreating || !loop || !connected || !!issue || template?.latestStatus === "running";
+  const handleRetry = useExclusiveAction(async () => {
+    if (!loop || retryDisabled) {
       return;
     }
     setRetryError(null);
@@ -299,13 +303,14 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
         workerAgentTemplate: loop.workerAgentTemplate ?? (!loop.agentTemplate && loop.workerProvider ? { provider: loop.workerProvider, model: loop.workerModel ?? undefined, cwd: loop.cwd } : null),
         verifierAgentTemplate: loop.verifierAgentTemplate ?? (!loop.agentTemplate && loop.verifierProvider ? { provider: loop.verifierProvider, model: loop.verifierModel ?? undefined, cwd: loop.cwd } : null),
       });
-      router.replace(buildHostLoopDetailRoute(serverId, newLoop.templateID || newLoop.id));
+      const destination = newLoop.templateID || newLoop.id;
+      if (destination !== loopId) router.replace(buildHostLoopDetailRoute(serverId, destination));
     } catch (e) {
       setRetryError(e instanceof Error ? e.message : "Failed to re-run loop");
     }
-  }, [loop, loopId, createLoop, serverId]);
+  });
 
-  if (isLoading) {
+  if (pending) {
     return (
       <View style={styles.container}>
         <BackHeader title="Loop" onBack={handleBack} />
@@ -316,26 +321,14 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
     );
   }
 
-  if (error) {
-    return (
-      <View style={styles.container}>
-        <BackHeader title="Loop" onBack={handleBack} />
-        <View style={styles.emptyContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-          <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
-            Back
-          </Button>
-        </View>
-      </View>
-    );
-  }
-
   if (!template) {
     return (
       <View style={styles.container}>
         <BackHeader title="Loop" onBack={handleBack} />
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Loop not found</Text>
+          {issue ? <ReadIssue message={issue} retry={retry} busy={isRevalidating} /> : (
+            <Text style={styles.emptyText}>Loop not found</Text>
+          )}
           <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
             Back
           </Button>
@@ -348,33 +341,29 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
 
   return (
     <View style={styles.container}>
-      <BackHeader
-        title={name}
-        onBack={handleBack}
-        rightContent={
-          <View style={styles.headerActions}>
-            {template.latestStatus !== "running" ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={RotateCcw}
-                onPress={() => setConfirmRetry(true)}
-                disabled={isCreating}
-              >
-                {isCreating ? "Starting..." : "Re-run"}
-              </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" leftIcon={Pencil} onPress={handleOpenEdit}>
-              Edit
-            </Button>
-            <Button variant="ghost" size="sm" leftIcon={Trash2} onPress={handleOpenDelete}>
-              Delete
-            </Button>
-          </View>
-        }
-      />
+      <BackHeader title={name} onBack={handleBack} />
 
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.headerActions}>
+          {template.latestStatus !== "running" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={RotateCcw}
+              onPress={() => setConfirmRetry(true)}
+              disabled={retryDisabled}
+            >
+              {isCreating ? "Starting..." : "Re-run"}
+            </Button>
+          ) : null}
+          <Button variant="ghost" size="sm" leftIcon={Pencil} onPress={handleOpenEdit}>
+            Edit
+          </Button>
+          <Button variant="ghost" size="sm" leftIcon={Trash2} disabled={!connected} onPress={handleOpenDelete}>
+            Delete
+          </Button>
+        </View>
         {retryError ? (
           <View style={styles.errorBanner}>
             <Text style={styles.errorText}>{retryError}</Text>
@@ -475,7 +464,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
                 <Pressable
                   style={styles.instanceDeleteButton}
                   onPress={() => handleOpenInstanceDelete(instance.id)}
-                  disabled={isDeleting}
+                  disabled={isDeleting || !connected}
                 >
                   <Trash2 size={16} color={theme.colors.palette.red[500]} />
                 </Pressable>
@@ -704,7 +693,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
             ) : null}
           </View>)}
 
-          <Button onPress={handleSaveEdit} disabled={isUpdating}>
+          <Button onPress={handleSaveEdit} disabled={isUpdating || !connected}>
             Save
           </Button>
         </View>
@@ -718,7 +707,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
           <Text style={styles.confirmText}>{loop?.verifyChecks?.join("\n") || "No verification command"} · {loop?.maxIterations ?? "Host default"} iterations</Text>
           <View style={styles.confirmButtons}>
             <Button variant="ghost" onPress={() => setConfirmRetry(false)}>Cancel</Button>
-            <Button disabled={isCreating || !loop} onPress={() => {setConfirmRetry(false); void handleRetry();}}>Run again</Button>
+            <Button disabled={retryDisabled} onPress={() => {setConfirmRetry(false); void handleRetry();}}>Run again</Button>
           </View>
         </View>
       </AdaptiveModalSheet>
@@ -736,7 +725,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
             <Button variant="ghost" onPress={handleCloseDelete}>
               Cancel
             </Button>
-            <Button variant="destructive" onPress={handleConfirmDelete} disabled={isDeletingTemplate}>
+            <Button variant="destructive" onPress={handleConfirmDelete} disabled={isDeletingTemplate || !connected}>
               Delete
             </Button>
           </View>
@@ -756,7 +745,7 @@ function LoopDetailScreenContent({ serverId, loopId }: { serverId: string; loopI
             <Button variant="ghost" onPress={handleCloseInstanceDelete}>
               Cancel
             </Button>
-            <Button variant="destructive" onPress={handleConfirmInstanceDelete} disabled={isDeleting}>
+            <Button variant="destructive" onPress={handleConfirmInstanceDelete} disabled={isDeleting || !connected}>
               Delete
             </Button>
           </View>
@@ -796,6 +785,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   headerActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[2],
   },

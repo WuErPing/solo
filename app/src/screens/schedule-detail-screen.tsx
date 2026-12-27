@@ -1,3 +1,4 @@
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { nextRuns } from "@/utils/schedule-preview";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -174,7 +175,7 @@ function ScheduleDetailScreenContent({
   scheduleId: string;
 }) {
   const { theme } = useUnistyles();
-  const { schedule, isLoading, error } = useScheduleInspect({ serverId, scheduleId });
+  const { schedule, isLoading, error, refresh, isRevalidating } = useScheduleInspect({ serverId, scheduleId });
   const [showUTC, setShowUTC] = useState(false);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
@@ -205,7 +206,8 @@ function ScheduleDetailScreenContent({
     [handleOpenAssistant],
   );
 
-  if (isLoading) {
+  const { pending, issue, retry } = useHostReadState(serverId, Boolean(schedule), isLoading, error, refresh);
+  if (pending) {
     return (
       <View style={styles.container}>
         <BackHeader title="Schedule" onBack={handleBack} />
@@ -216,26 +218,14 @@ function ScheduleDetailScreenContent({
     );
   }
 
-  if (error) {
-    return (
-      <View style={styles.container}>
-        <BackHeader title="Schedule" onBack={handleBack} />
-        <View style={styles.emptyContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-          <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
-            Back
-          </Button>
-        </View>
-      </View>
-    );
-  }
-
   if (!schedule) {
     return (
       <View style={styles.container}>
         <BackHeader title="Schedule" onBack={handleBack} />
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Schedule not found</Text>
+          {issue ? <ReadIssue message={issue} retry={retry} busy={isRevalidating} /> : (
+            <Text style={styles.emptyText}>Schedule not found</Text>
+          )}
           <Button variant="ghost" leftIcon={ArrowLeft} onPress={handleBack}>
             Back
           </Button>
@@ -252,6 +242,7 @@ function ScheduleDetailScreenContent({
     <View style={styles.container}>
       <BackHeader title={name} onBack={handleBack} rightContent={rightContent} />
 
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
           <View style={styles.sectionHeader}>

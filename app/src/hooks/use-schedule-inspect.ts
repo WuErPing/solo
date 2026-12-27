@@ -47,14 +47,16 @@ export function useScheduleInspect(options: ScheduleInspectOptions): ScheduleIns
     queryKey,
     enabled: Boolean(enabled && serverId && scheduleId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     queryFn: async () => {
       if (!client) {
         throw new Error("Daemon client not available");
       }
       const payload = await client.scheduleInspect({ id: scheduleId! });
+      if (payload.error) throw new Error(payload.error);
       return {
         schedule: payload.schedule ?? null,
-        error: payload.error ?? null,
+        error: null,
       };
     },
   });
@@ -65,7 +67,7 @@ export function useScheduleInspect(options: ScheduleInspectOptions): ScheduleIns
     if (!serverId || !scheduleId || !client || !isConnected) {
       return;
     }
-    void refetch();
+    void refetch({ cancelRefetch: false });
   }, [client, isConnected, refetch, serverId, scheduleId]);
 
   const schedule = data?.schedule ?? null;

@@ -18,6 +18,10 @@ const { schedulesResult, mutationsResult } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
+const confirmDelete = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: confirmDelete }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn() }) }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -399,7 +403,7 @@ describe("SchedulesScreen", () => {
     expect(resumeSchedule).toHaveBeenCalledWith("schedule-1");
   });
 
-  it("calls deleteSchedule when delete button is pressed", () => {
+  it("deletes only after the user confirms", async () => {
     const deleteSchedule = vi.fn();
     mutationsResult.current = makeMutationsResult({ deleteSchedule });
     schedulesResult.current = makeSchedulesResult({
@@ -413,7 +417,12 @@ describe("SchedulesScreen", () => {
     const deleteButton = container?.querySelector('[data-action="delete-schedule-1"]');
     expect(deleteButton).not.toBeNull();
 
-    act(() => {
+    confirmDelete.mockResolvedValueOnce(false);
+    await act(async () => {
+      deleteButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(deleteSchedule).not.toHaveBeenCalled();
+    await act(async () => {
       deleteButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ScheduleSummary, ScheduleCadence, ScheduleTarget } from "@server/server/schedule/types";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { schedulesQueryKey } from "./use-schedules";
 
 interface SchedulesQueryData {
@@ -26,12 +26,14 @@ export interface CreateScheduleResult {
 
 export function useCreateSchedule({ serverId }: { serverId: string }): CreateScheduleResult {
   const client = useHostRuntimeClient(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
+    networkMode: "always",
     mutationFn: async (input: CreateScheduleInput): Promise<ScheduleSummary> => {
-      if (!client) {
-        throw new Error("Daemon client not available");
+      if (!client || !connected) {
+        throw new Error("Reconnect this host to continue.");
       }
       const payload = await client.scheduleCreate({
         prompt: input.prompt,
