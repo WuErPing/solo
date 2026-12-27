@@ -12,8 +12,10 @@ const scanner = vi.hoisted(() => ({
   layout: { width: 312, height: 620 },
   scan: undefined as undefined | ((result: { data: string }) => Promise<void>),
   connect: vi.fn(),
+  save: vi.fn(async () => ({ serverId: "host" })),
 }));
 
+vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => true }));
 vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: vi.fn() }),
   useLocalSearchParams: () => ({ source: scanner.source }),
@@ -69,13 +71,14 @@ vi.mock("@/components/headers/back-header", () => ({ BackHeader: () => null }));
 vi.mock("@/components/pair-link-modal", () => ({ PairLinkModal: () => null }));
 vi.mock("@/components/pair-web-confirm-panel", () => ({ PairWebConfirmPanel: () => null }));
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostMutations: () => ({ upsertConnectionFromOfferUrl: async () => ({ serverId: "host" }) }),
+  useHostMutations: () => ({ upsertConnectionFromOfferUrl: scanner.save }),
 }));
 vi.mock("@/utils/test-daemon-connection", () => ({ connectToDaemon: scanner.connect }));
 
 afterEach(() => {
   cleanup();
   scanner.connect.mockReset();
+  scanner.save.mockClear();
   scanner.window = { width: 360, height: 785 };
   scanner.layout = { width: 312, height: 620 };
   scanner.source = "settings";
@@ -123,7 +126,7 @@ describe("Pairing camera", () => {
     }
   });
 
-  it("keeps the pairing status outside the preview while checking a host", async () => {
+  it.each([true, false])("releases the probe and saves only while still on screen (leave=%s)", async (leave) => {
     const url =
       "#offer=" +
       Buffer.from(
@@ -136,16 +139,20 @@ describe("Pairing camera", () => {
       ).toString("base64url");
     const check = Promise.withResolvers<{ client: { close: () => Promise<void> } }>();
     scanner.connect.mockReturnValueOnce(check.promise);
-    render(<PairScanScreen />);
+    const { unmount } = render(<PairScanScreen />);
     let pairing: Promise<void> | undefined;
     act(() => {
       pairing = scanner.scan?.({ data: url });
     });
     expect(screen.getByText("Pairing…")).toBeTruthy();
     expect(screen.getByTestId("camera").parentElement!.textContent).toBe("");
+    if (leave) unmount();
+    const close = vi.fn(async () => {});
     await act(async () => {
-      check.resolve({ client: { close: async () => {} } });
+      check.resolve({ client: { close } });
       await pairing;
     });
+    expect(close).toHaveBeenCalledOnce();
+    expect(scanner.save).toHaveBeenCalledTimes(leave ? 0 : 1);
   });
 });

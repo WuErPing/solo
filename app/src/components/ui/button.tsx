@@ -80,6 +80,8 @@ const styles = StyleSheet.create((theme) => ({
     opacity: theme.opacity[50],
   },
   text: {
+    flexShrink: 1,
+    textAlign: "center",
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.normal,
@@ -174,8 +176,12 @@ export function Button({
   );
 
   const accessibilityState = useMemo(
-    () => ({ disabled: isDisabled, busy: loading }),
-    [isDisabled, loading],
+    () => ({
+      ...props.accessibilityState,
+      disabled: isDisabled || props.accessibilityState?.disabled,
+      busy: loading || props.accessibilityState?.busy,
+    }),
+    [isDisabled, loading, props.accessibilityState],
   );
 
   function resolveIconColor(): string {
@@ -228,6 +234,7 @@ export function Button({
   return (
     <Pressable
       android_ripple={BUTTON_RIPPLE}
+      hitSlop={size === "sm" ? 4 : undefined}
       {...props}
       accessibilityRole={accessibilityRole ?? "button"}
       accessibilityState={accessibilityState}

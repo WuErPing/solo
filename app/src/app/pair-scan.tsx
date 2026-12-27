@@ -1,3 +1,5 @@
+import { useScreenRequest } from "@/hooks/use-screen-request";
+import { useIsFocused } from "@/hooks/use-is-focused";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -152,6 +154,12 @@ function extractPairingTargetFromScan(result: BarcodeScanningResult): ScannedPai
 }
 
 export default function PairScanScreen() {
+  const focused = useIsFocused();
+  return focused ? <Scanner /> : null;
+}
+
+function Scanner() {
+  const { begin, cancel } = useScreenRequest(true);
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -182,12 +190,13 @@ export default function PairScanScreen() {
   );
 
   const closeToSource = useCallback(() => {
+    cancel();
     try {
       router.back();
     } catch {
       router.replace("/" as Href);
     }
-  }, [router]);
+  }, [router, cancel]);
 
   useEffect(() => {
     if (isWeb) return;
@@ -230,6 +239,8 @@ export default function PairScanScreen() {
         return;
       }
 
+      const request = begin();
+      if (!request) return;
       const offerUrl = target.url;
       try {
         setIsPairing(true);
@@ -249,18 +260,21 @@ export default function PairScanScreen() {
         );
         await client.close().catch(() => undefined);
 
+        if (request.signal.aborted) return;
         const profile = await upsertDaemonFromOfferUrl(offerUrl, hostname ?? undefined);
 
-        navigateToPairedHost(profile.serverId);
+        if (!request.signal.aborted) navigateToPairedHost(profile.serverId);
       } catch (error) {
+        if (request.signal.aborted) return;
         lastScannedRef.current = null;
         const message = error instanceof Error ? error.message : "Unable to pair host";
         Alert.alert("Error", message);
       } finally {
-        setIsPairing(false);
+        request.finish();
+        if (!request.signal.aborted) setIsPairing(false);
       }
     },
-    [isPairing, pairWebRequest, navigateToPairedHost, upsertDaemonFromOfferUrl],
+    [begin, isPairing, pairWebRequest, navigateToPairedHost, upsertDaemonFromOfferUrl],
   );
 
   const handleCancelPairWeb = useCallback(() => {
@@ -268,7 +282,6 @@ export default function PairScanScreen() {
     lastScannedRef.current = null;
   }, []);
 
-  const handleRouterBack = useCallback(() => router.back(), [router]);
   const handleRequestPermission = useCallback(() => {
     if (permission && !permission.canAskAgain) {
       void Linking.openSettings().catch(() =>
@@ -309,7 +322,7 @@ export default function PairScanScreen() {
   if (isWeb) {
     return (
       <View style={styles.container}>
-        <BackHeader title="Scan QR" onBack={handleRouterBack} />
+        <BackHeader title="Scan QR" onBack={closeToSource} />
         <View style={bodyStyle}>
           <View style={styles.permissionCard}>
             <Text style={styles.permissionTitle}>Not available on web</Text>

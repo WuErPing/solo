@@ -1,3 +1,4 @@
+import { useScreenRequest } from "@/hooks/use-screen-request";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -64,6 +65,7 @@ export function PairLinkModal({ visible, onClose, onCancel, onSaved }: PairLinkM
   const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
   const isMobile = useIsCompactFormFactor();
 
+  const { begin } = useScreenRequest(visible);
   const offerUrlRef = useRef("");
   const inputRef = useRef<TextInput>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -128,6 +130,8 @@ export function PairLinkModal({ visible, onClose, onCancel, onSaved }: PairLinkM
       return;
     }
 
+    const request = begin();
+    if (!request) return;
     try {
       setIsSaving(true);
       setErrorMessage("");
@@ -143,20 +147,24 @@ export function PairLinkModal({ visible, onClose, onCancel, onSaved }: PairLinkM
       );
       await client.close().catch(() => undefined);
 
+      if (request.signal.aborted) return;
       const isNewHost = !daemons.some((daemon) => daemon.serverId === parsedOffer.serverId);
       const profile = await upsertDaemonFromOfferUrl(raw, hostname ?? undefined);
+      if (request.signal.aborted) return;
       onSaved?.({ profile, serverId: parsedOffer.serverId, hostname, isNewHost });
       handleClose();
     } catch (error) {
+      if (request.signal.aborted) return;
       const message = error instanceof Error ? error.message : "Unable to pair host";
       setErrorMessage(message);
       if (!isMobile) {
         Alert.alert("Pairing failed", message);
       }
     } finally {
+      request.finish();
       setIsSaving(false);
     }
-  }, [daemons, handleClose, isMobile, isSaving, onSaved, upsertDaemonFromOfferUrl]);
+  }, [begin, daemons, handleClose, isMobile, isSaving, onSaved, upsertDaemonFromOfferUrl]);
 
   const handleChangeOfferUrl = useCallback((next: string) => {
     offerUrlRef.current = next;
