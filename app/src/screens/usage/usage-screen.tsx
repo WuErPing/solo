@@ -1,3 +1,4 @@
+import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useState } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -48,6 +49,10 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
 
   const hasData = snapshots.length > 0 || Object.keys(errors).length > 0;
 
+  const { pending, issue, retry } = useHostReadState(
+    serverId, hasData, isInitialLoad, error, handleRefresh,
+  );
+
   return (
     <View style={styles.container}>
       <MenuHeader
@@ -59,7 +64,9 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
               variant="ghost"
               size="sm"
               leftIcon={RefreshCw}
-              onPress={handleRefresh}
+              onPress={retry}
+              loading={isRevalidating}
+              disabled={pending}
               testID="usage-refresh-button"
             >
               Refresh
@@ -68,13 +75,14 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
         }
       />
 
-      {isInitialLoad ? (
+      <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
+      {pending ? (
         <View style={styles.loadingContainer}>
           <LoadingSpinner size="large" color={theme.colors.foregroundMuted} />
         </View>
       ) : null}
 
-      {!isInitialLoad && !hasData ? (
+      {!pending && !issue && !hasData ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No usage providers configured</Text>
           <Text style={styles.emptySubtext}>
@@ -86,23 +94,18 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
         </View>
       ) : null}
 
-      {!isInitialLoad && hasData ? (
+      {!pending && hasData ? (
         <ScrollView
           style={styles.list}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
               refreshing={isManualRefresh && isRevalidating}
-              onRefresh={handleRefresh}
+              onRefresh={retry}
               tintColor={theme.colors.foregroundMuted}
             />
           }
         >
-          {error ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
           {snapshots.map((snapshot) => (
             <UsageProviderCard key={snapshot.provider} snapshot={snapshot} />
           ))}
@@ -158,15 +161,5 @@ const styles = StyleSheet.create((theme) => ({
   listContent: {
     padding: theme.spacing[4],
     gap: theme.spacing[3],
-  },
-  errorBanner: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing[4],
-    marginBottom: theme.spacing[3],
-  },
-  errorText: {
-    color: theme.colors.palette.red[500],
-    fontSize: theme.fontSize.sm,
   },
 }));

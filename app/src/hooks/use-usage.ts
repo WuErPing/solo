@@ -53,6 +53,9 @@ export async function fetchUsage(serverId: string | null, forceRefresh: boolean,
     }
     throw error;
   });
+  if (payload.error && !payload.snapshots?.length && !Object.keys(payload.errors ?? {}).length) {
+    throw new Error(payload.error);
+  }
   return {
     snapshots: payload.snapshots ?? [],
     errors: payload.errors ?? {},
@@ -79,6 +82,7 @@ export function useUsage(options: {
     queryKey,
     enabled: Boolean(enabled && serverId && client && isConnected),
     staleTime: 30_000,
+    refetchOnMount: true,
     queryFn: ({ signal }) => fetchUsage(serverId, forceRefreshRef.current, signal),
   });
 
@@ -104,7 +108,7 @@ export function useUsage(options: {
   const cachedAt = data?.cachedAt ?? null;
   const rpcError = data?.error ?? null;
   const isInitialLoad = isLoading && snapshots.length === 0;
-  const isRevalidating = isFetching && !isLoading && snapshots.length > 0;
+  const isRevalidating = isFetching && !isLoading;
 
   return {
     snapshots,

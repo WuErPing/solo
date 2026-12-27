@@ -59,7 +59,7 @@ function rank(item: Idea) {
 export function orderedIdeas(items: Idea[], tasks: boolean, search: string) {
   const q = search.toLowerCase().trim();
   const list = items.filter(
-    (item) => (!tasks || item.task) && (item.title + " " + item.prompt).toLowerCase().includes(q),
+    (item) => (!tasks || item.task) && (!q || (item.title + " " + item.prompt).toLowerCase().includes(q)),
   );
   return tasks
     ? list.sort(

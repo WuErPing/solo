@@ -45,3 +45,8 @@ it("prioritizes running then pending tasks, preserves the inbox and filters by p
   ]);
   expect(orderedIdeas(all, false, "")[0].id).toBe("draft");
 });
+
+it("never reads long prompts when there is no search term", () => {
+  const item = { id: "1", get prompt() { throw new Error("read prompt"); } } as unknown as Idea;
+  expect(orderedIdeas([item], false, "   ")[0]).toBe(item);
+});

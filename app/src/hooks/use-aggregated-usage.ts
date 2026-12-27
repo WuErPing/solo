@@ -86,7 +86,7 @@ function useUsageHosts(
   );
 }
 
-export function useAggregatedUsage(): AggregatedUsageResult {
+export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
   const hosts = useHosts();
   const queryClient = useQueryClient();
   const forceRefreshRef = useRef(false);
@@ -101,7 +101,7 @@ export function useAggregatedUsage(): AggregatedUsageResult {
   const queries = useQueries({
     queries: hosts.map((host) => ({
       queryKey: usageQueryKey(host.serverId),
-      enabled: connectedHostIds.has(host.serverId),
+      enabled: enabled && connectedHostIds.has(host.serverId),
       staleTime: 30_000,
       queryFn: ({ signal }) => fetchUsage(host.serverId, forceRefreshRef.current, signal),
     })),
@@ -143,9 +143,9 @@ export function useAggregatedUsage(): AggregatedUsageResult {
       }
     }
 
-    const hasAnyData = groups.some((group) => group.snapshots.length > 0);
+    const hasAnyData = groups.some((group) => group.snapshots.length > 0 || Object.keys(group.errors).length > 0);
     const isInitialLoad = isLoading && !hasAnyData;
-    const isRevalidating = isFetching && !isLoading && hasAnyData;
+    const isRevalidating = isFetching && !isLoading;
 
     return {
       groups,

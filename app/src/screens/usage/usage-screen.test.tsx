@@ -14,6 +14,7 @@ const { usageResult } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -242,6 +243,17 @@ describe("UsageScreen", () => {
     });
 
     expect(container?.textContent).toContain("50% elapsed · Resets in 2h 59m");
+  });
+
+  it("keeps the first read failure actionable without suggesting provider setup", async () => {
+    const refreshAll = vi.fn();
+    usageResult.current = makeUsageResult({ error: "Request interrupted", refreshAll });
+    await act(async () => root?.render(<UsageScreen serverId="server-1" />));
+    expect(container?.textContent).toContain("Request interrupted");
+    expect(container?.textContent).not.toContain("No usage providers configured");
+    const retry = Array.from(container!.querySelectorAll("button")).find((b) => b.textContent === "Retry");
+    act(() => retry?.click());
+    expect(refreshAll).toHaveBeenCalledWith({ forceRefresh: true });
   });
 
   it("renders the empty state when no providers are configured", async () => {

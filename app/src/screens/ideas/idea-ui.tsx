@@ -93,6 +93,7 @@ export function Choices({
 
 export const styles = StyleSheet.create((theme) => ({
   screen: { flex: 1, backgroundColor: theme.colors.surface0 },
+  listHeader: { gap: 14 },
   content: { width: "100%", maxWidth: 800, alignSelf: "center", padding: 16, gap: 14 },
   stack: { gap: 7, minWidth: 0 },
   row: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },

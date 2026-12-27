@@ -1,3 +1,4 @@
+import { ReadIssue } from "@/components/host-read-state";
 import { useCallback, useEffect } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,7 +23,7 @@ export function UsageDashboardScreen() {
     isRevalidating,
     error,
     refreshAll,
-  } = useAggregatedUsage();
+  } = useAggregatedUsage(isFocused);
 
   useEffect(() => {
     if (isFocused) {
@@ -49,6 +50,8 @@ export function UsageDashboardScreen() {
               size="sm"
               leftIcon={RefreshCw}
               onPress={handleRefresh}
+              loading={isRevalidating}
+              disabled={isInitialLoad}
               testID="usage-refresh-button"
             >
               Refresh
@@ -68,18 +71,14 @@ export function UsageDashboardScreen() {
           />
         }
       >
-        {error ? (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
+        <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} />
 
         {isInitialLoad ? (
           <View style={styles.loadingContainer}>
             <Gauge size={32} color={theme.colors.foregroundMuted} />
             <Text style={styles.loadingText}>Loading usage...</Text>
           </View>
-        ) : !hasSnapshots && !hasProviderErrors ? (
+        ) : error && !hasSnapshots && !hasProviderErrors ? null : !hasSnapshots && !hasProviderErrors ? (
           <View style={styles.emptyContainer}>
             <LayoutDashboard size={48} color={theme.colors.foregroundMuted} />
             {configuredHosts.length === 0 ? (
@@ -168,15 +167,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   usageGridCompact: {
     gap: 12,
-  },
-  errorBanner: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-    padding: 12,
-  },
-  errorText: {
-    color: theme.colors.palette.red[500],
-    fontSize: theme.fontSize.sm,
   },
   loadingContainer: {
     flex: 1,

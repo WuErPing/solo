@@ -1,9 +1,11 @@
+import { useAppVisible } from "@/hooks/use-app-visible";
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { IdeasAction } from "./idea-model";
 
 export function useIdeas(serverId: string, focused: boolean) {
+  const visible = useAppVisible();
   const availability = useHostAvailability(serverId);
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
@@ -20,7 +22,7 @@ export function useIdeas(serverId: string, focused: boolean) {
   }
   const query = useQuery({
     queryKey,
-    enabled: enabled && focused,
+    enabled: enabled && focused && visible,
     staleTime: 0,
     refetchOnMount: "always",
     networkMode: "always",
@@ -64,11 +66,12 @@ export function useIdeas(serverId: string, focused: boolean) {
     issue,
     disabled: !enabled || mutation.isPending,
     saving: mutation.isPending,
+    refreshing: query.isFetching && !query.isLoading,
     save,
     error: mutation.error?.message,
     reset: () => {
       if (!busy.current) mutation.reset();
     },
-    refresh: () => connected ? query.refetch() : getHostRuntimeStore().retryConnection(serverId),
+    refresh: () => connected ? query.refetch({ cancelRefetch: false }) : getHostRuntimeStore().retryConnection(serverId),
   };
 }

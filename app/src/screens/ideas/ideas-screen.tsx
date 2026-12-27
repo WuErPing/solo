@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useLayoutEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import { Lightbulb, CalendarClock, Plus, RefreshCw } from "lucide-react-native";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, FlatList, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
@@ -291,7 +291,9 @@ function HostIdeas({
       activeEditor.current = null;
     };
   }, [focused, editor]);
-  const visible = orderedIdeas(state.items, tasks, search);
+  const searchTerm = useDeferredValue(search);
+  const visible = useMemo(() => orderedIdeas(state.items, tasks, searchTerm), [state.items, tasks, searchTerm]);
+  const taskCount = useMemo(() => state.items.filter((item) => item.task).length, [state.items]);
   function open(next: Editor | null) {
     state.reset();
     setEditor(next);
@@ -328,75 +330,84 @@ function HostIdeas({
           </Button>
         }
       />
-      <ScrollView
+      <FlatList
         keyboardShouldPersistTaps="handled"
+        data={visible}
+        keyExtractor={(item) => item.id}
+        initialNumToRender={6}
+        windowSize={7}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 30 }]}
-      >
-        <View style={styles.inline}>
-          <View style={styles.fill}>
-            {hosts.length > 1 ? (
-              <Choices
-                name="host"
-                active={serverId}
-                onChange={choose}
-                values={hosts.map((h) => h.serverId)}
-                label={(id) => hosts.find((h) => h.serverId === id)?.label ?? "Host"}
+        ListHeaderComponent={
+          <View style={styles.listHeader}>
+            <View style={styles.inline}>
+              <View style={styles.fill}>
+                {hosts.length > 1 ? (
+                  <Choices
+                    name="host"
+                    active={serverId}
+                    onChange={choose}
+                    values={hosts.map((h) => h.serverId)}
+                    label={(id) => hosts.find((h) => h.serverId === id)?.label ?? "Host"}
+                  />
+                ) : (
+                  <Text style={styles.label}>{host}</Text>
+                )}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Refresh ideas"
+                disabled={state.saving || state.refreshing || state.loading}
+                accessibilityState={{ busy: state.refreshing }}
+                hitSlop={10}
+                onPress={() => void state.refresh()}
+                style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
+              >
+                <RefreshCw color={theme.colors.foregroundMuted} size={16} />
+              </Pressable>
+            </View>
+            <View style={styles.tabs}>
+              {[false, true].map((tab) => (
+                <Pressable
+                  key={String(tab)}
+                  testID={tab ? "ideas-queue" : "ideas-inbox"}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tasks === tab }}
+                  aria-selected={tasks === tab}
+                  style={[styles.tab, tasks === tab && styles.selected]}
+                  onPress={() => setTasks(tab)}
+                >
+                  <Text style={[styles.label, tasks === tab && styles.active]}>
+                    {tab
+                      ? `Task queue · ${taskCount}`
+                      : `Ideas · ${state.items.length}`}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {(state.items.length > 1 || search !== "") && (
+              <TextInput
+                style={styles.input}
+                accessibilityLabel="Search ideas"
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search title or instructions"
+                placeholderTextColor={theme.colors.foregroundMuted}
               />
-            ) : (
-              <Text style={styles.label}>{host}</Text>
+            )}
+            {state.reconnecting ? <Text style={styles.meta}>Reconnecting…</Text> :
+              state.loading && <Text style={styles.meta}>Loading ideas…</Text>}
+            {state.offline && <Button variant="secondary" onPress={() => void state.refresh()}>Retry</Button>}
+            {state.issue && <Text style={styles.error}>{state.issue}</Text>}
+            {!editor && state.error && <Text style={styles.error}>{state.error}</Text>}
+            {!state.issue && !state.loading && !visible.length && (
+              <Empty tasks={tasks} search={search} onPress={emptyAction} />
             )}
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Refresh ideas"
-            hitSlop={10}
-            onPress={() => void state.refresh()}
-            style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
-          >
-            <RefreshCw color={theme.colors.foregroundMuted} size={16} />
-          </Pressable>
-        </View>
-        <View style={styles.tabs}>
-          {[false, true].map((tab) => (
-            <Pressable
-              key={String(tab)}
-              testID={tab ? "ideas-queue" : "ideas-inbox"}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tasks === tab }}
-              aria-selected={tasks === tab}
-              style={[styles.tab, tasks === tab && styles.selected]}
-              onPress={() => setTasks(tab)}
-            >
-              <Text style={[styles.label, tasks === tab && styles.active]}>
-                {tab
-                  ? `Task queue · ${state.items.filter((item) => item.task).length}`
-                  : `Ideas · ${state.items.length}`}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        {(state.items.length > 1 || search !== "") && (
-          <TextInput
-            style={styles.input}
-            accessibilityLabel="Search ideas"
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search title or instructions"
-            placeholderTextColor={theme.colors.foregroundMuted}
-          />
+        }
+        renderItem={({ item }) => (
+          <IdeaCard item={item} disabled={state.disabled} open={open} save={save} />
         )}
-        {state.reconnecting ? <Text style={styles.meta}>Reconnecting…</Text> :
-          state.loading && <Text style={styles.meta}>Loading ideas…</Text>}
-        {state.offline && <Button variant="secondary" onPress={() => void state.refresh()}>Retry</Button>}
-        {state.issue && <Text style={styles.error}>{state.issue}</Text>}
-        {!editor && state.error && <Text style={styles.error}>{state.error}</Text>}
-        {!state.issue && !state.loading && !visible.length && (
-          <Empty tasks={tasks} search={search} onPress={emptyAction} />
-        )}
-        {visible.map((item) => (
-          <IdeaCard key={item.id} item={item} disabled={state.disabled} open={open} save={save} />
-        ))}
-      </ScrollView>
+      />
       {editor && (
         <IdeaEditor
           editor={editor}
