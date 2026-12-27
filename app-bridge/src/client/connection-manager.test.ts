@@ -36,6 +36,27 @@ afterEach(() => {
 });
 
 describe("ConnectionManager — reconnect", () => {
+  it("never replays task, workspace and configuration writes after the handshake", async () => {
+    const transport = new MockTransport();
+    const manager = new ConnectionManager(buildConfig({ transportFactory: () => transport }));
+    const connecting = manager.connect();
+    for (const type of ["schedule/delete", "loop/run", "archive_agent_request", "create_agent_request",
+      "kill_terminal_request", "set_daemon_config_request", "write_project_config_request",
+      "tmux/delete_command_history"] as const) {
+      await expect(manager.sendRequest({
+        requestId: type,
+        message: { type } as Parameters<typeof manager.sendRequest>[0]["message"],
+        timeout: 1000,
+        select: () => null,
+      })).rejects.toMatchObject({ name: "NotDispatchedError" });
+    }
+    transport.simulateOpen();
+    transport.simulateMessage(serverInfoMessage());
+    await connecting;
+    expect(transport.sentMessages.filter((m) => m.parsed.type === "session")).toHaveLength(0);
+    await manager.close();
+  });
+
   it("arms a reconnect timer and re-attempts connection after transport close", async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0); // jitter = 0.8

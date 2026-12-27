@@ -92,6 +92,17 @@ const MAX_PENDING_SEND_QUEUE = 1000;
 /** Max outstanding RPC waiters; new waits are rejected at cap. */
 const MAX_WAITERS = 500;
 
+// Interactive writes belong to the user's current connection. Replaying one
+// after navigation or reconnect can run a job the user believes was cancelled.
+const immediateRequests = new Set<SessionInboundMessage["type"]>([
+  "create_agent_request", "send_agent_message_request", "agent_message_status_request",
+  "cancel_agent_request", "resume_agent_request", "archive_agent_request", "kill_terminal_request",
+  "close_items_request", "ideas/request", "set_daemon_config_request", "write_project_config_request",
+  "tmux/new_session", "tmux/kill_session", "tmux/send_input", "tmux/send_keys", "tmux/delete_command_history",
+  "schedule/create", "schedule/update", "schedule/pause", "schedule/resume", "schedule/delete",
+  "schedule/assist", "loop/run", "loop/stop", "loop/update", "loop/delete", "loop/template/delete",
+]);
+
 function normalizeClientId(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
@@ -701,14 +712,7 @@ export class ConnectionManager {
   }): Promise<T> {
     // Never replay an interactive write after reconnect. Other startup
     // requests retain their existing connection queue semantics.
-    const strict = params.message.type === "send_agent_message_request" ||
-      params.message.type === "agent_message_status_request" ||
-      params.message.type === "cancel_agent_request" ||
-      params.message.type === "resume_agent_request" ||
-      params.message.type === "ideas/request" ||
-      params.message.type === "tmux/new_session" ||
-      params.message.type === "tmux/kill_session" ||
-      params.message.type === "tmux/send_input" || params.message.type === "tmux/send_keys";
+    const strict = immediateRequests.has(params.message.type);
     if (strict && (!this.transport || this.connectionState.status !== "connected")) {
       const error = new Error("Host not connected. Reconnect before sending.");
       error.name = "NotDispatchedError";

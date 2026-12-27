@@ -1,3 +1,4 @@
+import { getIsElectron, isWeb } from "@/constants/platform";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const CLIENT_ID_STORAGE_KEY = "@solo:client-id-v1";
@@ -26,6 +27,13 @@ function normalizeStoredClientId(value: unknown): string | null {
 
 export async function getOrCreateClientId(): Promise<string> {
   if (cachedClientId) {
+    return cachedClientId;
+  }
+  // The daemon replaces a live socket with the same client ID. Browser tabs
+  // share localStorage and a duplicated tab can inherit sessionStorage too.
+  // Use a document-local ID across reconnects and bootstrap afresh on reload.
+  if (isWeb && !getIsElectron()) {
+    cachedClientId = generateClientId();
     return cachedClientId;
   }
   if (inFlightClientId) {
