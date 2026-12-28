@@ -37,6 +37,10 @@ func (m *fakeAgentManager) SendAgentMessage(_ context.Context, _, text string, _
 	return nil
 }
 
+func (m *fakeAgentManager) RunIdeaTurn(context.Context, *protocol.AgentSessionConfig, string, string, func(string) error) (string, error) {
+	panic("unexpected interactive turn")
+}
+
 func (m *fakeAgentManager) CreateScheduledAgent(_ context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error) {
 	m.created = append(m.created, config)
 	m.createdLabels = append(m.createdLabels, labels)

@@ -120,7 +120,7 @@ function buildCanonicalDetailDisplay(input: ToolCallDisplayInput): DetailDisplay
       return {
         displayName: "Plan",
       };
-    case "unknown":
+    default:
       return {};
   }
 }

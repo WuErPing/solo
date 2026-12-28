@@ -66,6 +66,7 @@ import * as Clipboard from "expo-clipboard";
 import type { TodoEntry, UserMessageImageAttachment } from "@/types/stream";
 import type { ToolCallDetail } from "@server/server/agent/agent-sdk-types";
 import { buildToolCallDisplayModel } from "@/utils/tool-call-display";
+import { normalizeToolCallDetail } from "@server/shared/messages-agent";
 import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { extractToolCallFilePath } from "@/utils/extract-tool-call-file-path";
 import {
@@ -2755,7 +2756,7 @@ export const ToolCall = memo(function ToolCall({
 
   const effectiveDetail = useMemo<ToolCallDetail | undefined>(() => {
     if (detail) {
-      return detail;
+      return normalizeToolCallDetail(detail);
     }
     if (args !== undefined || result !== undefined) {
       return {

@@ -163,11 +163,16 @@ func TestCodexTranslator_RealStream_ToolCall(t *testing.T) {
 		"testdata/real_stream_tool_call_v0.146.ndjson", "msg-fixture-2", "run echo")
 
 	var toolStatuses []string
-	var toolNames []string
 	for _, evt := range events {
 		if e, ok := evt.(protocol.TimelineStreamEvent); ok && e.Item.Type == "tool_call" {
 			toolStatuses = append(toolStatuses, e.Item.Status)
-			toolNames = append(toolNames, e.Item.Name)
+			shell, ok := e.Item.Detail.(protocol.ShellDetail)
+			if !ok || shell.Type != "shell" || shell.Command == "" {
+				t.Fatalf("expected shell command, got %T", e.Item.Detail)
+			}
+			if e.Item.Status == "running" && shell.ExitCode != nil {
+				t.Error("running command should have no exit code")
+			}
 			if e.Item.CallID != "item_0" {
 				t.Errorf("tool_call CallID: got %q, want item_0", e.Item.CallID)
 			}
@@ -187,7 +192,14 @@ func TestCodexTranslator_RealStream_ToolCall(t *testing.T) {
 	if !terminal || findEventIndex(events, isTurnCompleted) < 0 {
 		t.Errorf("expected terminal TurnCompletedStreamEvent; got %v", eventTypesListFromInterface(events))
 	}
-	_ = toolNames
+}
+
+func TestCodexLegacyToolDetail(t *testing.T) {
+	for _, input := range []any{nil, "text", `{"query":"a"}`, map[string]any{"query": "a"}} {
+		if got := buildCodexToolCallDetail(input).GetType(); got != "unknown" {
+			t.Errorf("legacy tool detail type = %q, want unknown", got)
+		}
+	}
 }
 
 // TestCodexTranslator_RealStream_Error drives the real failure capture: a

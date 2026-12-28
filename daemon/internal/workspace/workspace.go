@@ -3,6 +3,8 @@ package workspace
 import (
 	"path/filepath"
 	"time"
+
+	"github.com/WuErPing/solo/daemon/internal/hostpath"
 )
 
 // WorkspaceKind represents the type of workspace.
@@ -42,6 +44,15 @@ func NewWorkspaceRegistry(baseDir string) *WorkspaceRegistry {
 			filepath.Join(baseDir, "projects", "workspaces.json"),
 		),
 	}
+}
+
+func (r *WorkspaceRegistry) Initialize() error {
+	return r.initialize(func(rec *PersistedWorkspaceRecord) {
+		if rec.WorkspaceID == rec.Cwd && rec.WorkspaceID == rec.ProjectID {
+			path := hostpath.StoredDir(rec.WorkspaceID)
+			rec.WorkspaceID, rec.Cwd, rec.ProjectID = path, path, path
+		}
+	})
 }
 
 // FindByCwd looks up a workspace by its working directory path.

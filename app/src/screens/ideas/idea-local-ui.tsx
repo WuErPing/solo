@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type { Change, IdeaDraft, IdeaLibrary } from "@/stores/idea-library";
 import type { Editor } from "./idea-editor";
+import { customIdeaTitle } from "./idea-model";
 import type { IdeasState } from "./use-ideas";
 import { styles } from "./idea-ui";
 
@@ -22,10 +23,11 @@ async function discard(book: IdeaLibrary, draft: IdeaDraft) {
 function resume(draft: IdeaDraft, state: IdeasState, open: (editor: Editor) => void) {
   if (draft.key === "create" || draft.key === "enqueue") return open({ action: draft.key });
   const item = state.items.find((i) => i.id === draft.id);
-  if (item) return open({ action: draft.plan ? "schedule" : "edit", item });
+  const action = draft.key === "run:" + draft.id ? "run" : draft.plan ? "schedule" : "edit";
+  if (item) return open({ action, item });
   // Preserve text from an unfinished edit even if its original was deleted.
   open({
-    action: draft.plan ? "schedule" : "edit",
+    action,
     item: {
       id: draft.id,
       title: draft.title,
@@ -48,7 +50,7 @@ export function LocalDrafts({ state, open }: { state: IdeasState; open: (editor:
       {deleting > 0 && <Text style={styles.meta}>Pending deletions · {deleting}</Text>}
       {drafts.map((draft) => (
         <View key={draft.key} style={styles.inset}>
-          <Text style={styles.meta}>{draft.plan ? "Schedule draft · Not queued" : "On this device"}</Text>
+          <Text style={styles.meta}>{draft.plan ? "Task draft · Not queued" : "On this device"}</Text>
           <Text numberOfLines={2} style={styles.label}>
             {draft.title || draft.prompt || "Untitled"}
           </Text>
@@ -79,11 +81,13 @@ function Conflict({ book, change }: { book: IdeaLibrary; change: Change }) {
       <Text style={styles.error}>
         {change.deleted ? "Deletion paused. Host copy changed." : "Changes conflict"}
       </Text>
-      <Text style={styles.label}>On this device</Text>
+      <Text style={styles.label}>{["On this device", customIdeaTitle(change.item)].filter(Boolean).join(" · ")}</Text>
       <Text selectable style={styles.body}>
         {change.item.prompt}
       </Text>
-      <Text style={styles.label}>{remote ? "On host · " + remote.title : "Deleted on host"}</Text>
+      <Text style={styles.label}>
+        {remote ? ["On host", customIdeaTitle(remote)].filter(Boolean).join(" · ") : "Deleted on host"}
+      </Text>
       {remote && (
         <Text selectable style={styles.body}>
           {remote.prompt}

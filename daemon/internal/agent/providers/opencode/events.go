@@ -55,6 +55,7 @@ func (s *openCodeSession) consumeSSE(ctx context.Context, turnID string) (*agent
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
+	var reply strings.Builder
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data: ") {
@@ -84,7 +85,13 @@ func (s *openCodeSession) consumeSSE(ctx context.Context, turnID string) (*agent
 		s.base.Logger().Info("SSE event received", "type", eventType)
 		events := s.translateEvent(eventType, payload)
 		for _, evt := range events {
+			if timeline, ok := evt.Event.(protocol.TimelineStreamEvent); ok && timeline.Item.Type == "assistant_message" {
+				reply.WriteString(timeline.Item.Text)
+			}
 			if result, resultErr, terminal := s.classifyTerminalEvent(evt.Event); terminal {
+				if resultErr == nil && !result.Canceled {
+					result.FinalText = reply.String()
+				}
 				s.base.Logger().Info("SSE terminal event", "type", eventType)
 				s.finishForegroundTurn(evt, turnID)
 				return result, resultErr

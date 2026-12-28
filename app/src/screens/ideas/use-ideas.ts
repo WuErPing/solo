@@ -34,6 +34,7 @@ function useIdeaConnection(serverId: string) {
   const issue = state?.issue ?? connectionIssue(connected, !!caps?.ideas, offline, !!book);
   return {
     client,
+    agentSessions: Boolean(connected && caps?.ideaAgentSessions),
     advanced,
     book,
     connected,
@@ -60,7 +61,11 @@ export function useIdeas(serverId: string, focused: boolean) {
     networkMode: "always",
     queryFn: () => (book ? book.refresh(request, advanced) : request({ action: "list" })),
     refetchInterval: (queryState) =>
-      busy.current ? false : queryState.state.data?.some((i) => i.task?.status === "running") ? 3000 : 20000,
+      queryState.state.data?.some(
+        ({ task }) => task?.status === "running" || (task?.status === "queued" && task.plan.repeat === "now"),
+      )
+        ? 3000
+        : 20000,
     retry: 1,
   });
   const mutation = useMutation({
@@ -71,7 +76,7 @@ export function useIdeas(serverId: string, focused: boolean) {
       }
       if (!enabled) throw new Error("Reconnect this host to continue.");
       if ("id" in action && book?.snapshot().changes.some((c) => c.item.id === action.id))
-        throw new Error("Sync this idea before changing its schedule.");
+        throw new Error("Sync this idea before starting or changing its task.");
       const data = await (book ? book.submit(action, request, advanced) : request(action));
       if (draftKey) book?.discard(draftKey);
       return data;
@@ -104,6 +109,8 @@ export function useIdeas(serverId: string, focused: boolean) {
   const items = book ? book.items() : (query.data ?? []);
   const waiting = !connected && !offline && !book && !query.data;
   return {
+    serverId,
+    agentSessions: connection.agentSessions,
     book,
     advanced,
     online: enabled,

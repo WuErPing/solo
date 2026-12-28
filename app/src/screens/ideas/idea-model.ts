@@ -1,6 +1,33 @@
 import type { Idea, IdeaPlan, IdeaRun } from "@server/server/schedule/ideas-schemas";
 export type { Idea, IdeaPlan, IdeasAction } from "@server/server/schedule/ideas-schemas";
 
+function firstIdeaLine(prompt: string) {
+  return prompt.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0].trimEnd();
+}
+
+// Task summaries and older hosts need a title. Only shorten the label, never the agent's input.
+export function ideaTitle(prompt: string) {
+  const line = firstIdeaLine(prompt);
+  const chars = Array.from(line);
+  return chars.length > 120 ? chars.slice(0, 119).join("").trimEnd() + "…" : line;
+}
+
+// Older ideas and offline drafts can have a separate, user-written name.
+export function customIdeaTitle(item?: Pick<Idea, "title" | "prompt">) {
+  if (!item) return "";
+  const title = item.title.trim();
+  return title && title !== ideaTitle(item.prompt) ? title : "";
+}
+
+// A line break can give the preview a heading. Never split a paragraph at the task label limit.
+export function ideaPreview({ title, prompt }: Pick<Idea, "title" | "prompt">) {
+  const body = prompt.trim();
+  const lead = firstIdeaLine(body);
+  if (body === lead || title.trim() !== lead) return { lead: "", body };
+  // Skip blank lines between sections, keeping indentation on the next line.
+  return { lead, body: body.slice(lead.length).replace(/^\s*[\r\n\u2028\u2029]/, "") };
+}
+
 export function newPlan(
   zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   now = new Date(),
@@ -22,6 +49,24 @@ export function newPlan(
     provider: "auto",
     reserve: 20,
     cwd: "",
+  };
+}
+
+// Reuse the project and model, never inherit unattended permissions or deadlines.
+export function oneTimePlan(settings?: IdeaPlan): IdeaPlan {
+  const defaults = newPlan(settings?.zone);
+  const { cwd, provider, reserve, model, modeId, thinking } = settings ?? defaults;
+  return {
+    ...defaults,
+    repeat: "now",
+    agentSession: true,
+    cwd,
+    provider,
+    reserve,
+    model,
+    thinking,
+    modeId: settings?.agentSession || modeId === "plan" ? modeId : undefined,
+    timeoutMinutes: settings?.agentSession ? settings.timeoutMinutes : undefined,
   };
 }
 
@@ -77,7 +122,7 @@ export function planLabel(p: IdeaPlan) {
       : p.repeat === "cron"
         ? "Cron · " + p.cron + " · " + p.zone
         : p.repeat === "now"
-          ? "Now"
+          ? (p.agentSession ? "Agent session" : "One-time task")
           : repeatName(p.repeat) + " · " + p.start + "–" + p.end;
   return [
     timing,
@@ -92,7 +137,8 @@ export function scheduled(idea: Idea) {
 }
 export function filterIdeas(items: Idea[], search: string) {
   const q = search.toLowerCase().trim();
-  return q ? items.filter((item) => (item.title + " " + item.prompt).toLowerCase().includes(q)) : items;
+  if (!q) return items;
+  return items.filter((item) => item.title.toLowerCase().includes(q) || item.prompt.toLowerCase().includes(q));
 }
 
 export function formatAt(value: string, zone?: string) {

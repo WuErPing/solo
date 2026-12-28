@@ -3,6 +3,8 @@ package workspace
 import (
 	"path/filepath"
 	"time"
+
+	"github.com/WuErPing/solo/daemon/internal/hostpath"
 )
 
 // ProjectKind represents the type of project.
@@ -40,6 +42,15 @@ func NewProjectRegistry(baseDir string) *ProjectRegistry {
 			filepath.Join(baseDir, "projects", "projects.json"),
 		),
 	}
+}
+
+func (r *ProjectRegistry) Initialize() error {
+	return r.initialize(func(rec *PersistedProjectRecord) {
+		if rec.ProjectID == rec.RootPath {
+			path := hostpath.StoredDir(rec.ProjectID)
+			rec.ProjectID, rec.RootPath = path, path
+		}
+	})
 }
 
 // FindByRootPath looks up a project by its root path.

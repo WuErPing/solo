@@ -33,6 +33,12 @@ func NewFileBackedRegistry[T Record](filePath string) *FileBackedRegistry[T] {
 
 // Initialize loads records from disk. If the file doesn't exist, it starts with an empty registry.
 func (r *FileBackedRegistry[T]) Initialize() error {
+	return r.initialize(nil)
+}
+
+// Apply legacy path repairs before indexing. If both IDs exist, prefer the
+// original absolute record regardless of the order in the persisted array.
+func (r *FileBackedRegistry[T]) initialize(normalize func(T)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -51,6 +57,13 @@ func (r *FileBackedRegistry[T]) Initialize() error {
 
 	r.records = make(map[string]T, len(records))
 	for _, rec := range records {
+		if normalize != nil {
+			old := rec.GetID()
+			normalize(rec)
+			if _, ok := r.records[rec.GetID()]; ok && old != rec.GetID() {
+				continue
+			}
+		}
 		r.records[rec.GetID()] = rec
 	}
 	return nil

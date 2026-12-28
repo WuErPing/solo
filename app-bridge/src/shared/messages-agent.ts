@@ -15,6 +15,7 @@ import {
 import type {
   AgentPermissionResponse,
   ProviderStatus,
+  ToolCallDetail,
 } from "../server/agent/agent-sdk-types.js";
 import { ProjectPlacementPayloadSchema } from "./messages-git.js";
 import { ListCommandsDraftConfigSchema } from "./messages-base.js";
@@ -152,7 +153,7 @@ export const WorktreeSetupDetailPayloadSchema = z.object({
   truncated: z.boolean().optional(),
 });
 
-const ToolCallDetailPayloadSchema =
+const CanonicalToolCallDetailSchema =
   z.discriminatedUnion("type", [
     WorktreeSetupDetailPayloadSchema,
     z.object({
@@ -243,6 +244,44 @@ const ToolCallDetailPayloadSchema =
       output: UnknownValueSchema.optional(),
     }),
   ]);
+
+const toolDetailTypes = new Set<string>(
+  CanonicalToolCallDetailSchema.options.map((option) => option.shape.type.value),
+);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Both old hosts and cached timeline entries can carry provider-specific tags.
+// Leave canonical details untouched so their required fields are still validated.
+export function normalizeToolCallDetail(detail: ToolCallDetail): ToolCallDetail;
+export function normalizeToolCallDetail(detail: unknown): unknown;
+export function normalizeToolCallDetail(detail: unknown): unknown {
+  if (!isRecord(detail) || typeof detail.type !== "string" || toolDetailTypes.has(detail.type)) {
+    return detail;
+  }
+  const input = "input" in detail ? detail.input : detail;
+  if (
+    detail.type === "codex_tool_call" &&
+    isRecord(input) &&
+    input.type === "command_execution" &&
+    typeof input.command === "string"
+  ) {
+    return {
+      type: "shell",
+      command: input.command,
+      output: typeof input.aggregated_output === "string" ? input.aggregated_output : undefined,
+      exitCode: typeof input.exit_code === "number" ? input.exit_code : undefined,
+    } satisfies ToolCallDetail;
+  }
+  return { type: "unknown", input, output: detail.output } satisfies ToolCallDetail;
+}
+
+const ToolCallDetailPayloadSchema = z.preprocess(
+  normalizeToolCallDetail,
+  CanonicalToolCallDetailSchema,
+);
 
 const ToolCallBasePayloadSchema = z
   .object({

@@ -10,7 +10,7 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
-type QuotaSource func(context.Context) []protocol.UsageQuotaSnapshot
+type QuotaSource func(ctx context.Context, agentSession bool) []protocol.UsageQuotaSnapshot
 
 // Use the tightest applicable window. A different Codex model's independent
 // bucket and Kimi's parallel slot count don't describe the default model quota.
@@ -135,6 +135,7 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 	slices.SortStableFunc(list, func(a, b protocol.Idea) int { return strings.Compare(a.Task.NextAt, b.Task.NextAt) })
 	var usage []protocol.UsageQuotaSnapshot
 	fresh := false
+	var interactive bool
 	for _, i := range list {
 		if ctx.Err() != nil {
 			return nil
@@ -143,8 +144,10 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 		if err != nil {
 			return err
 		}
-		if s.now().Before(end) && !fresh && metered(i.Task.Plan.Provider) {
-			usage = source(ctx)
+		// Kimi's interactive and scheduled transports can use different CLIs.
+		if s.now().Before(end) && (!fresh || interactive != i.Task.Plan.AgentSession) && metered(i.Task.Plan.Provider) {
+			interactive = i.Task.Plan.AgentSession
+			usage = source(ctx, interactive)
 			fresh = true
 		}
 		if ctx.Err() != nil {
@@ -241,7 +244,7 @@ func (s *Ideas) finish(id string, result RunResult) error {
 	i.Runs = slices.Clone(i.Runs)
 	run := &i.Runs[0]
 	completeIdeaRun(run, result)
-	if s.stopRequested {
+	if s.stopRequested || result.Stopped {
 		run.Status = "stopped"
 		run.Error = "Stopped by user. Check the project for partial changes."
 		run.Summary = run.Error

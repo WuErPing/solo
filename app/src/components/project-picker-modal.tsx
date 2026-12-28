@@ -76,7 +76,8 @@ function PathRow({ path, active, isTyped, onSelect }: PathRowProps) {
 
 export function ProjectPickerModal() {
   const { theme } = useUnistyles();
-  const serverId = useActiveServerId();
+  const activeServerId = useActiveServerId();
+  const serverId = useKeyboardShortcutsStore((s) => s.projectPickerServerId) ?? activeServerId;
 
   const open = useKeyboardShortcutsStore((s) => s.projectPickerOpen);
   const setOpen = useKeyboardShortcutsStore((s) => s.setProjectPickerOpen);
@@ -113,7 +114,7 @@ export function ProjectPickerModal() {
         result.entries?.flatMap((entry) => (entry.kind === "directory" ? [entry.path] : [])) ?? []
       );
     },
-    enabled: Boolean(client) && isConnected && open && query === search,
+    enabled: Boolean(client) && isConnected && open && !!search.trim() && query === search,
     staleTime: 15_000,
     retry: false,
   });
@@ -286,7 +287,7 @@ export function ProjectPickerModal() {
               onChangeText={handleChangeQuery}
               onSubmitEditing={handleSubmitCustom}
               returnKeyType="go"
-              placeholder="Type a directory path..."
+              placeholder="~/code/project or /absolute/path"
               placeholderTextColor={theme.colors.foregroundMuted}
               style={inputStyle}
               testID="project-picker-input"
@@ -313,7 +314,7 @@ export function ProjectPickerModal() {
             keyboardShouldPersistTaps="always"
             showsVerticalScrollIndicator={false}
           >
-            {options.length === 0 ? <Text style={emptyTextStyle}>Start typing a path</Text> : null}
+            {options.length === 0 ? <Text style={emptyTextStyle}>Enter a path on this host. ~ opens its home directory.</Text> : null}
             {options.map((path, index) => (
               <PathRow
                 key={path}

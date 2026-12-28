@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkspaceDescriptorSchema } from "../generated/protocol-schemas.js";
+import { AgentTimelineItemPayloadSchema } from "./messages-agent.js";
 import {
   AgentTimelineEntryPayloadSchema,
   WorkspaceDescriptorSchemaWithDefault,
@@ -172,6 +173,39 @@ describe("Message schemas with generated descriptor", () => {
 });
 
 describe("Agent timeline history schemas", () => {
+  const tool = { type: "tool_call", callId: "item_1", name: "command_execution", status: "completed" };
+
+  it("recovers shell details in history from older Codex hosts", () => {
+    const detail = {
+      type: "codex_tool_call",
+      input: { type: "command_execution", command: "echo ok", aggregated_output: "ok\n", exit_code: 0 },
+    };
+    const entry = AgentTimelineEntryPayloadSchema.parse({
+      provider: "codex",
+      item: { ...tool, detail },
+      timestamp: "2026-11-03T17:00:00Z",
+      seqStart: 1,
+      seqEnd: 1,
+      sourceSeqRanges: [{ startSeq: 1, endSeq: 1 }],
+      collapsed: [],
+    });
+    expect(entry.item).toMatchObject({
+      detail: { type: "shell", command: "echo ok", output: "ok\n", exitCode: 0 },
+    });
+  });
+
+  it.each(["codex_tool_call", "future_tool"])("keeps input and output for %s", (type) => {
+    const input = { type: "file_change", changes: [] };
+    const item = AgentTimelineItemPayloadSchema.parse({
+      ...tool, name: "file_change", detail: { type, input, output: "done" },
+    });
+    expect(item).toMatchObject({ detail: { type: "unknown", input, output: "done" } });
+  });
+
+  it.each([{}, { type: "shell" }])("still rejects malformed details %j", (detail) => {
+    expect(AgentTimelineItemPayloadSchema.safeParse({ ...tool, detail }).success).toBe(false);
+  });
+
   it("accepts a tool call without detail when Go omits the empty field", () => {
     const entry = {
       provider: "kimi",

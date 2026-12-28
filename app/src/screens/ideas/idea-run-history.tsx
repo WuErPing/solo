@@ -1,7 +1,10 @@
 import { useState } from "react";
+import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
-import { ChevronDown, ChevronUp } from "lucide-react-native";
+import { ChevronDown, ChevronUp, MessageSquare } from "lucide-react-native";
 import { useUnistyles } from "react-native-unistyles";
+import { Button } from "@/components/ui/button";
+import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import type { IdeaRun } from "@server/server/schedule/ideas-schemas";
 import { describeRun, formatAt, providerName, type Idea } from "./idea-model";
 import { styles } from "./idea-ui";
@@ -91,11 +94,31 @@ function RunDetails({ run, summary }: { run: IdeaRun; summary: string }) {
   );
 }
 
-function RunEntry({ run }: { run: IdeaRun }) {
+type AgentLink = { serverId: string; online: boolean };
+
+function OpenAgent({ run, serverId, online }: AgentLink & { run: IdeaRun }) {
+  const id = run.agentId;
+  if (!id) return null;
+  return (
+    <Button
+      testID="idea-open-agent"
+      leftIcon={MessageSquare}
+      size="sm"
+      variant={run.status === "running" ? "default" : "secondary"}
+      disabled={!online}
+      onPress={() => router.push(buildHostAgentDetailRoute(serverId, id))}
+    >
+      Open agent
+    </Button>
+  );
+}
+
+function RunEntry({ run, ...link }: AgentLink & { run: IdeaRun }) {
   const info = describeRun(run);
   return (
     <View style={styles.inset}>
       <RunHeader run={run} info={info} />
+      <OpenAgent run={run} {...link} />
       {info.description ? (
         <>
           <Text style={styles.runLabel}>{run.description ? "What ran" : "Task"}</Text>
@@ -113,12 +136,38 @@ function RunEntry({ run }: { run: IdeaRun }) {
   );
 }
 
-export function RunHistory({ item }: { item: Idea }) {
+function LatestResult({ run }: { run: IdeaRun }) {
+  const [expanded, setExpanded] = useState(false);
+  const result = run.output?.trim() || run.error?.trim();
+  if (!result) return null;
+  return (
+    <View style={styles.stack}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        testID="idea-view-result"
+        onPress={() => setExpanded((value) => !value)}
+        style={styles.runToggle}
+      >
+        <Text style={styles.active}>{expanded ? "Hide result" : "View result"}</Text>
+      </Pressable>
+      {expanded && (
+        <Text selectable style={styles.body}>
+          {result}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function RunHistory({ item, ...link }: AgentLink & { item: Idea }) {
   const [open, setOpen] = useState(false);
   const { theme } = useUnistyles();
   const last = item.runs[0];
   if (!last) return null;
   const info = describeRun(last);
+  const completedRun =
+    item.task?.plan.repeat === "now" && item.task.status === last.status && last.status !== "running";
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <View style={styles.stack}>
@@ -144,7 +193,9 @@ export function RunHistory({ item }: { item: Idea }) {
           </>
         )}
       </Pressable>
-      {open && item.runs.map((run) => <RunEntry key={run.startedAt} run={run} />)}
+      {!open && <OpenAgent run={last} {...link} />}
+      {!open && completedRun && <LatestResult key={last.startedAt} run={last} />}
+      {open && item.runs.map((run) => <RunEntry key={run.agentId ?? run.startedAt} run={run} {...link} />)}
     </View>
   );
 }

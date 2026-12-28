@@ -3,6 +3,7 @@ package protocol
 // genzod
 // IdeaPlan uses wall-clock times in Zone. End limits admission, not completion.
 type IdeaPlan struct {
+	AgentSession    bool   `json:"agentSession,omitempty"`
 	Cron            string `json:"cron,omitempty"`
 	IntervalMinutes int    `json:"intervalMinutes,omitempty"`
 	Check           string `json:"check,omitempty"`
@@ -42,6 +43,7 @@ type TaskAttempt struct {
 
 // genzod
 type IdeaRun struct {
+	AgentID      string        `json:"agentId,omitempty"`
 	Attempts     []TaskAttempt `json:"attempts,omitempty"`
 	ScheduledAt  string        `json:"scheduledAt"`
 	StartedAt    string        `json:"startedAt"`

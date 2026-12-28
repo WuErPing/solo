@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
@@ -12,6 +13,7 @@ import (
 )
 
 type scheduleAgentManager interface {
+	RunIdeaTurn(context.Context, *protocol.AgentSessionConfig, string, string, func(string) error) (string, error)
 	GetAgent(agentID string) *agent.ManagedAgent
 	SendAgentMessage(ctx context.Context, agentID, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string) error
 	CreateScheduledAgent(ctx context.Context, config *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error)
@@ -53,6 +55,20 @@ func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
 // A reviewer gets a fresh session and must return only a structured verdict.
 func (r *daemonRunner) RunTask(ctx context.Context, sched protocol.StoredSchedule, review bool) schedule.RunResult {
 	return r.run(ctx, sched, !review)
+}
+
+// RunIdeaAgent uses the interactive provider and its permission prompts. Keep
+// the user's instructions intact and retain the conversation after the turn.
+func (r *daemonRunner) RunIdeaAgent(ctx context.Context, job protocol.StoredSchedule, link func(string) error) (string, error) {
+	config, err := agent.ScheduleTargetToConfig(job.Target, stringPtrValue(job.Cwd))
+	if err != nil {
+		return "", err
+	}
+	config.Title = job.Name
+	if config.Provider == "codex" {
+		config.Extra = map[string]interface{}{"persistSession": true}
+	}
+	return r.agentMgr.RunIdeaTurn(ctx, &config, strings.TrimPrefix(job.ID, "idea-"), job.Prompt, link)
 }
 
 func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, ideaWorker bool) schedule.RunResult {

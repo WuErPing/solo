@@ -8,6 +8,7 @@ import (
 )
 
 type RunResult struct {
+	Stopped bool
 	AgentID *string
 	Output  *string
 	Error   *string

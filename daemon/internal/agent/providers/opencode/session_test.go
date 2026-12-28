@@ -404,9 +404,12 @@ func TestRun_EmitsUserMessageBeforeAssistantEvents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := session.Run(ctx, "hello opencode", nil, nil, "msg-123")
+	result, err := session.Run(ctx, "hello opencode", nil, nil, "msg-123")
 	if err != nil {
 		t.Fatalf("Run() = %v", err)
+	}
+	if result.FinalText != "Hi there" {
+		t.Fatalf("missing first-turn report: %q", result.FinalText)
 	}
 
 	// Drain events and verify ordering.

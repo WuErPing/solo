@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
 	"github.com/WuErPing/solo/daemon/internal/agent/base"
@@ -175,6 +176,57 @@ func indexOfUserMessage(events []agent.AgentStreamEvent) int {
 		}
 	}
 	return -1
+}
+
+func TestCommandOutputPreviewPreservesNormalOutput(t *testing.T) {
+	for _, output := range []string{"", "完成\n", strings.Repeat("x", 64<<10)} {
+		if commandOutputPreview(output) != output {
+			t.Errorf("changed a %d-byte command output", len(output))
+		}
+	}
+}
+
+func TestCodexSession_RunLargeCommandOutput(t *testing.T) {
+	output := "start" + strings.Repeat("界", 500000) + "end"
+	stdout := scriptedStdout(
+		`{"type":"thread.started","thread_id":"large"}`,
+		`{"type":"turn.started"}`,
+		`{"type":"item.completed","item":{"id":"cmd","type":"command_execution","command":"test","aggregated_output":"`+output+`","exit_code":0}}`,
+		`{"type":"item.completed","item":{"id":"answer","type":"agent_message","text":"done"}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}`,
+	)
+	defer stdout.Close()
+	sess := newTestCodexSession(testSessionLogger(), stdout, newFakeProcessManager(stdout, exec.Command("fake-codex")))
+	defer sess.Close()
+	ch := sess.Subscribe()
+
+	result, err := sess.Run(t.Context(), "test", nil, nil, "msg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.FinalText != "done" || result.SessionID != "large" || result.Usage == nil {
+		t.Fatalf("lost final response after large output: %+v", result)
+	}
+	for _, event := range drainUntilTerminal(t, ch, 5*time.Second) {
+		timeline, ok := event.Event.(protocol.TimelineStreamEvent)
+		if !ok || timeline.Item.CallID != "cmd" {
+			continue
+		}
+		shell, ok := timeline.Item.Detail.(protocol.ShellDetail)
+		if !ok || shell.Type != "shell" {
+			t.Fatalf("expected shell detail, got %T", timeline.Item.Detail)
+		}
+		preview := shell.Output
+		if len(preview) > 64<<10 || !utf8.ValidString(preview) || !strings.HasPrefix(preview, "start") ||
+			!strings.HasSuffix(preview, "end") || !strings.Contains(preview, "truncated") {
+			t.Errorf("invalid command preview (%d bytes)", len(preview))
+		}
+		if shell.ExitCode == nil || *shell.ExitCode != 0 || shell.Command != "test" {
+			t.Error("lost command metadata")
+		}
+		return
+	}
+	t.Fatal("missing command event")
 }
 
 // TestCodexSession_Run_HappyPath verifies the full event sequence of a

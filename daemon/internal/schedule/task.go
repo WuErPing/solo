@@ -15,6 +15,14 @@ import (
 func metered(id string) bool { return id == "auto" || id == "kimi" || id == "codex" }
 
 func validateExecution(p protocol.IdeaPlan) error {
+	if p.AgentSession {
+		if p.Repeat != "now" || p.Attempts != 0 || p.Check != "" || p.VerifyPrompt != "" {
+			return errors.New("an Agent session requires a single immediate run without automatic verification")
+		}
+		if p.Provider == "kimi" && p.ModeID == "yolo" {
+			return errors.New("choose a supported interactive Kimi mode")
+		}
+	}
 	switch p.Provider {
 	case "auto", "kimi", "codex":
 	case "claude", "opencode", "pi":
@@ -60,6 +68,47 @@ type taskRunner interface {
 	RunTask(context.Context, protocol.StoredSchedule, bool) RunResult
 }
 
+type ideaAgentRunner interface {
+	RunIdeaAgent(context.Context, protocol.StoredSchedule, func(string) error) (string, error)
+}
+
+// Attach the session to the claimed run before the provider receives any
+// instructions. Keep the same version so Stop from another client still works.
+func (s *Ideas) linkAgent(id, agentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.records[id]
+	if s.stopRequested || len(i.Runs) == 0 || i.Runs[0].Status != "running" {
+		return context.Canceled
+	}
+	if i.Runs[0].AgentID != "" || agentID == "" {
+		return errors.New("invalid Agent session for this run")
+	}
+	i.Runs = slices.Clone(i.Runs)
+	i.Runs[0].AgentID = agentID
+	return s.storeLocked(i, false)
+}
+
+func (s *Ideas) runInAgent(ctx context.Context, id string, job protocol.StoredSchedule, r Runner) RunResult {
+	runner, ok := r.(ideaAgentRunner)
+	if !ok {
+		return taskError("this host does not support running Ideas in Agent sessions")
+	}
+	text, err := runner.RunIdeaAgent(ctx, job, func(agentID string) error {
+		return s.linkAgent(id, agentID)
+	})
+	switch {
+	case errors.Is(err, context.Canceled) && ctx.Err() == nil:
+		return RunResult{Stopped: true}
+	case errors.Is(err, context.DeadlineExceeded):
+		return taskError("The turn reached its time limit. Review the Agent session before continuing.")
+	case err != nil:
+		return taskError(err.Error())
+	default:
+		return RunResult{Output: &text}
+	}
+}
+
 func runTask(ctx context.Context, r Runner, job protocol.StoredSchedule, review bool) RunResult {
 	if ctx.Err() != nil {
 		return taskError(ctx.Err().Error())
@@ -94,10 +143,17 @@ func taskTarget(p protocol.IdeaPlan, provider string) protocol.ScheduleTarget {
 func (s *Ideas) execute(parent context.Context, i protocol.Idea, job protocol.StoredSchedule, end time.Time, r Runner, source QuotaSource) RunResult {
 	p := i.Task.Plan
 	timeout := p.TimeoutMinutes
-	if timeout == 0 {
+	if timeout == 0 && !p.AgentSession {
 		timeout = 5
 	}
-	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Minute)
+	// By default the Agent manager owns the interactive turn's lifetime.
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if timeout == 0 {
+		ctx, cancel = context.WithCancel(parent)
+	} else {
+		ctx, cancel = context.WithTimeout(parent, time.Duration(timeout)*time.Minute)
+	}
 	defer cancel()
 	s.mu.Lock()
 	s.cancel = cancel
@@ -107,6 +163,9 @@ func (s *Ideas) execute(parent context.Context, i protocol.Idea, job protocol.St
 	s.mu.Unlock()
 	provider := job.Target.ProviderID
 	job.Target = taskTarget(p, provider)
+	if p.AgentSession {
+		return s.runInAgent(ctx, i.ID, job, r)
+	}
 	if p.Attempts == 0 {
 		return runTask(ctx, r, job, false)
 	}
@@ -222,7 +281,7 @@ func (s *Ideas) checkTurn(ctx context.Context, p protocol.IdeaPlan, end time.Tim
 	if !s.now().Before(end) {
 		return errors.New("start window closed before next turn")
 	}
-	if metered(p.Provider) && availableProvider(p, source(ctx)) == "" {
+	if metered(p.Provider) && availableProvider(p, source(ctx, p.AgentSession)) == "" {
 		return errors.New("insufficient verified quota for next turn")
 	}
 	if !s.now().Before(end) {

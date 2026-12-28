@@ -13,9 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/WuErPing/solo/daemon/internal/automation"
-	"github.com/WuErPing/solo/protocol"
 	"github.com/google/uuid"
+
+	"github.com/WuErPing/solo/daemon/internal/automation"
+	"github.com/WuErPing/solo/daemon/internal/hostpath"
+	"github.com/WuErPing/solo/protocol"
 )
 
 // Ideas owns a host's inbox and queue. Published records are immutable. Writes
@@ -115,6 +117,16 @@ func (s *Ideas) storeLocked(i protocol.Idea, remove bool) error {
 }
 
 func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
+	// Normalize before checking enqueue retries, without mutating the caller's plan.
+	if req.Plan != nil {
+		plan := *req.Plan
+		cwd, err := hostpath.ExpandHome(plan.Cwd)
+		if err != nil {
+			return nil, err
+		}
+		plan.Cwd = cwd
+		req.Plan = &plan
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loadErr != nil {
@@ -125,13 +137,7 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	if req.Action == "stop" && s.pending != nil {
 		return nil, errors.New("task already finished. Waiting to save the result")
 	}
-	// A client may lose the response after the draft is committed.
-	existing, found := s.records[req.ID]
-	retry := req.Action == "create" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == req.Prompt
-	if req.Action == "enqueue" && found && existing.Title == strings.TrimSpace(req.Title) && existing.Prompt == req.Prompt && existing.Task != nil && req.Plan != nil && existing.Task.Plan == *req.Plan {
-		retry = true
-	}
-	if req.Action != "list" && !retry {
+	if req.Action != "list" && !s.alreadySaved(req) {
 		i, err := s.change(req)
 		if err != nil {
 			return nil, err
@@ -163,6 +169,18 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 		return strings.Compare(b.UpdatedAt, a.UpdatedAt)
 	})
 	return result, nil
+}
+
+// A client may lose the response after the draft or task is committed.
+func (s *Ideas) alreadySaved(req protocol.IdeasRequest) bool {
+	if req.Action != "create" && req.Action != "enqueue" {
+		return false
+	}
+	existing, found := s.records[req.ID]
+	if !found || existing.Title != strings.TrimSpace(req.Title) || existing.Prompt != req.Prompt {
+		return false
+	}
+	return req.Action == "create" || (existing.Task != nil && req.Plan != nil && existing.Task.Plan == *req.Plan)
 }
 
 func isScheduled(t *protocol.IdeaTask) bool {
@@ -200,6 +218,9 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 		}
 		return i, errors.New("wait for the running task to finish")
 	}
+	if req.Plan != nil && req.Plan.AgentSession && (req.Action != "plan" || isScheduled(i.Task)) {
+		return i, errors.New("start an Agent session from an Idea without an active schedule")
+	}
 	if isScheduled(i.Task) && req.Action != "edit" && req.Action != "plan" {
 		task := *i.Task
 		i.Task = &task
@@ -208,40 +229,53 @@ func (s *Ideas) change(req protocol.IdeasRequest) (protocol.Idea, error) {
 	}
 	switch req.Action {
 	case "create", "edit", "enqueue":
-		i.Title = strings.TrimSpace(req.Title)
-		i.Prompt = req.Prompt
-		if i.Title == "" || utf8.RuneCountInString(i.Title) > 120 {
-			return i, errors.New("enter a title up to 120 characters")
-		}
-		if strings.TrimSpace(i.Prompt) == "" || utf8.RuneCountInString(i.Prompt) > 8000 {
-			return i, errors.New("enter instructions up to 8000 characters")
+		if err := updateInstructions(&i, req); err != nil {
+			return i, err
 		}
 		if req.Action != "enqueue" {
 			return i, nil
 		}
 		fallthrough
 	case "schedule", "plan":
-		if req.Plan == nil {
-			return i, errors.New("schedule details required")
-		}
-		p := *req.Plan
-		if err := validatePlan(p); err != nil {
-			return i, err
-		}
-		at, err := nextIdeaStart(p, now)
-		if err != nil {
-			return i, err
-		}
-		status := "queued"
-		if i.Task != nil && i.Task.Status == "paused" {
-			status = "paused"
-		}
-		i.Task = &protocol.IdeaTask{Plan: p, Status: status, NextAt: stamp(at)}
+		err := setIdeaPlan(&i, req.Plan, now)
+		return i, err
 	case "delete":
 	default:
 		return i, errors.New("invalid idea action")
 	}
 	return i, nil
+}
+
+func updateInstructions(i *protocol.Idea, req protocol.IdeasRequest) error {
+	i.Title = strings.TrimSpace(req.Title)
+	i.Prompt = req.Prompt
+	if i.Title == "" || utf8.RuneCountInString(i.Title) > 120 {
+		return errors.New("enter a title up to 120 characters")
+	}
+	if strings.TrimSpace(i.Prompt) == "" || utf8.RuneCountInString(i.Prompt) > 8000 {
+		return errors.New("enter instructions up to 8000 characters")
+	}
+	return nil
+}
+
+func setIdeaPlan(i *protocol.Idea, plan *protocol.IdeaPlan, now time.Time) error {
+	if plan == nil {
+		return errors.New("schedule details required")
+	}
+	p := *plan
+	if err := validatePlan(p); err != nil {
+		return err
+	}
+	at, err := nextIdeaStart(p, now)
+	if err != nil {
+		return err
+	}
+	status := "queued"
+	if i.Task != nil && i.Task.Status == "paused" {
+		status = "paused"
+	}
+	i.Task = &protocol.IdeaTask{Plan: p, Status: status, NextAt: stamp(at)}
+	return nil
 }
 
 func changeScheduled(i *protocol.Idea, action string) error {

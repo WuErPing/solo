@@ -84,10 +84,19 @@ describe("useOpenProjectPicker", () => {
 
       await act(async () => action?.());
 
-      expect(setProjectPickerOpenMock).toHaveBeenCalledWith(true);
+      expect(setProjectPickerOpenMock).toHaveBeenCalledWith(true, "srv");
       expect(pickDirectoryMock).not.toHaveBeenCalled();
     },
   );
+
+  it("targets the selected remote host without opening a device directory", async () => {
+    runtime.isWeb = false;
+    runtime.isLocalDaemon = false;
+    await renderPicker();
+    await act(async () => action?.());
+    expect(setProjectPickerOpenMock).toHaveBeenCalledWith(true, "srv");
+    expect(pickDirectoryMock).not.toHaveBeenCalled();
+  });
 
   it("keeps the native directory picker outside web", async () => {
     runtime.isWeb = false;

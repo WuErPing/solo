@@ -5,6 +5,7 @@ import { nativeDomProps } from "../../test-stubs/native-dom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useOpenProject } from "@/hooks/use-open-project";
 import { ProjectPickerModal } from "./project-picker-modal";
 
 const { theme, picker, platform, serverPaths, openProject, submitHandlers, setProjectPickerOpen } =
@@ -125,11 +126,13 @@ vi.mock("@/stores/keyboard-shortcuts-store", () => ({
   useKeyboardShortcutsStore: (
     selector: (state: {
       projectPickerOpen: boolean;
+      projectPickerServerId: string;
       setProjectPickerOpen: (open: boolean) => void;
     }) => unknown,
   ) =>
     selector({
       projectPickerOpen: picker.current.open,
+      projectPickerServerId: "server-2",
       setProjectPickerOpen,
     }),
 }));
@@ -151,7 +154,7 @@ vi.mock("@/runtime/host-runtime", () => ({
 }));
 
 vi.mock("@/hooks/use-open-project", () => ({
-  useOpenProject: () => openProject,
+  useOpenProject: vi.fn(() => openProject),
 }));
 
 vi.mock("@/components/ui/button", () => ({
@@ -266,6 +269,14 @@ function renderModal() {
 }
 
 describe("ProjectPickerModal", () => {
+  it("sends the unexpanded home shortcut to the host that opened the picker", async () => {
+    renderModal();
+    typePath("~/code/new-repo");
+    await pressSubmit();
+    expect(useOpenProject).toHaveBeenLastCalledWith("server-2");
+    expect(openProject).toHaveBeenCalledWith("~/code/new-repo", expect.any(AbortSignal));
+  });
+
   it("exposes a primary submit button on native so the path step is actionable", () => {
     renderModal();
 

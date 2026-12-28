@@ -17,6 +17,11 @@ vi.mock("lucide-react-native", () => iconMocks);
 import { resolveToolCallIcon } from "./tool-call-icon";
 
 describe("tool-call-icon", () => {
+  it.each(["codex_tool_call", "constructor"])("uses a fallback icon for unsupported %s", (type) => {
+    expect(resolveToolCallIcon("custom", { type } as never)).toBe(iconMocks.Wrench);
+    expect(resolveToolCallIcon("custom", { type: "plain_text", icon: type } as never)).toBe(iconMocks.Wrench);
+  });
+
   it("uses robot icon for task sub-agent details", () => {
     const icon = resolveToolCallIcon("Task", {
       type: "sub_agent",

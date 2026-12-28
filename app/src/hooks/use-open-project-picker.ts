@@ -16,23 +16,9 @@ export function useOpenProjectPicker(serverId: string | null): () => Promise<voi
       return;
     }
 
-    if (isWeb) {
-      setProjectPickerOpen(true);
-      return;
-    }
-
-    if (!isLocalDaemon) {
-      // Try the direct picker before falling back to the modal
-      try {
-        const path = await pickDirectory();
-        if (path !== null) {
-          await openProject(path);
-          return;
-        }
-      } catch {
-        // Fallback to project picker modal
-      }
-      setProjectPickerOpen(true);
+    if (isWeb || !isLocalDaemon) {
+      // The device's file picker cannot browse the remote host.
+      setProjectPickerOpen(true, normalizedServerId);
       return;
     }
 

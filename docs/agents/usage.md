@@ -70,7 +70,7 @@ On **Home**, **Continue** reopens the last workspace when it is available. Host 
 | --- | --- |
 | **Inbox** | Find approvals, failed runs, running agents, and new replies across hosts or on one computer. |
 | **Usage** | Compare reported quotas, balances, and reset times. Cached results remain visible during reconnects. |
-| **Ideas** | Save instructions on a host, edit them, or queue a run for later. |
+| **Ideas** | Capture instructions, run once for a result, or schedule future work. |
 | **Tasks** | See running, waiting and scheduled work across hosts. Open a task to inspect results, stop a run or edit its plan. |
 | **Projects** and **Recent** | Open a project, expand its workspaces, or return to a recent session. Projects and the sidebar share the same list and ordering. |
 | **Tmux** | Control live panes on the selected host. |
@@ -95,9 +95,16 @@ Solo checks the pane identity before restoring an input draft or sending text. I
 
 | Goal | Choose | How it works |
 | --- | --- | --- |
+| Get a result from a saved idea now | **Ideas → Run once** | Confirm the host, project and agent. Read the summary on the idea and expand **View result** for the saved output. |
 | Run once overnight or repeat when quota allows | **Ideas → Schedule** | Pick a start window and a minimum remaining quota for Kimi or Codex. |
 | Run immediately or on a timer | **Tasks → New** | Choose Now, a calendar schedule, local Cron or an interval in minutes. **Describe schedule** opens the optional [Schedule Assistant](../architecture/schedule-assistant.md). |
 | Fix a failing build | **Verify & retry** | Provide a trusted command such as `make ci` or review instructions for a fresh agent. Choose the total attempts and timeout. |
+
+Use a path on the selected host in **Add a project** and task forms. The daemon expands `~` and `~/code/project` against its own home directory. Select an existing directory.
+
+**Run once** creates a new interactive Agent session on the selected host after the project and quota checks pass. It waits up to one hour for admission. Keep Ideas open to enter the conversation when it starts, or select **Open agent** from Ideas or Tasks to view progress and handle permissions. The host stores the first reply in **Run history**. Reopen that session to continue without resubmitting the task. **Run again** creates a fresh session and may repeat side effects.
+
+The first turn uses the normal Agent time limit. **Advanced options → First turn timeout** can set a shorter deadline. Unattended permissions, verification commands and scheduled deadlines do not carry over. Codex retains its native thread on the host. When using the bridge, require the host capability `ideaAgentSessions` and send `action=plan` with `repeat=now` and `agentSession=true`. The run's `agentId` identifies the conversation on that host. A saved offline draft requires explicit confirmation after reconnecting.
 
 ### Android offline workflow
 
@@ -108,10 +115,10 @@ Treat offline **Tasks** rows as cached summaries. **Save draft on device** store
 ### Queue an overnight review
 
 1. Open **Usage** on the intended host. Check that usage reporting and the coding CLI refer to the same account.
-2. In **Ideas → New**, enter a title and instructions such as “Review the parser tests and list uncovered edge cases. Leave the files unchanged.” **Save idea** stores a draft without starting an agent.
+2. In **Ideas → New**, enter instructions such as “Review the parser tests and list uncovered edge cases. Leave the files unchanged.” **Save idea** stores a draft without starting an agent.
 3. Choose **Schedule**, select the project directory, then choose tomorrow, **Once**, **00:00–08:00**, and **Auto**. Select **Add to queue**. For recurring work choose **Daily**, **Weekdays**, or **Weekly**.
 4. Check **Tasks → select the task → Run history** for the actual provider, elapsed time, **What ran** and **Result summary**. **Task** shows a launch-time instruction excerpt if the agent omitted its activity report. Open **Show details** to inspect timing, the working directory and retained output. For **No result**, verify the project and CLI login before scheduling another run.
-5. **Edit** changes the title and instructions for the next run while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
+5. **Edit** changes instructions for the next run and updates a title derived from the first nonblank line while preserving the schedule, pause state, and history. Wait for a running task to finish before editing it.
 
 Choose **Edit schedule** to change the project, cadence or execution settings. **Cancel schedule** keeps the idea and its history. **Stop run** interrupts only the current run. Check the working tree for partial changes before retrying.
 

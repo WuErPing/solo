@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"sync"
@@ -25,6 +26,22 @@ func createTestManagerWithMock(t *testing.T) *AgentManager {
 		t.Fatalf("Initialize manager: %v", err)
 	}
 	return manager
+}
+
+func TestIdeaTurnRequiresDurableLink(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	saveErr := errors.New("storage unavailable")
+	var id string
+	_, err := m.RunIdeaTurn(t.Context(), &protocol.AgentSessionConfig{Provider: "mock", Cwd: t.TempDir()}, "idea", "do not run", func(agentID string) error {
+		id = agentID
+		if m.storage.Get(id) == nil || m.GetAgent(id) != nil {
+			t.Error("agent must be durable but private until linked")
+		}
+		return saveErr
+	})
+	if !errors.Is(err, saveErr) || id == "" || m.GetAgent(id) != nil || m.storage.Get(id) != nil {
+		t.Fatalf("unlinked agent survived failed admission: %v", err)
+	}
 }
 
 func TestAgentManagerListAgents(t *testing.T) {

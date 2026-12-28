@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/WuErPing/solo/daemon/internal/hostpath"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -46,9 +47,20 @@ func (s *WorkspaceStore) Initialize() error {
 	}
 
 	for _, ws := range workspaces {
-		if ws != nil && ws.ID != "" {
-			s.byID[ws.ID] = ws
+		if ws == nil || ws.ID == "" {
+			continue
 		}
+		// Older pickers used the literal home path for all four fields.
+		// Never replace an already registered absolute workspace with an alias.
+		if ws.ID == ws.WorkspaceDirectory && ws.ID == ws.ProjectID && ws.ID == ws.ProjectRootPath {
+			if path := hostpath.StoredDir(ws.ID); path != ws.ID {
+				if s.byID[path] != nil {
+					continue
+				}
+				ws.ID, ws.WorkspaceDirectory, ws.ProjectID, ws.ProjectRootPath = path, path, path, path
+			}
+		}
+		s.byID[ws.ID] = ws
 	}
 
 	s.logger.Info("loaded workspaces", "count", len(s.byID))

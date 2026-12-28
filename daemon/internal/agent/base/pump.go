@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,10 @@ import (
 
 	"github.com/WuErPing/solo/protocol"
 )
+
+// A single JSON line can contain an entire command's output. Grow on demand
+// while bounding memory for malformed streams that never send a newline.
+const maxEventBytes = 16 << 20
 
 // EventTranslator converts raw bytes into events.
 type EventTranslator interface {
@@ -87,7 +92,7 @@ func (p *EventPump) pump(
 	detector TerminalEventDetector,
 ) (*AgentRunResult, error) {
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 64<<10), maxEventBytes+1) // allow the newline
 
 	// Unblock scanner.Scan() when ctx is cancelled.
 	// scanner.Scan() calls reader.Read() which ignores context — the ctx.Done()
@@ -134,7 +139,7 @@ func (p *EventPump) pump(
 
 		events, isTerminal, err := translator.Translate(line, time.Now())
 		if err != nil {
-			p.logger.Warn("event translation failed", "error", err, "line", string(line))
+			p.logger.Warn("event translation failed", "provider", p.provider, "error", err, "bytes", len(line))
 			// Surface the diagnostic as a typed, envelope-wrapped timeline
 			// "error" item (the established convention, e.g. kimi's step-retry
 			// items). A raw map would be silently dropped by provider session
@@ -171,10 +176,6 @@ func (p *EventPump) pump(
 		}
 	}
 
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		p.logger.Warn("scanner error", "error", err)
-	}
-
 	// If the context was cancelled (either via rc.Close() above or between
 	// scan iterations), emit turn_canceled rather than turn_failed.
 	if ctx.Err() != nil {
@@ -188,19 +189,27 @@ func (p *EventPump) pump(
 		return &AgentRunResult{Canceled: true}, ctx.Err()
 	}
 
-	// If stream ended without terminal state, emit turn_failed. With the
-	// context still alive this means the provider process died mid-turn, so
-	// wrap with ErrProviderCrashed for upstream crash recovery.
+	// Only a clean EOF before the terminal event indicates a possible crash.
+	// Retrying a local read failure could execute the same command twice.
 	if !terminalReached {
-		p.logger.Warn("event stream ended before terminal state")
+		var failure error
+		switch err := scanner.Err(); {
+		case errors.Is(err, bufio.ErrTooLong):
+			failure = fmt.Errorf("provider event exceeds %d MiB. Limit command output and check for partial changes before retrying", maxEventBytes>>20)
+		case err != nil:
+			failure = fmt.Errorf("read provider event stream: %w", err)
+		default:
+			failure = fmt.Errorf("%w: event stream ended before terminal state", ErrProviderCrashed)
+		}
+		p.logger.Warn("provider stream failed", "provider", p.provider, "error", failure)
 		p.emitEvent(AgentStreamEvent{
 			Event: protocol.TurnFailedStreamEvent{
 				Provider: p.provider,
-				Error:    "event stream ended before reaching terminal state",
+				Error:    failure.Error(),
 			},
 			Timestamp: time.Now(),
 		})
-		return &AgentRunResult{}, fmt.Errorf("%w: event stream ended before terminal state", ErrProviderCrashed)
+		return &AgentRunResult{}, failure
 	}
 
 	return result, resultErr

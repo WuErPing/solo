@@ -13,7 +13,7 @@ const runtime = vi.hoisted(() => ({
   online: false,
   visible: true,
   client: {
-    getLastServerInfoMessage: () => ({ capabilities: { tasks: true, ideas: true } }),
+    getLastServerInfoMessage: () => ({ capabilities: { tasks: true, ideas: true, ideaAgentSessions: true } }),
     schedules: { ideas: vi.fn() },
   },
 }));
@@ -104,8 +104,11 @@ const page = (editor?: Editor) => (
 it("autosaves unfinished text, restores spacing and flushes a local save with the page closed", async () => {
   const book = getIdeaLibrary("a")!;
   const view = render(page({ action: "create" }));
-  fireEvent.change(screen.getByTestId("idea-title"), { target: { value: "fix" } });
+  expect(screen.queryByTestId("idea-title")).toBeNull();
+  fireEvent.change(screen.getByTestId("idea-prompt"), { target: { value: "  \n " } });
+  expect((screen.getByTestId("idea-save") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByTestId("idea-prompt"), { target: { value: "  中 间\n  code" } });
+  expect(book.snapshot().drafts[0].title).toBe("中 间");
   view.rerender(page());
   view.rerender(page({ action: "create" }));
   expect((screen.getByTestId("idea-prompt") as HTMLTextAreaElement).value).toBe("  中 间\n  code");
@@ -122,7 +125,33 @@ it("autosaves unfinished text, restores spacing and flushes a local save with th
   runtime.visible = true;
   view.rerender(page());
   await waitFor(() => expect(book.snapshot().changes).toHaveLength(0));
-  expect(rpc).toHaveBeenLastCalledWith({ action: "create", id: item.id, title: "fix", prompt: item.prompt });
+  expect(rpc).toHaveBeenLastCalledWith({ action: "create", id: item.id, title: "中 间", prompt: item.prompt });
+});
+
+it("updates the automatic title on every edit, including after an offline draft is reopened", async () => {
+  const book = getIdeaLibrary("a")!;
+  const item = { ...entry, title: "First", prompt: "First\nDetails" };
+  book.receive([item], true);
+  const editor = { action: "edit", item } as const;
+  const view = render(page(editor));
+  expect(screen.queryByTestId("idea-title")).toBeNull();
+  fireEvent.change(screen.getByTestId("idea-prompt"), { target: { value: "Second" } });
+  view.rerender(page());
+  view.rerender(page(editor));
+  const prompt = "\n  Third\n  Details";
+  fireEvent.change(screen.getByTestId("idea-prompt"), { target: { value: prompt } });
+  fireEvent.click(screen.getByTestId("idea-save"));
+  await waitFor(() => expect(book.items()[0]).toMatchObject({ title: "Third", prompt }));
+});
+
+it("restores an older title-only draft without letting it submit empty instructions", async () => {
+  const book = getIdeaLibrary("a")!;
+  book.draft({ key: "create", id: entry.id, title: "Old name", prompt: "" });
+  render(page({ action: "create" }));
+  expect((screen.getByTestId("idea-save") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByTestId("idea-prompt"), { target: { value: "Do the work" } });
+  fireEvent.click(screen.getByTestId("idea-save"));
+  await waitFor(() => expect(book.items()[0]).toMatchObject({ title: "Old name", prompt: "Do the work" }));
 });
 
 it("retries a failed host after backoff and never posts a task or duplicates a draft", async () => {
@@ -157,7 +186,7 @@ it("can start typing in an open editor after its local idea synced", async () =>
   expect(book.snapshot().drafts[0].version).toBe(1);
   fireEvent.click(screen.getByTestId("idea-save"));
   await waitFor(() => expect(book.items()[0].prompt).toBe("updated"));
-  expect(book.snapshot().changes[0].item).toMatchObject({ id: entry.id, version: 1 });
+  expect(book.snapshot().changes[0].item).toMatchObject({ id: entry.id, version: 1, title: "fix" });
 });
 
 it("retains an offline schedule until explicit confirmation even after a local create is acknowledged", async () => {
@@ -186,4 +215,38 @@ it("retains an offline schedule until explicit confirmation even after a local c
     ),
   );
   expect(book.snapshot().drafts).toHaveLength(0);
+});
+
+it("keeps a one-off run separate from a schedule draft and only submits after confirmation", async () => {
+  const book = getIdeaLibrary("a")!;
+  runtime.online = true;
+  rpc.mockResolvedValue({ ideas: [entry] });
+  await book.refresh(async () => [entry], true);
+  runtime.online = false;
+  const view = render(page({ action: "run", item: entry }));
+  expect(screen.queryByTestId("idea-date")).toBeNull();
+  expect(screen.queryByTestId("idea-repeat-daily")).toBeNull();
+  fireEvent.change(screen.getByTestId("idea-cwd"), { target: { value: "~/project" } });
+  expect((screen.getByTestId("idea-submit") as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(page());
+  view.rerender(page({ action: "schedule", item: entry }));
+  expect(screen.getByTestId("idea-date")).toBeTruthy();
+  fireEvent.change(screen.getByTestId("idea-cwd"), { target: { value: "/other" } });
+  view.rerender(page());
+  runtime.online = true;
+  view.rerender(page({ action: "run", item: entry }));
+  expect((screen.getByTestId("idea-cwd") as HTMLInputElement).value).toBe("~/project");
+  expect(rpc.mock.calls.every(([a]) => a.action === "list")).toBe(true);
+  fireEvent.click(screen.getByTestId("idea-submit"));
+  await waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "plan",
+        version: 1,
+        id: "local",
+        plan: expect.objectContaining({ repeat: "now", cwd: "~/project", agentSession: true }),
+      }),
+    ),
+  );
+  await waitFor(() => expect(book.snapshot().drafts.map((d) => d.key)).toEqual(["schedule:local"]));
 });

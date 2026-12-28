@@ -7,8 +7,42 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
+
+	"github.com/WuErPing/solo/protocol"
 )
+
+func TestEventPump_ReadFailureIsNotCrash(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+		want   string
+	}{
+		{"oversize", strings.NewReader(strings.Repeat("x", maxEventBytes+1)), "16 MiB"},
+		{"read", iotest.ErrReader(io.ErrUnexpectedEOF), "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := slog.New(slog.DiscardHandler)
+			dispatcher := NewCallbackDispatcher(logger)
+			var events []interface{}
+			dispatcher.Subscribe(func(event interface{}) { events = append(events, event) })
+			pump := NewEventPump(logger, dispatcher)
+			pump.SetProvider("codex")
+			_, err := pump.RunBlocking(t.Context(), tc.reader, &pumpNoopTranslator{}, nil)
+			if err == nil || errors.Is(err, ErrProviderCrashed) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected read failure containing %q, got %v", tc.want, err)
+			}
+			if len(events) != 1 {
+				t.Fatalf("expected one failure event, got %d", len(events))
+			}
+			failed, ok := events[0].(AgentStreamEvent).Event.(protocol.TurnFailedStreamEvent)
+			if !ok || failed.Provider != "codex" || failed.Error != err.Error() {
+				t.Errorf("unexpected failure event: %+v", failed)
+			}
+		})
+	}
+}
 
 // TestEventPump_StreamEndBeforeTerminal_WrapsCrash verifies that when the
 // provider stream hits EOF without a terminal event (i.e. the subprocess died

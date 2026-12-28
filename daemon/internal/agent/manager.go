@@ -722,6 +722,43 @@ type turnResult struct {
 	err  error
 }
 
+// RunIdeaTurn starts a normal interactive session, but waits for exactly its
+// first turn for the Idea report. Persist both records before dispatching any
+// work. A later message belongs to the conversation only.
+func (m *AgentManager) RunIdeaTurn(ctx context.Context, config *protocol.AgentSessionConfig, ideaID, prompt string, link func(string) error) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if !m.registry.Enabled(config.Provider) {
+		return "", fmt.Errorf("provider %s disabled", config.Provider)
+	}
+	ag, err := m.prepareAgent(ctx, config, map[string]string{"source": "idea", "ideaId": ideaID})
+	if err != nil {
+		return "", err
+	}
+	// Hold the same admission lock as CreateWithMessage. A client opening the
+	// session as soon as it appears cannot submit a competing first turn.
+	ag.submitMu.Lock()
+	err = m.storage.ApplySnapshot(ag)
+	if err == nil {
+		err = link(ag.ID)
+	}
+	if err != nil {
+		ag.submitMu.Unlock()
+		_ = ag.GetSession().Close()
+		_ = m.storage.Remove(ag.ID)
+		return "", fmt.Errorf("save Idea session: %w", err)
+	}
+	m.publishAgent(ag)
+	completion := make(chan turnResult, 1)
+	err = m.startTurn(ctx, ag, prompt, nil, nil, uuid.NewString(), false, nil, nil, completion)
+	ag.submitMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return awaitTurn(ctx, completion)
+}
+
 // RunScheduledTurn is for a newly created, single-use agent. Return the actual
 // provider result even when terminal events and final output arrive out of
 // order. A crash must not resubmit a potentially side-effecting scheduled job.
@@ -740,10 +777,13 @@ func (m *AgentManager) RunScheduledTurn(ctx context.Context, agentID, prompt str
 	if err != nil {
 		return "", err
 	}
+	return awaitTurn(ctx, completion)
+}
+
+func awaitTurn(ctx context.Context, completion <-chan turnResult) (string, error) {
 	select {
 	case <-ctx.Done():
-		// Let the provider unwind its subprocess before the temporary agent is
-		// closed. Bound shutdown if an external CLI ignores cancellation.
+		// Give the provider time to unwind, even if a CLI ignores cancellation.
 		select {
 		case <-completion:
 		case <-time.After(2 * time.Second):

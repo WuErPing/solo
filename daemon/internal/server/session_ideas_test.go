@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
+	"github.com/WuErPing/solo/daemon/internal/agent/providers/claude"
+	"github.com/WuErPing/solo/daemon/internal/agent/providers/codex"
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/kimi"
+	"github.com/WuErPing/solo/daemon/internal/agent/providers/pi"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -20,12 +23,92 @@ type mockIdeaClient struct{ *agent.MockAgentClient }
 
 func (mockIdeaClient) Provider() string { return "codex" }
 
+func TestRunOnceRegistersTypedWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "new project")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ws, ts := newTestWSServer(t)
+	conn := dialAndHello(t, ts.URL, "idea-agent")
+	defer conn.Close()
+	readInitialMessages(t, conn)
+	send := func(req protocol.IdeasRequest) protocol.Idea {
+		t.Helper()
+		req.Type, req.RequestID = "ideas/request", req.Action
+		if err := conn.WriteJSON(protocol.WSInboundMessage{Type: "session", Message: mustMarshal(req)}); err != nil {
+			t.Fatal(err)
+		}
+		result := decodeSessionPayload[protocol.IdeasResponsePayload](t, readUntilType(t, conn, "ideas/response"))
+		if result.Error != nil || len(result.Ideas) != 1 {
+			t.Fatalf("unexpected response: %+v", result)
+		}
+		return result.Ideas[0]
+	}
+	i := send(protocol.IdeasRequest{Action: "create", Title: "Review", Prompt: "Review"})
+	plan := &protocol.IdeaPlan{AgentSession: true, Cwd: "~/new project", Zone: "UTC", Provider: "codex", Repeat: "now"}
+	send(protocol.IdeasRequest{Action: "plan", ID: i.ID, Version: i.Version, Plan: plan})
+	if w := ws.workspaceStore.Get(dir); w == nil || w.WorkspaceDirectory != dir {
+		t.Fatal("Agent route cannot resolve the typed workspace")
+	}
+}
+
 // Exercise the same durable queue, executor and single-use Agent path as the
 // daemon, substituting only the provider and the usage measurement.
 func TestIdeaFromQueueToAgentResult(t *testing.T) {
 	run := runIdeaFixture(t, mockIdeaClient{agent.NewMockAgentClient()}, t.TempDir(), "hello")
-	if run.Output != "Mock response to: "+schedule.IdeaRunPrompt("hello") || run.Instructions != "hello" || run.Summary == "" {
+	if run.AgentID != "" || run.Output != "Mock response to: "+schedule.IdeaRunPrompt("hello") || run.Instructions != "hello" || run.Summary == "" {
 		t.Fatalf("run %+v", run)
+	}
+}
+
+func TestRunOnceRetainsInteractiveAgent(t *testing.T) {
+	run := runIdeaFixture(t, mockIdeaClient{agent.NewMockAgentClient()}, t.TempDir(), "hello", func(plan *protocol.IdeaPlan) {
+		plan.Repeat = "now"
+		plan.AgentSession = true
+	})
+	if run.AgentID == "" || run.Output != "Mock response to: hello" || run.Summary != run.Output {
+		t.Fatalf("unexpected session report: %+v", run)
+	}
+}
+
+func TestRunOnceSavesInteractiveReply(t *testing.T) {
+	for provider, stream := range map[string]string{
+		"claude": `{"type":"system","subtype":"init","session_id":"test"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Checked"}]}}
+{"type":"result","subtype":"success","result":"Checked"}`,
+		"pi": `{"type":"session","id":"test"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Checked"}]}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"Checked"}]}}`,
+		"codex": `{"type":"thread.started","thread_id":"test"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Checked"}}
+{"type":"turn.completed"}`,
+	} {
+		t.Run(provider, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, provider)
+			script := "#!/bin/sh\nset -eu\ncase \"$*\" in *--ephemeral*|*SOLO_RUN*) exit 1;; esac\ncat <<'EOF'\n" + stream + "\nEOF\n"
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			var client agent.AgentClient
+			switch provider {
+			case "claude":
+				client = claude.NewClient(bin, runnerTestLogger)
+			case "pi":
+				client = pi.NewClient(bin, runnerTestLogger)
+			case "codex":
+				client = codex.NewClient(bin, runnerTestLogger)
+			}
+			run := runIdeaFixture(t, client, dir, "review", func(p *protocol.IdeaPlan) {
+				p.Provider, p.Repeat, p.AgentSession, p.Reserve = provider, "now", true, 0
+			})
+			if run.Output != "Checked" || run.Summary != "Checked" {
+				t.Fatalf("missing or duplicated reply: %+v", run)
+			}
+		})
 	}
 }
 
@@ -36,6 +119,30 @@ func TestVerifiedTaskFromQueueToAgentResult(t *testing.T) {
 	})
 	if len(run.Attempts) != 2 || run.Attempts[0].Status != "rejected" || run.Attempts[1].Status != "passed" || !strings.Contains(run.Output, "diagnostic") {
 		t.Fatalf("run %+v", run)
+	}
+}
+
+func TestIdeaQueueSavesCodexResultAfterLargeCommand(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "codex")
+	const script = `#!/bin/sh
+set -eu
+[ "$1" = exec ]
+echo '{"type":"thread.started","thread_id":"queue"}'
+echo '{"type":"turn.started"}'
+printf '{"type":"item.completed","item":{"id":"cmd","type":"command_execution","aggregated_output":"%01200000d","exit_code":0}}\n' 0
+printf '%s\n' '{"type":"item.completed","item":{"id":"report","type":"agent_message","text":"SOLO_RUN: checked\nSOLO_RESULT: ok"}}'
+echo '{"type":"turn.completed"}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := runIdeaFixture(t, codex.NewClient(bin, runnerTestLogger), dir, "hello", func(plan *protocol.IdeaPlan) {
+		plan.Provider = "codex"
+		plan.Repeat = "now"
+	})
+	if run.Description != "checked" || run.Summary != "ok" || run.Provider != "codex" {
+		t.Fatalf("unexpected report: %q / %q from %q", run.Description, run.Summary, run.Provider)
 	}
 }
 
@@ -118,7 +225,10 @@ func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string, 
 	runner.ctx = ctx
 	runner.runTurn = mgr.RunScheduledTurn
 	executor := schedule.NewExecutor(store, runner, 20*time.Millisecond, runnerTestLogger)
-	executor.StartIdeas(ctx, runner, func(context.Context) []protocol.UsageQuotaSnapshot {
+	executor.StartIdeas(ctx, runner, func(_ context.Context, interactive bool) []protocol.UsageQuotaSnapshot {
+		if interactive != plan.AgentSession {
+			t.Error("quota lookup used the wrong provider transport")
+		}
 		used := 11.0
 		return []protocol.UsageQuotaSnapshot{{Provider: client.Provider(), Quotas: []protocol.UsageQuota{{Name: "codex_primary", UsedPct: &used}}}}
 	})
@@ -137,6 +247,21 @@ func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string, 
 			saved, err := reloaded.Ideas.Apply(protocol.IdeasRequest{Action: "list"})
 			if err != nil || len(saved) != 1 || len(saved[0].Runs) != 1 || !reflect.DeepEqual(saved[0].Runs[0], got.Runs[0]) {
 				t.Fatalf("saved result: %v, %v", saved, err)
+			}
+			if plan.AgentSession {
+				ag := mgr.GetAgent(got.Runs[0].AgentID)
+				if ag == nil || ag.Cwd != dir || ag.ToSnapshot().Title == nil || *ag.ToSnapshot().Title != i.Title {
+					t.Fatal("run must link to a retained, named Agent in the chosen project")
+				}
+				if err := mgr.SendAgentMessage(ctx, ag.ID, "follow up", nil, nil, "next"); err != nil {
+					t.Fatalf("cannot continue the session: %v", err)
+				}
+				for ag.GetLifecycle() == protocol.AgentRunning && ctx.Err() == nil {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if ag.GetLifecycle() != protocol.AgentIdle {
+					t.Fatalf("follow-up ended in %s", ag.GetLifecycle())
+				}
 			}
 			return got.Runs[0]
 		}

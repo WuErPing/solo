@@ -269,7 +269,7 @@ func (s *piSession) Run(ctx context.Context, text string, _ []protocol.ImageAtta
 
 	return &agent.AgentRunResult{
 		SessionID: s.base.SessionID(),
-		FinalText: result.FinalText,
+		FinalText: translator.reply.String(),
 		Usage:     usage,
 		Canceled:  result.Canceled,
 	}, nil
@@ -517,6 +517,7 @@ func (s *piSession) StreamHistory(_ context.Context) ([]agent.AgentStreamEvent, 
 // --- Pi Translator ---
 
 type piTranslator struct {
+	reply       strings.Builder
 	session     *piSession
 	textEmitted bool // true if text_delta was emitted for current assistant message
 	messageID   string
@@ -566,6 +567,7 @@ func (t *piTranslator) onSession(b *streamevents.Builder, msg piEvent) {
 // onTurnLifecycle resets per-turn text tracking so the second turn (after a tool
 // call) correctly detects whether text was emitted. Handles agent_start/turn_start.
 func (t *piTranslator) onTurnLifecycle(_ *streamevents.Builder, _ piEvent) {
+	t.reply.Reset()
 	t.textEmitted = false
 }
 
@@ -574,6 +576,7 @@ func (t *piTranslator) onMessageStart(b *streamevents.Builder, msg piEvent) {
 		return
 	}
 	if msg.Message.Role == "assistant" {
+		t.reply.Reset()
 		t.textEmitted = false
 	}
 	if msg.Message.Role == "user" {
@@ -587,11 +590,7 @@ func (t *piTranslator) onMessageEnd(b *streamevents.Builder, msg piEvent) {
 	if msg.Message == nil || msg.Message.Role != "assistant" {
 		return
 	}
-	// Emit the full text if no text_delta was seen for this message.
-	if !t.textEmitted {
-		b.AssistantMessage(extractAssistantText(msg.Message))
-	}
-	t.textEmitted = false
+	t.completeReply(b, msg.Message)
 
 	// Accumulate usage from the assistant message_end event.
 	if msg.Message.Usage != nil {
@@ -614,13 +613,22 @@ func (t *piTranslator) onTurnEnd(b *streamevents.Builder, msg piEvent) {
 		return
 	}
 
-	// Emit the full text if no text_delta was seen for the final assistant message.
-	if !t.textEmitted && msg.Message != nil {
-		b.AssistantMessage(extractAssistantText(msg.Message))
-	}
-	t.textEmitted = false
-
+	t.completeReply(b, msg.Message)
 	b.TurnCompleted(t.turnEndUsage(msg))
+}
+
+// message_end and turn_end can both carry the same complete assistant message.
+func (t *piTranslator) completeReply(b *streamevents.Builder, message *piMessage) {
+	text := extractAssistantText(message)
+	if text == "" {
+		return
+	}
+	if !t.textEmitted {
+		b.AssistantMessage(text)
+		t.textEmitted = true
+	}
+	t.reply.Reset()
+	t.reply.WriteString(text)
 }
 
 // turnEndUsage prefers turn-level usage, falling back to the assistant message's.
@@ -659,6 +667,7 @@ func (t *piTranslator) translateAssistantMessageEvent(b *streamevents.Builder, e
 	case "text_delta":
 		if evt.Delta != "" {
 			t.textEmitted = true
+			t.reply.WriteString(evt.Delta)
 			b.AssistantMessage(evt.Delta)
 		}
 

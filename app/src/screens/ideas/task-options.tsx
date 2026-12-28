@@ -8,12 +8,14 @@ import { type IdeaPlan, providerName, repeatName, metered } from "./idea-model";
 
 export function PlanFields({
   advanced,
+  runOnce,
   entries,
   serverId,
   plan,
   change,
 }: {
   advanced: boolean;
+  runOnce: boolean;
   entries?: ProviderSnapshotEntry[];
   serverId: string;
   plan: IdeaPlan;
@@ -33,7 +35,7 @@ export function PlanFields({
           label="Project directory"
           testID="idea-cwd"
           value={plan.cwd}
-          placeholder="/path/to/project"
+          placeholder="~/code/project or /absolute/path"
           onChange={(cwd) => change({ cwd })}
         />
         {projects.length > 0 && (
@@ -46,7 +48,14 @@ export function PlanFields({
           />
         )}
       </View>
-      <Timing plan={plan} change={change} advanced={advanced} />
+      {runOnce ? (
+        <Text style={styles.meta}>
+          Starts a new Agent session. Follow progress, approve requests and continue the conversation there.
+          The first reply stays with this idea. Waits up to one hour for the project and quota.
+        </Text>
+      ) : (
+        <Timing plan={plan} change={change} advanced={advanced} />
+      )}
       <View style={styles.stack}>
         <Text style={styles.label}>Agent</Text>
         <Choices
@@ -90,11 +99,11 @@ export function PlanFields({
       )}
       {advanced && (
         <>
-          <Verification plan={plan} change={change} />
+          {!runOnce && <Verification plan={plan} change={change} />}
           <Settings plan={plan} change={change} entries={entries} />
         </>
       )}
-      {["auto", "kimi"].includes(plan.provider) && !plan.modeId && (
+      {!runOnce && ["auto", "kimi"].includes(plan.provider) && !plan.modeId && (
         <Text style={styles.meta}>
           Kimi Code uses Ask When Needed (yolo) for unattended work. Routine edits and commands can run
           automatically.
@@ -281,7 +290,7 @@ function Verification({ plan, change }: Options) {
 }
 function Settings({ plan, change, entries }: Options & { entries?: ProviderSnapshotEntry[] }) {
   const options =
-    plan.provider === "kimi"
+    plan.provider === "kimi" && !plan.agentSession
       ? [
           { id: "default", label: "Default" },
           { id: "plan", label: "Plan" },
@@ -296,13 +305,13 @@ function Settings({ plan, change, entries }: Options & { entries?: ProviderSnaps
       </Button>
       {more && (
         <>
-          <Text style={styles.label}>Total timeout</Text>
+          <Text style={styles.label}>{plan.agentSession ? "First turn timeout" : "Total timeout"}</Text>
           <Choices
             name="timeout"
-            values={["5", "15", "30", "60", "120"]}
-            active={String(plan.timeoutMinutes ?? 5)}
-            label={(v) => v + " min"}
-            onChange={(v) => change({ timeoutMinutes: Number(v) })}
+            values={plan.agentSession ? ["", "5", "15", "30"] : ["5", "15", "30", "60", "120"]}
+            active={String(plan.timeoutMinutes ?? (plan.agentSession ? "" : 5))}
+            label={(v) => (v ? v + " min" : "Agent default")}
+            onChange={(v) => change({ timeoutMinutes: v ? Number(v) : undefined })}
           />
           {plan.provider === "auto" ? (
             <Text style={styles.meta}>
@@ -329,11 +338,13 @@ function Settings({ plan, change, entries }: Options & { entries?: ProviderSnaps
                 name="mode"
                 values={["", ...options.map((o) => o.id)]}
                 active={
-                  plan.provider === "kimi" && plan.modeId === "bypassPermissions"
+                  !plan.agentSession && plan.provider === "kimi" && plan.modeId === "bypassPermissions"
                     ? "yolo"
                     : (plan.modeId ?? "")
                 }
-                label={(v) => options.find((o) => o.id === v)?.label ?? "Task default"}
+                label={(v) =>
+                  options.find((o) => o.id === v)?.label ?? (plan.agentSession ? "Agent default" : "Task default")
+                }
                 onChange={(modeId) => change({ modeId })}
               />
             </View>

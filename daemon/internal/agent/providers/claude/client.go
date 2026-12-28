@@ -250,7 +250,7 @@ func (s *claudeSession) Run(ctx context.Context, text string, _ []protocol.Image
 
 	return &agent.AgentRunResult{
 		SessionID: s.base.SessionID(),
-		FinalText: result.FinalText,
+		FinalText: translator.finalText,
 		Usage:     usage,
 		Canceled:  result.Canceled,
 	}, nil
@@ -517,6 +517,7 @@ func (s *claudeSession) StreamHistory(_ context.Context) ([]agent.AgentStreamEve
 }
 
 type claudeTranslator struct {
+	finalText string
 	session   *claudeSession
 	messageID string
 	// streamedContentBlocks tracks the total character length of content that
@@ -655,6 +656,7 @@ func (t *claudeTranslator) translateAssistantMessage(msg sdkMessage, now time.Ti
 	}
 
 	b := streamevents.New(claudeProviderName, now)
+	var text []string
 	for i, block := range assistantMsg.Content {
 		streamedLen := t.streamedContentBlocks[i]
 		delete(t.streamedContentBlocks, i)
@@ -662,6 +664,7 @@ func (t *claudeTranslator) translateAssistantMessage(msg sdkMessage, now time.Ti
 		switch block.Type {
 		case "text":
 			if block.Text != "" {
+				text = append(text, block.Text)
 				// If the assistant has more content than what was streamed
 				// via deltas, emit the remaining difference as a recovery.
 				// If content matches (or is shorter), skip to avoid duplication.
@@ -691,6 +694,9 @@ func (t *claudeTranslator) translateAssistantMessage(msg sdkMessage, now time.Ti
 		}
 	}
 
+	if len(text) > 0 && msg.ParentToolUseID == nil {
+		t.finalText = strings.Join(text, "\n")
+	}
 	return b.Events()
 }
 
@@ -760,6 +766,9 @@ func (t *claudeTranslator) translateResultMessage(msg sdkMessage, now time.Time)
 	b := streamevents.New(claudeProviderName, now)
 
 	if msg.Subtype == "success" {
+		if msg.Result != "" {
+			t.finalText = msg.Result
+		}
 		var usage *protocol.AgentUsage
 		if msg.Usage != nil {
 			inputT := msg.Usage.InputTokens

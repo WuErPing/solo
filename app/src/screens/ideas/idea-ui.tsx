@@ -98,6 +98,7 @@ export const styles = StyleSheet.create((theme) => ({
   stack: { gap: 7, minWidth: 0 },
   row: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
   inline: { flexDirection: "row", alignItems: "center", gap: 10 },
+  cardHeader: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   fill: { flex: 1, minWidth: 0 },
   card: {
     padding: 16,

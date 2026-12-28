@@ -25,13 +25,29 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 		payload.Error = strPtr(err.Error())
 	} else {
 		payload.Ideas = ideas
+		// The Agent route resolves its workspace by cwd. A typed project
+		// path may never have been opened in Projects on this host.
+		if m.Action == "plan" && m.Plan != nil && m.Plan.AgentSession {
+			for _, idea := range ideas {
+				if idea.ID == m.ID && idea.Task != nil {
+					if _, err := s.ensureWorkspaceForCwd(idea.Task.Plan.Cwd); err != nil {
+						s.logger.Warn("could not register Idea workspace", "error", err)
+					}
+					break
+				}
+			}
+		}
 	}
 	s.sendMessage(protocol.NewSessionMessage(&protocol.IdeasResponse{Type: "ideas/response", Payload: payload}))
 }
 
 // Fetch fresh measurements only for enabled local agents, without refreshing
 // other Usage integrations or publishing a partial snapshot to the Usage UI.
-func (d *Daemon) ideaQuotas(ctx context.Context) []protocol.UsageQuotaSnapshot {
+func (d *Daemon) ideaQuotas(ctx context.Context, agentSession bool) []protocol.UsageQuotaSnapshot {
+	resolve := d.registry.GetScheduled
+	if agentSession {
+		resolve = d.registry.Get
+	}
 	result := usageQuotas.fetchProviders(ctx, func(name string) bool {
 		if name != "kimi" && name != "codex" {
 			return false
@@ -39,7 +55,7 @@ func (d *Daemon) ideaQuotas(ctx context.Context) []protocol.UsageQuotaSnapshot {
 		if !d.registry.Enabled(name) {
 			return false
 		}
-		cli, err := d.registry.GetScheduled(name)
+		cli, err := resolve(name)
 		return err == nil && cli.IsAvailable(ctx) == nil
 	})
 	// A provider may have been disabled while another quota endpoint was slow.

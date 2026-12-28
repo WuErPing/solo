@@ -3,6 +3,15 @@ import { describe, expect, it } from "vitest";
 import { buildToolCallDisplayModel } from "./tool-call-display";
 
 describe("tool-call-display", () => {
+  it("renders a cached unsupported tool detail without breaking the timeline", () => {
+    expect(buildToolCallDisplayModel({
+      name: "file_change",
+      status: "completed",
+      error: null,
+      detail: { type: "codex_tool_call", input: {} } as never,
+    })).toEqual({ displayName: "File Change" });
+  });
+
   it("builds display model from canonical shell detail", () => {
     const display = buildToolCallDisplayModel({
       name: "shell",

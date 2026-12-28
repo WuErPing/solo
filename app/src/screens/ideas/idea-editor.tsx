@@ -6,13 +6,23 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { PlanFields } from "./task-options";
 import type { IdeasState } from "./use-ideas";
 import { isLocalReceipt, type IdeaDraft } from "@/stores/idea-library";
-import { type Idea, type IdeasAction, newPlan, planError, scheduled } from "./idea-model";
+import {
+  customIdeaTitle,
+  ideaTitle,
+  type Idea,
+  type IdeasAction,
+  newPlan,
+  oneTimePlan,
+  planError,
+  scheduled,
+} from "./idea-model";
 import { Field, SavingIdea, styles } from "./idea-ui";
 
 export type Editor =
   | { action: "create" | "enqueue"; item?: undefined }
-  | { action: "edit" | "schedule" | "cancel" | "stop" | "delete"; item: Idea };
+  | { action: "edit" | "run" | "schedule" | "cancel" | "stop" | "delete"; item: Idea };
 const titles = {
+  run: "Run idea once",
   enqueue: "New task",
   stop: "Stop this run?",
   create: "New idea",
@@ -23,6 +33,7 @@ const titles = {
 };
 
 const buttons = {
+  run: "Run once",
   enqueue: "Add to queue",
   stop: "Stop run",
   create: "Save idea",
@@ -32,27 +43,24 @@ const buttons = {
   cancel: "Cancel schedule",
 };
 function editHint(item?: Idea) {
-  if (!item) return "Saving an idea won’t run it. Choose Schedule when you’re ready.";
+  if (!item) return "Save now, then run once or choose a schedule.";
   if (item.task?.status === "paused") return "Your task will stay paused. Changes apply after you resume it.";
   if (scheduled(item)) return "Your next run will use these instructions. The schedule stays the same.";
   return "Saving changes won’t start a run or change past results.";
 }
 
-function validDraft(title: string, prompt: string) {
-  return Boolean(title.trim() && prompt.trim());
-}
-
 function useIdeaDraft(item?: Pick<Idea, "title" | "prompt">) {
   // Keep the latest keystroke available to Save without re-rendering the sheet
   // on every input event. A layout change can remount the fields mid-edit.
-  const initial = { title: item?.title ?? "", prompt: item?.prompt ?? "" };
-  const draft = useRef(initial);
-  const [valid, setValid] = useState(() => validDraft(initial.title, initial.prompt));
-  function change(field: "title" | "prompt", text: string) {
-    draft.current[field] = text;
-    setValid(validDraft(draft.current.title, draft.current.prompt));
+  const [customTitle] = useState(() => customIdeaTitle(item));
+  const initial = item?.prompt ?? "";
+  const draft = useRef({ title: customTitle || ideaTitle(initial), prompt: initial });
+  const [valid, setValid] = useState(() => Boolean(initial.trim()));
+  function change(prompt: string) {
+    draft.current = { title: customTitle || ideaTitle(prompt), prompt };
+    setValid(Boolean(prompt.trim()));
   }
-  return { draft, valid, change };
+  return { draft, valid, change, customTitle };
 }
 
 function ConnectionNotice({ reconnecting, retry }: { reconnecting: boolean; retry?: () => void }) {
@@ -68,8 +76,9 @@ function ConnectionNotice({ reconnecting, retry }: { reconnecting: boolean; retr
 
 function editorState(editor: Editor) {
   const { item, action } = editor;
-  const planning = ["enqueue", "schedule"].includes(action);
+  const planning = ["run", "enqueue", "schedule"].includes(action);
   const replacing = action === "schedule" && scheduled(item);
+  const cancelRun = action === "cancel" && item.task?.plan.repeat === "now";
   const confirm = ["delete", "cancel", "stop"].includes(action);
   const editing = ["create", "edit", "enqueue"].includes(action);
   return {
@@ -77,14 +86,14 @@ function editorState(editor: Editor) {
     replacing,
     confirm,
     editing,
-    title: replacing ? "Edit schedule" : titles[action],
-    button: replacing ? "Save schedule" : buttons[action],
+    title: replacing ? "Edit schedule" : cancelRun ? "Cancel this task?" : titles[action],
+    button: replacing ? "Save schedule" : cancelRun ? "Cancel task" : buttons[action],
     snap: planning ? "92%" : confirm ? "45%" : "78%",
     testID: confirm ? "idea-confirm" : editing ? "idea-save" : "idea-submit",
   };
 }
 const confirmations: Partial<Record<Editor["action"], string>> = {
-  stop: "This stops the current run. Existing changes remain and future recurring runs stay scheduled.",
+  stop: "This stops the current run. Existing changes remain. Any recurring schedule stays active.",
   delete: "This removes the idea and its run history from this host.",
   cancel: "Future runs will stop. Your idea and previous results will stay in Ideas.",
 };
@@ -108,7 +117,7 @@ function useEditorVersion(state: IdeasState, item?: Idea, saved?: IdeaDraft) {
 
 function useEditorFields({ editor, state, close }: EditorProps) {
   const { action, item } = editor;
-  const { book, advanced } = state;
+  const { book } = state;
   const { planning, replacing } = editorState(editor);
   const key = item ? action + ":" + item.id : action;
   const saved = book?.snapshot().drafts.find((d) => d.key === key);
@@ -116,15 +125,23 @@ function useEditorFields({ editor, state, close }: EditorProps) {
   const [draftId] = useState(() =>
     item ? globalThis.crypto.randomUUID() : (saved?.id ?? globalThis.crypto.randomUUID()),
   );
-  const { draft, valid, change } = useIdeaDraft(saved ?? item);
+  const { draft, valid, change, customTitle } = useIdeaDraft(saved ?? item);
   const [plan, setPlan] = useState(() => {
-    if (saved?.plan) return saved.plan;
     const previous = item?.task?.plan;
+    if (action === "run") return oneTimePlan(saved?.plan ?? previous);
+    if (saved?.plan) return saved.plan;
     const defaults = newPlan(previous?.zone);
     if (!previous) return defaults;
-    if (!replacing && advanced && item?.task?.status !== "completed")
-      return { ...previous, repeat: "now", date: defaults.date };
-    return { ...previous, date: replacing ? previous.date : defaults.date };
+    if (previous.agentSession) {
+      const { provider, reserve, cwd, model, thinking } = previous;
+      return { ...defaults, provider, reserve, cwd, model, thinking };
+    }
+    if (replacing) return previous;
+    return {
+      ...previous,
+      repeat: previous.repeat === "now" ? "once" : previous.repeat,
+      date: defaults.date,
+    };
   });
   const planRef = useRef(plan);
   function persist() {
@@ -142,15 +159,15 @@ function useEditorFields({ editor, state, close }: EditorProps) {
     setPlan(planRef.current);
     persist();
   }
-  function updateText(field: "title" | "prompt", text: string) {
-    change(field, text);
+  function updateText(prompt: string) {
+    change(prompt);
     persist();
   }
   function keep() {
     persist();
     if (!book?.snapshot().issue) close();
   }
-  return { key, version, draftId, draft, valid, plan, updatePlan, updateText, keep };
+  return { key, version, draftId, draft, valid, customTitle, plan, updatePlan, updateText, keep };
 }
 
 function editorConflict(item: Idea | undefined, version: number | undefined, state: IdeasState) {
@@ -169,6 +186,7 @@ function blockedAction({ editor, state }: EditorProps, valid: boolean) {
   const { book, online, disabled } = state;
   const pending = book?.snapshot().changes.some((c) => c.item.id === item?.id);
   const requiresHost = planning || action === "stop" || action === "cancel";
+  if (action === "run" && (!state.agentSessions || scheduled(item))) return true;
   return disabled || (editing && !valid) || (requiresHost && (!online || pending));
 }
 
@@ -179,7 +197,7 @@ function LocalSave({ state, planning, keep }: { state: IdeasState; planning: boo
       {book && !online ? (
         <Text style={styles.meta}>
           {planning
-            ? "Draft only. Reconnect and confirm to schedule this task."
+            ? "Draft only. Reconnect and confirm before this task can run."
             : "Changes stay on this device until the host reconnects."}
         </Text>
       ) : (
@@ -203,7 +221,8 @@ export function IdeaEditor(props: EditorProps) {
   const { advanced, saving, online } = state;
   const { planning, confirm, editing, title, button, snap, testID } = editorState(editor);
   const { entries } = useProvidersSnapshot(serverId, { enabled: online && advanced && planning });
-  const { key, version, draftId, draft, valid, plan, updatePlan, updateText, keep } = useEditorFields(props);
+  const { key, version, draftId, draft, valid, customTitle, plan, updatePlan, updateText, keep } =
+    useEditorFields(props);
   const conflict = editorConflict(item, version, state);
   const error = state.error ?? state.issue;
   const save = (value: IdeasAction) => props.save(value, key);
@@ -213,7 +232,7 @@ export function IdeaEditor(props: EditorProps) {
       save({ action, id: draftId, ...draft.current });
       return;
     }
-    if (action === "enqueue" || action === "schedule") {
+    if (action === "enqueue" || action === "schedule" || action === "run") {
       const invalid = planError(plan);
       if (invalid) {
         setWarning(invalid);
@@ -243,8 +262,7 @@ export function IdeaEditor(props: EditorProps) {
       title={title}
       subtitle={
         <Text numberOfLines={2} style={styles.meta}>
-          {host}
-          {editing ? "" : " · " + item?.title}
+          {[host, editing ? customTitle : item?.title].filter(Boolean).join(" · ")}
         </Text>
       }
       snapPoints={[snap]}
@@ -254,19 +272,11 @@ export function IdeaEditor(props: EditorProps) {
           {editing && (
             <>
               <Field
-                label="Title"
-                testID="idea-title"
-                getInitialValue={() => draft.current.title}
-                placeholder="What do you want to work on?"
-                onChange={(text) => updateText("title", text)}
-                maxLength={120}
-              />
-              <Field
                 label="Instructions for the agent"
                 testID="idea-prompt"
                 getInitialValue={() => draft.current.prompt}
-                placeholder="Describe the task and what a good result looks like…"
-                onChange={(text) => updateText("prompt", text)}
+                placeholder="What do you want to work on?"
+                onChange={updateText}
                 multiline
                 maxLength={8000}
               />
@@ -277,6 +287,7 @@ export function IdeaEditor(props: EditorProps) {
             <PlanFields
               entries={entries}
               advanced={advanced}
+              runOnce={action === "run"}
               serverId={serverId}
               plan={plan}
               change={(patch) => {
@@ -284,6 +295,9 @@ export function IdeaEditor(props: EditorProps) {
                 updatePlan(patch);
               }}
             />
+          )}
+          {action === "run" && online && !state.agentSessions && (
+            <Text style={styles.error}>Update Solo on this host to start an Agent session.</Text>
           )}
           {confirm && <Text style={styles.body}>{confirmations[action]}</Text>}
           {warning || error ? <Text style={styles.error}>{warning || error}</Text> : null}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +14,25 @@ import (
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/streamevents"
 	"github.com/WuErPing/solo/protocol"
 )
+
+func TestRetainedSessionResumesPersistedThread(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	s := newCodexSession("test", &protocol.AgentSessionConfig{
+		Provider: "codex", Extra: map[string]interface{}{"persistSession": true},
+	}, logger)
+	assertNotContains(t, s.buildArgs("start", ""), "--ephemeral")
+	s.base.SetSessionID("stored-thread")
+	restored, err := NewClient("/usr/bin/true", logger).ResumeSession(t.Context(), s.DescribePersistence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := restored.(*codexSession).buildArgs("continue", "stored-thread")
+	assertNotContains(t, args, "--ephemeral")
+	sandbox, resume := slices.Index(args, "--sandbox"), slices.Index(args, "resume")
+	if sandbox < 0 || resume <= sandbox || args[resume+1] != "stored-thread" {
+		t.Fatalf("exec options must precede the resume subcommand: %v", args)
+	}
+}
 
 // -----------------------------------------------------------------------
 // Models & Modes

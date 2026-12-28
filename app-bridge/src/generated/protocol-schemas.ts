@@ -94,6 +94,7 @@ export const TaskAttemptSchema = z.object({
 export type TaskAttempt = z.infer<typeof TaskAttemptSchema>;
 
 export const IdeaRunSchema = z.object({
+  agentId: z.string().optional(),
   attempts: z.array(TaskAttemptSchema).optional(),
   scheduledAt: z.string(),
   startedAt: z.string(),
@@ -110,6 +111,7 @@ export const IdeaRunSchema = z.object({
 export type IdeaRun = z.infer<typeof IdeaRunSchema>;
 
 export const IdeaPlanSchema = z.object({
+  agentSession: z.boolean().optional(),
   cron: z.string().optional(),
   intervalMinutes: z.number().optional(),
   check: z.string().optional(),

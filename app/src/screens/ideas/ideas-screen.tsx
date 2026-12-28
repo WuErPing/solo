@@ -1,17 +1,21 @@
-import { useDeferredValue, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
 import { router } from "expo-router";
-import { Lightbulb, CalendarClock, Plus, RefreshCw } from "lucide-react-native";
+import { Lightbulb, CalendarClock, Play, Plus, RefreshCw } from "lucide-react-native";
 import { Pressable, FlatList, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { useHosts } from "@/runtime/host-runtime";
+import { buildHostAgentDetailRoute } from "@/utils/host-routes";
+import { useAppVisible } from "@/hooks/use-app-visible";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
 import {
+  customIdeaTitle,
   describeRun,
   formatAt,
   filterIdeas,
+  ideaPreview,
   planLabel,
   scheduled,
   type Idea,
@@ -40,11 +44,6 @@ function TaskStatus({ item }: { item: Idea }) {
   return <Text style={[styles.status, statusColor(status)]}>{status ?? "Draft"}</Text>;
 }
 
-function scheduleLabel(item: Idea, advanced: boolean) {
-  if (!item.task) return "Schedule";
-  return advanced && item.task.status !== "completed" ? "Retry…" : "Schedule again";
-}
-
 function PlanDetails({ task }: { task: NonNullable<Idea["task"]> }) {
   const plan = task.plan;
   return (
@@ -69,122 +68,154 @@ function PlanDetails({ task }: { task: NonNullable<Idea["task"]> }) {
   );
 }
 
-export function IdeaCard({
-  state,
-  item,
-  open,
-  save,
-}: {
+type CardProps = {
   item: Idea;
   state: IdeasState;
   open: (editor: Editor) => void;
   save: (action: IdeasAction) => void;
-}) {
+};
+
+function IdeaActions({ state, item, open, save, pending }: CardProps & { pending: boolean }) {
   const { task, id, version } = item;
   const { advanced, disabled, online } = state;
-  const change = state.book?.snapshot().changes.find((c) => c.item.id === id);
-  const controlsDisabled = disabled || !online || !!change;
+  const controlsDisabled = disabled || !online || pending;
   const status = task?.status;
-  const canAdjust = advanced && scheduled(item);
-  const paused = status === "paused";
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <View style={styles.card}>
-      <View style={styles.inline}>
-        <Text style={[styles.heading, styles.fill]}>{item.title}</Text>
-        <TaskStatus item={item} />
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded(!expanded)}
+  if (status === "running") {
+    return advanced ? (
+      <Button
+        testID="task-stop"
+        variant="secondary"
+        disabled={controlsDisabled}
+        onPress={() => open({ action: "stop", item })}
       >
-        <Text style={styles.body} selectable={expanded} numberOfLines={expanded ? undefined : 3}>
-          {item.prompt}
-        </Text>
-      </Pressable>
-      {change && <SyncStatus state={state} change={change} />}
-      {task && <PlanDetails task={task} />}
-      <RunHistory item={item} />
-      {change?.conflict || change?.deleted ? null : status === "running" ? (
-        advanced ? (
-          <Button
-            testID="task-stop"
-            variant="secondary"
-            disabled={controlsDisabled}
-            onPress={() => open({ action: "stop", item })}
-          >
-            Stop run
-          </Button>
-        ) : (
-          <Text style={styles.meta}>Editing is available after this run finishes.</Text>
-        )
+        Stop run
+      </Button>
+    ) : (
+      <Text style={styles.meta}>Editing is available after this run finishes.</Text>
+    );
+  }
+  const immediate = task?.plan.repeat === "now";
+  const active = scheduled(item);
+  const paused = status === "paused";
+  return (
+    <View style={styles.row}>
+      {active ? (
+        <Button
+          disabled={controlsDisabled}
+          size="sm"
+          variant="secondary"
+          testID={paused ? "idea-resume" : "idea-pause"}
+          onPress={() => save({ action: paused ? "resume" : "pause", id, version })}
+        >
+          {paused ? "Resume" : "Pause"}
+        </Button>
       ) : (
-        <View style={styles.row}>
-          {scheduled(item) ? (
-            <Button
-              disabled={controlsDisabled}
-              size="sm"
-              variant="secondary"
-              testID={paused ? "idea-resume" : "idea-pause"}
-              onPress={() => save({ action: paused ? "resume" : "pause", id, version })}
-            >
-              {paused ? "Resume" : "Pause"}
-            </Button>
-          ) : (
+        <>
+          {advanced && (
             <Button
               size="sm"
               disabled={disabled}
-              testID="idea-schedule"
-              leftIcon={CalendarClock}
-              onPress={() => open({ action: "schedule", item })}
+              testID="idea-run"
+              leftIcon={Play}
+              onPress={() => open({ action: "run", item })}
             >
-              {scheduleLabel(item, advanced)}
+              {item.runs.length ? "Run again" : "Run once"}
             </Button>
           )}
           <Button
             size="sm"
             disabled={disabled}
-            variant="secondary"
-            testID="idea-edit"
-            onPress={() => open({ action: "edit", item })}
+            variant={advanced ? "secondary" : "default"}
+            testID="idea-schedule"
+            leftIcon={CalendarClock}
+            onPress={() => open({ action: "schedule", item })}
           >
-            Edit
+            Schedule
           </Button>
-          {canAdjust && (
-            <Button
-              size="sm"
-              disabled={disabled}
-              variant="secondary"
-              testID="task-edit-plan"
-              onPress={() => open({ action: "schedule", item })}
-            >
-              Edit schedule
-            </Button>
-          )}
-          {scheduled(item) ? (
-            <Button
-              disabled={controlsDisabled}
-              size="sm"
-              variant="ghost"
-              testID="idea-cancel"
-              onPress={() => open({ action: "cancel", item })}
-            >
-              Cancel schedule
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              disabled={disabled}
-              variant="ghost"
-              testID="idea-delete"
-              onPress={() => open({ action: "delete", item })}
-            >
-              Delete
-            </Button>
-          )}
+        </>
+      )}
+      <Button
+        size="sm"
+        disabled={disabled}
+        variant="ghost"
+        testID="idea-edit"
+        onPress={() => open({ action: "edit", item })}
+      >
+        Edit
+      </Button>
+      {advanced && active && !immediate && (
+        <Button
+          size="sm"
+          disabled={disabled}
+          variant="secondary"
+          testID="task-edit-plan"
+          onPress={() => open({ action: "schedule", item })}
+        >
+          Edit schedule
+        </Button>
+      )}
+      {active ? (
+        <Button
+          disabled={controlsDisabled}
+          size="sm"
+          variant="ghost"
+          testID="idea-cancel"
+          onPress={() => open({ action: "cancel", item })}
+        >
+          {immediate ? "Cancel task" : "Cancel schedule"}
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          disabled={disabled}
+          variant="ghost"
+          testID="idea-delete"
+          onPress={() => open({ action: "delete", item })}
+        >
+          Delete
+        </Button>
+      )}
+    </View>
+  );
+}
+
+function IdeaContent({ item }: { item: Idea }) {
+  const [expanded, setExpanded] = useState(false);
+  const title = customIdeaTitle(item);
+  const { lead, body } = expanded ? { lead: "", body: item.prompt } : ideaPreview(item);
+  return (
+    <Pressable
+      testID="idea-content"
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={() => setExpanded(!expanded)}
+      style={[styles.fill, styles.stack]}
+    >
+      {title ? <Text style={styles.heading}>{title}</Text> : null}
+      <Text style={styles.body} selectable={expanded} numberOfLines={expanded ? undefined : 3}>
+        {lead ? <Text style={styles.heading}>{lead}{"\n"}</Text> : null}
+        {body}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function IdeaCard(props: CardProps) {
+  const { item, state } = props;
+  const { task, id } = item;
+  const change = state.book?.snapshot().changes.find((c) => c.item.id === id);
+  return (
+    <View style={styles.card}>
+      {!change?.conflict && (
+        <View style={styles.cardHeader}>
+          <IdeaContent item={item} />
+          <TaskStatus item={item} />
         </View>
       )}
+      {change && <SyncStatus state={state} change={change} />}
+      {task && <PlanDetails task={task} />}
+      <RunHistory item={item} serverId={state.serverId} online={state.online} />
+      {!change?.conflict && !change?.deleted && <IdeaActions {...props} pending={!!change} />}
     </View>
   );
 }
@@ -197,7 +228,7 @@ function Empty({ search, onPress }: { search: boolean; onPress: () => void }) {
       <Text style={styles.heading}>{search ? "No matches" : "Capture your first idea"}</Text>
       {!search && (
         <Text style={[styles.meta, styles.center]}>
-          Save instructions now. Choose a project, time and agent when you’re ready.
+          Save instructions now. Run once for a result or schedule a task for later.
         </Text>
       )}
       <Button variant="secondary" onPress={onPress}>
@@ -240,6 +271,34 @@ export function IdeasScreen({ initialHost }: { initialHost?: string }) {
   );
 }
 
+// Only follow a turn just confirmed on this screen. Delayed launches and
+// returning from the conversation must never pull the user off another page.
+function useFollowAgent(state: IdeasState, focused: boolean, editor: Editor | null) {
+  const pending = useRef<{ id: string; version: number; expires: number } | null>(null);
+  const visible = useAppVisible();
+  const active = focused && !editor;
+  const { items, online, serverId } = state;
+  useEffect(() => {
+    const request = pending.current;
+    if (!request) return;
+    const item = items.find((i) => i.id === request.id);
+    if (!active || !visible || !online || !item || Date.now() > request.expires) {
+      pending.current = null;
+      return;
+    }
+    if (item.version <= request.version || item.task?.status === "queued") return;
+    const run = item.runs[0];
+    if (item.task?.plan.agentSession && item.task.status === "running" && run?.status === "running") {
+      if (!run.agentId) return;
+      router.push(buildHostAgentDetailRoute(serverId, run.agentId));
+    }
+    pending.current = null;
+  }, [items, active, visible, online, serverId]);
+  return (id: string, version: number) => {
+    pending.current = { id, version, expires: Date.now() + 15_000 };
+  };
+}
+
 function HostIdeas({
   serverId,
   host,
@@ -256,6 +315,7 @@ function HostIdeas({
   const focused = useIsFocused();
   const state = useIdeas(serverId, focused);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const followAgent = useFollowAgent(state, focused, editor);
   const [search, setSearch] = useState("");
   const activeEditor = useRef<Editor | null>(null);
   useLayoutEffect(() => {
@@ -275,7 +335,8 @@ function HostIdeas({
     // A saved draft must never move a different page back to this host.
     if (!editor || activeEditor.current !== editor) return;
     if (action.action === "create") setSearch("");
-    if (action.action === "schedule" || action.action === "plan") {
+    if (action.action === "plan" && action.plan.agentSession) followAgent(action.id, action.version);
+    if ((action.action === "schedule" || action.action === "plan") && action.plan.repeat !== "now") {
       router.replace({ pathname: "/tasks", params: { serverId, taskId: action.id } });
     }
     setEditor((current) => (current === editor ? null : current));
@@ -344,7 +405,7 @@ function HostIdeas({
                 accessibilityLabel="Search ideas"
                 value={search}
                 onChangeText={setSearch}
-                placeholder="Search title or instructions"
+                placeholder="Search ideas"
                 placeholderTextColor={theme.colors.foregroundMuted}
               />
             )}

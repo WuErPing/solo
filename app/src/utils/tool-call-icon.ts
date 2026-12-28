@@ -48,7 +48,11 @@ export function resolveToolCallIcon(
 ): ToolCallIconComponent {
   const lowerName = toolName.trim().toLowerCase();
 
-  if (detail?.type === "plain_text" && detail.icon) {
+  if (
+    detail?.type === "plain_text" &&
+    detail.icon &&
+    Object.prototype.hasOwnProperty.call(TOOL_ICON_BY_NAME, detail.icon)
+  ) {
     return TOOL_ICON_BY_NAME[detail.icon];
   }
 
@@ -66,7 +70,7 @@ export function resolveToolCallIcon(
     return Bot;
   }
 
-  if (detail) {
+  if (detail && Object.prototype.hasOwnProperty.call(TOOL_DETAIL_ICONS, detail.type)) {
     return TOOL_DETAIL_ICONS[detail.type];
   }
   return Wrench;

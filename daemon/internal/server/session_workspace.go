@@ -3,12 +3,14 @@ package server
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
+	"github.com/WuErPing/solo/daemon/internal/hostpath"
 	"github.com/WuErPing/solo/daemon/internal/workspace"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -306,39 +308,38 @@ func (s *Session) ensureWorkspaceForCwd(cwd string) (*protocol.WorkspaceDescript
 }
 
 func (s *Session) handleOpenProject(m *protocol.OpenProjectRequest) {
-	trimmed := strings.TrimSpace(m.Cwd)
-	if trimmed == "" {
-		errMsg := "cwd is required"
-		s.sendMessage(protocol.NewSessionMessage(&protocol.OpenProjectResponse{
-			Type: "open_project_response",
-			Payload: protocol.OpenProjectResponsePayload{
-				RequestID: m.RequestID,
-				Error:     &errMsg,
-			},
-		}))
-		return
-	}
-
-	ws, err := s.ensureWorkspaceForCwd(trimmed)
+	payload := protocol.OpenProjectResponsePayload{RequestID: m.RequestID}
+	ws, err := s.openProject(m.Cwd)
 	if err != nil {
-		errMsg := err.Error()
-		s.sendMessage(protocol.NewSessionMessage(&protocol.OpenProjectResponse{
-			Type: "open_project_response",
-			Payload: protocol.OpenProjectResponsePayload{
-				RequestID: m.RequestID,
-				Error:     &errMsg,
-			},
-		}))
-		return
+		payload.Error = strPtr(err.Error())
+	} else {
+		payload.Workspace = ws
 	}
-
 	s.sendMessage(protocol.NewSessionMessage(&protocol.OpenProjectResponse{
-		Type: "open_project_response",
-		Payload: protocol.OpenProjectResponsePayload{
-			RequestID: m.RequestID,
-			Workspace: ws,
-		},
+		Type: "open_project_response", Payload: payload,
 	}))
+}
+
+func (s *Session) openProject(cwd string) (*protocol.WorkspaceDescriptor, error) {
+	path, err := hostpath.ExpandHome(strings.TrimSpace(cwd))
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, fmt.Errorf("cwd is required")
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("open project on this host: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory on this host", path)
+	}
+	return s.ensureWorkspaceForCwd(path)
 }
 
 func (s *Session) handleFetchWorkspaces(m *protocol.FetchWorkspacesRequest) {
@@ -424,7 +425,46 @@ func (s *Session) handleFetchWorkspaces(m *protocol.FetchWorkspacesRequest) {
 	}))
 }
 
-func (s *Session) handleDirectorySuggestions(m *protocol.DirectorySuggestionsRequest) { //nolint:gocyclo // grandfathered CC=24
+// Complete a path segment against the target host. Do not recursively scan
+// the home directory for each keystroke or return daemon-relative paths.
+func projectCompletions(query string, limit int) []protocol.DirectorySuggestionEntry {
+	if query == "~" {
+		query = "~/"
+	}
+	dir, prefix := filepath.Split(query)
+	root, err := hostpath.ExpandHome(dir)
+	if err != nil {
+		return nil
+	}
+	children, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var matches []protocol.DirectorySuggestionEntry
+	prefix = strings.ToLower(prefix)
+	for _, child := range children {
+		name := child.Name()
+		if !strings.HasPrefix(strings.ToLower(name), prefix) || (strings.HasPrefix(name, ".") && !strings.HasPrefix(prefix, ".")) {
+			continue
+		}
+		path := filepath.Join(root, name)
+		if child.Type()&os.ModeSymlink != 0 {
+			target, err := os.Stat(path)
+			if err != nil || !target.IsDir() {
+				continue
+			}
+		} else if !child.IsDir() {
+			continue
+		}
+		matches = append(matches, protocol.DirectorySuggestionEntry{Path: path, Kind: "directory"})
+		if len(matches) >= limit {
+			break
+		}
+	}
+	return matches
+}
+
+func (s *Session) handleDirectorySuggestions(m *protocol.DirectorySuggestionsRequest) {
 	cwd := m.Cwd
 	if cwd == "" {
 		cwd = "."
@@ -443,10 +483,23 @@ func (s *Session) handleDirectorySuggestions(m *protocol.DirectorySuggestionsReq
 		limit = *m.Limit
 	}
 
-	query := strings.ToLower(m.Query)
 	var entries []protocol.DirectorySuggestionEntry
+	query := strings.TrimSpace(m.Query)
+	if m.Cwd == "" && includeDirs && !includeFiles && (query == "~" || strings.HasPrefix(query, "~/") || filepath.IsAbs(query)) {
+		entries = projectCompletions(query, limit)
+	} else {
+		entries = s.searchDirectory(cwd, strings.ToLower(m.Query), includeFiles, includeDirs, limit)
+	}
+	s.sendMessage(protocol.NewSessionMessage(&protocol.DirectorySuggestionsResponse{
+		Type: "directory_suggestions_response",
+		Payload: protocol.DirectorySuggestionsPayload{
+			Directories: []string{}, Entries: entries, RequestID: m.RequestID,
+		},
+	}))
+}
 
-	root := cwd
+func (s *Session) searchDirectory(root, query string, includeFiles, includeDirs bool, limit int) []protocol.DirectorySuggestionEntry {
+	var entries []protocol.DirectorySuggestionEntry
 	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -482,21 +535,14 @@ func (s *Session) handleDirectorySuggestions(m *protocol.DirectorySuggestionsReq
 		}
 
 		if len(entries) >= limit {
-			return filepath.SkipDir
+			return filepath.SkipAll
 		}
 		return nil
 	}); err != nil {
 		s.logger.Warn("directory suggestions walk failed", "cwd", root, "error", err)
 	}
 
-	s.sendMessage(protocol.NewSessionMessage(&protocol.DirectorySuggestionsResponse{
-		Type: "directory_suggestions_response",
-		Payload: protocol.DirectorySuggestionsPayload{
-			Directories: []string{},
-			Entries:     entries,
-			RequestID:   m.RequestID,
-		},
-	}))
+	return entries
 }
 
 func (s *Session) handleCreateSoloWorktree(m *protocol.CreateSoloWorktreeRequest) {

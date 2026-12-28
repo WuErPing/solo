@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
 	"github.com/WuErPing/solo/daemon/internal/agent/base"
@@ -85,6 +86,9 @@ func (c *Client) ResumeSession(ctx context.Context, handle *protocol.AgentPersis
 	}
 	if model, ok := handle.Metadata["model"].(string); ok && model != "" {
 		config.Model = &model
+	}
+	if handle.Metadata["persistSession"] == true {
+		config.Extra = map[string]interface{}{"persistSession": true}
 	}
 
 	session := newCodexSession(c.binaryPath, config, c.logger)
@@ -270,37 +274,22 @@ func (s *codexSession) startProcessLocked(ctx context.Context, prompt string) er
 }
 
 func (s *codexSession) buildArgs(prompt string, sessionID string) []string {
-	var args []string
-
-	// codex-cli 0.146: JSON output is the documented `--json` flag
-	// (`--experimental-json` still works as a hidden legacy alias but is not
-	// accepted by the top-level `resume` command). Resume is a subcommand of
-	// `exec` and takes the prompt positionally after the session id —
-	// omitting it silently drops the turn's text.
-	if sessionID != "" {
-		args = []string{"exec", "resume", sessionID, prompt, "--json", "--ephemeral", "--skip-git-repo-check"}
-	} else {
-		args = []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check"}
-	}
-
-	// Sandbox mode based on current mode
-	mode := s.base.CurrentMode()
-	if mode != "full-access" {
+	args := []string{"exec"}
+	// --sandbox belongs to exec. The resume subcommand rejects it.
+	if s.base.CurrentMode() != "full-access" {
 		args = append(args, "--sandbox", "workspace-write")
 	}
-
-	// Model
-	model := s.base.CurrentModel()
-	if model != "" {
+	if sessionID != "" {
+		args = append(args, "resume", sessionID)
+	}
+	args = append(args, "--json", "--skip-git-repo-check")
+	if s.base.Config().Extra["persistSession"] != true {
+		args = append(args, "--ephemeral")
+	}
+	if model := s.base.CurrentModel(); model != "" {
 		args = append(args, "--model", model)
 	}
-
-	// Prompt (only for exec, not resume — resume got it above)
-	if sessionID == "" {
-		args = append(args, prompt)
-	}
-
-	return args
+	return append(args, "--", prompt)
 }
 
 func (s *codexSession) buildEnv() []string {
@@ -404,7 +393,11 @@ func (s *codexSession) SetThinkingOption(optionID string) error {
 }
 
 func (s *codexSession) DescribePersistence() *protocol.AgentPersistenceHandle {
-	return s.base.DescribePersistence()
+	handle := s.base.DescribePersistence()
+	if handle != nil && s.base.Config().Extra["persistSession"] == true {
+		handle.Metadata["persistSession"] = true
+	}
+	return handle
 }
 
 func (s *codexSession) GetPendingPermissions() []interface{} {
@@ -422,10 +415,10 @@ func (s *codexSession) StreamHistory(_ context.Context) ([]agent.AgentStreamEven
 // --- Translator ---
 
 type codexTranslator struct {
-	logger    *slog.Logger
-	session   *codexSession // set by Run/StartTurn; nil in translator-only tests
-	messageID string
-	prompt    string
+	logger         *slog.Logger
+	session        *codexSession // set by Run/StartTurn; nil in translator-only tests
+	messageID      string
+	prompt         string
 	threadStarted  bool
 	userMsgEmitted bool
 	textBuf        string
@@ -622,8 +615,43 @@ func (t *codexTranslator) translateItem(b *streamevents.Builder, event map[strin
 		if completed {
 			status = "completed"
 		}
-		b.ToolCall(id, itemType, protocol.UnknownDetail{Type: "codex_tool_call", Input: item}, status)
+		if output, ok := item["aggregated_output"].(string); ok {
+			item["aggregated_output"] = commandOutputPreview(output)
+		}
+		b.ToolCall(id, itemType, codexItemDetail(itemType, item), status)
 	}
+}
+
+func codexItemDetail(itemType string, item map[string]any) protocol.ToolCallDetail {
+	if command, ok := item["command"].(string); ok && itemType == "command_execution" {
+		output, _ := item["aggregated_output"].(string)
+		detail := protocol.ShellDetail{Type: "shell", Command: command, Output: output}
+		if code, ok := item["exit_code"].(float64); ok {
+			exitCode := int(code)
+			detail.ExitCode = &exitCode
+		}
+		return detail
+	}
+	return protocol.UnknownDetail{Type: "unknown", Input: item}
+}
+
+// Keep the start and final diagnostics in the timeline without retaining or
+// forwarding megabytes of command output. Codex itself sees the full output.
+func commandOutputPreview(output string) string {
+	const limit = 64 << 10
+	const marker = "\n… [output truncated] …\n"
+	if len(output) <= limit {
+		return output
+	}
+	head := (limit - len(marker)) / 2
+	tail := len(output) - head
+	for !utf8.RuneStart(output[head]) {
+		head--
+	}
+	for !utf8.RuneStart(output[tail]) {
+		tail++
+	}
+	return output[:head] + marker + output[tail:]
 }
 
 // codexItemText normalizes an item text field: a plain string, or a list of
@@ -665,18 +693,14 @@ func parseCodexUsage(v interface{}) *protocol.AgentUsage {
 
 func buildCodexToolCallDetail(args interface{}) protocol.ToolCallDetail {
 	if args == nil {
-		return protocol.UnknownDetail{Type: "codex_tool_call", Input: "null"}
-	}
-	switch v := args.(type) {
-	case string:
+		args = "null"
+	} else if v, ok := args.(string); ok {
 		var m map[string]interface{}
 		if err := json.Unmarshal([]byte(v), &m); err == nil {
-			return protocol.UnknownDetail{Type: "codex_tool_call", Input: m}
+			args = m
 		}
-		return protocol.UnknownDetail{Type: "codex_tool_call", Input: v}
-	default:
-		return protocol.UnknownDetail{Type: "codex_tool_call", Input: v}
 	}
+	return protocol.UnknownDetail{Type: "unknown", Input: args}
 }
 
 // --- Terminal Detector ---

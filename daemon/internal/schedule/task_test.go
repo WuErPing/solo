@@ -10,6 +10,68 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+type sessionRunner struct {
+	ideaRecorder
+	run func(context.Context, func(string) error) (string, error)
+}
+
+func (r *sessionRunner) RunIdeaAgent(ctx context.Context, job protocol.StoredSchedule, link func(string) error) (string, error) {
+	r.jobs = append(r.jobs, job)
+	return r.run(ctx, link)
+}
+
+func TestRunOnceLinksLiveAgentAndStops(t *testing.T) {
+	now := moment("2027-01-01T14:30:00Z")
+	s := newIdeas("", func() time.Time { return now })
+	p := planFor(t)
+	p.Repeat, p.AgentSession = "now", true
+	draft := saveIdea(t, s, protocol.IdeasRequest{Action: "create", Title: "Review", Prompt: "Review dependencies"})
+	saveIdea(t, s, protocol.IdeasRequest{Action: "plan", ID: draft.ID, Version: draft.Version, Plan: &p})
+	r := &sessionRunner{run: func(ctx context.Context, link func(string) error) (string, error) {
+		if _, ok := ctx.Deadline(); ok {
+			t.Error("interactive turn inherited an unattended task deadline")
+		}
+		if err := link("session-1"); err != nil {
+			t.Fatal(err)
+		}
+		i := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+		if i.Task.Status != "running" || i.Runs[0].AgentID != "session-1" {
+			t.Fatalf("missing live agent: %+v", i)
+		}
+		saveIdea(t, s, protocol.IdeasRequest{Action: "stop", ID: i.ID, Version: i.Version})
+		if ctx.Err() == nil {
+			t.Fatal("stop did not cancel the turn")
+		}
+		return "", ctx.Err()
+	}}
+	if err := s.tick(context.Background(), r, func(context.Context, bool) []protocol.UsageQuotaSnapshot { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.jobs) != 0 {
+		t.Fatal("launched without sufficient quota")
+	}
+	now = now.Add(6 * time.Minute)
+	if err := s.tick(context.Background(), r, ideaUsage); err != nil {
+		t.Fatal(err)
+	}
+	item := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
+	if len(r.jobs) != 1 || item.Task.Status != "stopped" || item.Runs[0].AgentID != "session-1" {
+		t.Fatalf("lost stopped session: %+v", item)
+	}
+}
+
+func TestAgentSessionIsOnlyForSingleInteractiveRuns(t *testing.T) {
+	p := planFor(t)
+	p.AgentSession = true
+	if validatePlan(p) == nil {
+		t.Fatal("created an interactive agent for a schedule")
+	}
+	p.Repeat, p.Attempts, p.Check = "now", 2, "true"
+	if validatePlan(p) == nil {
+		t.Fatal("accepted unattended retries in an interactive session")
+	}
+}
+
 func TestTaskCadences(t *testing.T) {
 	now := moment("2027-01-01T14:30:01Z")
 	p := planFor(t)
@@ -51,12 +113,12 @@ func TestVerifiedTaskAndQuota(t *testing.T) {
 		addIdea(t, s, p)
 		r := &ideaRecorder{}
 		calls := 0
-		err := s.tick(context.Background(), r, func(ctx context.Context) []protocol.UsageQuotaSnapshot {
+		err := s.tick(context.Background(), r, func(ctx context.Context, interactive bool) []protocol.UsageQuotaSnapshot {
 			calls++
 			if low && calls > 1 {
 				return nil
 			}
-			return ideaUsage(ctx)
+			return ideaUsage(ctx, interactive)
 		})
 		if err != nil {
 			t.Fatal(err)
