@@ -15,7 +15,7 @@ export interface SvgDocument {
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const SIZING_ATTRS = new Set(["width", "height", "style", "xmlns"]);
+const SIZING_ATTRS = new Set(["width", "height", "style", "xmlns", "viewbox"]);
 
 function rootAttributes(tag: string): Map<string, string> {
   const attrs = new Map<string, string>();
@@ -72,7 +72,7 @@ function viewBoxOf(attrs: Map<string, string>): [number, number, number, number]
  * its natural size cannot be determined.
  */
 export function parseSvgDocument(raw: string): SvgDocument | null {
-  if (typeof raw !== "string" || raw.trim().length === 0) {
+  if (typeof raw !== "string" || raw.length > 2_000_000 || raw.trim().length === 0) {
     return null;
   }
   const cleaned = sanitizeSvgContent(raw).replace(/<\?[\s\S]*?\?>/g, "");
@@ -86,9 +86,11 @@ export function parseSvgDocument(raw: string): SvgDocument | null {
 
   const attrs = rootAttributes(cleaned.slice(start, tagEnd + 1));
   const viewBox = viewBoxOf(attrs);
-  const widthPx = pxValue(attrs.get("width")) ?? (viewBox ? viewBox[2] : null);
-  const heightPx = pxValue(attrs.get("height")) ?? (viewBox ? viewBox[3] : null);
-  if (widthPx == null || heightPx == null) {
+  const w = pxValue(attrs.get("width"));
+  const h = pxValue(attrs.get("height"));
+  const widthPx = w ?? (viewBox && viewBox[2] * ((h ?? viewBox[3]) / viewBox[3]));
+  const heightPx = h ?? (viewBox && viewBox[3] * ((w ?? viewBox[2]) / viewBox[2]));
+  if (!widthPx || !heightPx || Math.max(widthPx, heightPx) > 32768) {
     return null;
   }
 
@@ -99,7 +101,15 @@ export function parseSvgDocument(raw: string): SvgDocument | null {
 
   return {
     xml: `<svg xmlns="${SVG_NS}" viewBox="${box}"${kept}>${cleaned.slice(tagEnd + 1, close)}</svg>`,
-    widthPx: Math.round(widthPx),
-    heightPx: Math.round(heightPx),
+    widthPx: Math.max(1, Math.round(widthPx)),
+    heightPx: Math.max(1, Math.round(heightPx)),
   };
+}
+
+// Native paths are cheap in small numbers. A dense drawing creates a large
+// native view tree, and some SVG features require a browser image decoder.
+export function needsSvgRaster(xml: string): boolean {
+  return xml.length > 64 * 1024 ||
+    /<(?:style|filter|foreignObject|image|use|pattern|mask|textPath|animate\w*|script|fe\w+)\b|\b(?:href|src)\s*=|url\(\s*[^#]/i.test(xml) ||
+    (xml.match(/<[a-z]/gi)?.length ?? 0) > 240;
 }

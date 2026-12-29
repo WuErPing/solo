@@ -12,9 +12,18 @@ export function splitMarkdownBlocks(text: string): string[] {
   let currentLines: string[] = [];
   let activeFenceCharacter: "`" | "~" | null = null;
   let activeFenceLength = 0;
+  let displayMath = false;
   let sawBlockSeparator = false;
 
   for (const line of text.split("\n")) {
+    if (displayMath) {
+      currentLines.push(line);
+      if (line.trimStart().startsWith("$$")) {
+        displayMath = false;
+        sawBlockSeparator = true;
+      }
+      continue;
+    }
     const isBlankLine = line.trim().length === 0;
 
     if (!activeFenceCharacter && isBlankLine) {
@@ -24,7 +33,9 @@ export function splitMarkdownBlocks(text: string): string[] {
       continue;
     }
 
-    if (!activeFenceCharacter && sawBlockSeparator) {
+    // Standalone display equations may follow each other without blank lines.
+    const mathStart = !activeFenceCharacter && /^ {0,3}\$\$/.test(line);
+    if (!activeFenceCharacter && (sawBlockSeparator || mathStart) && currentLines.length) {
       blocks.push(currentLines.join("\n"));
       currentLines = [];
       sawBlockSeparator = false;
@@ -32,6 +43,11 @@ export function splitMarkdownBlocks(text: string): string[] {
 
     currentLines.push(line);
 
+    if (mathStart) {
+      displayMath = !line.trim().slice(2).endsWith("$$");
+      sawBlockSeparator = !displayMath;
+      continue;
+    }
     const fenceDelimiter = getFenceDelimiter(line);
     if (!fenceDelimiter) {
       continue;

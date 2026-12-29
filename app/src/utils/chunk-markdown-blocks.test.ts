@@ -33,3 +33,10 @@ describe("chunkMarkdownBlocks", () => {
     expect(chunkMarkdownBlocks([])).toEqual([]);
   });
 });
+
+it.each([100, 500, 1000])("bounds the first batch of %i formulas", (count) => {
+  const formulas = Array.from({ length: count }, (_, n) => "$$ x_{" + n + "} $$");
+  const chunks = chunkMarkdownBlocks(formulas);
+  expect(chunks.join("\n\n")).toEqual(formulas.join("\n\n"));
+  expect(chunks.slice(0, 3).join("").match(/x_/g)?.length).toBeLessThanOrEqual(12);
+});

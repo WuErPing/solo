@@ -64,3 +64,19 @@ describe("parseSvgDocument", () => {
     ).toBeNull();
   });
 });
+
+it("writes one viewBox and infers the missing side from the aspect ratio", () => {
+  const svg = parseSvgDocument('<svg width="200" viewBox="-1 5 400 200"><path/></svg>')!;
+  expect(svg.xml.match(/viewBox=/g)).toHaveLength(1);
+  expect(svg).toMatchObject({ widthPx: 200, heightPx: 100 });
+  expect(parseSvgDocument('<svg height="75px" viewbox="0 0 600 300"></svg>')?.widthPx).toBe(150);
+});
+
+it("reserves native drawing for simple self-contained SVGs", async () => {
+  const { needsSvgRaster } = await import("./svg-document");
+  expect(needsSvgRaster('<svg><path d="M0 0L5 5"/></svg>')).toBe(false);
+  for (const body of ["<filter/>", "<style/>", "<foreignObject/>", "<use/>", "<path/>".repeat(700)]) {
+    expect(needsSvgRaster("<svg>" + body + "</svg>")).toBe(true);
+  }
+  expect(parseSvgDocument('<svg width="1" height="1e300"></svg>')).toBeNull();
+});

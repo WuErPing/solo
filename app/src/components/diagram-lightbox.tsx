@@ -1,8 +1,8 @@
-// Fullscreen viewer shell shared by diagram previews (mermaid, PlantUML).
-// Follows the AttachmentLightbox modal pattern; content is painted at its
-// natural size inside MermaidZoomView so pinch/pan/double-tap zoom stays sharp.
+// Shared by SVG, Mermaid, PlantUML and math. Zoom the bounded drawing
+// surface as a whole to keep gestures independent of the input format.
+import { boundedScale } from "./preview-geometry";
 import { useMemo } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, View } from "react-native";
+import { ActivityIndicator, Image, Modal, PixelRatio, Pressable, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
@@ -16,6 +16,7 @@ interface DiagramLightboxProps {
   /** Natural (unscaled) diagram size in CSS px. */
   widthPx: number;
   heightPx: number;
+  formula?: boolean;
   onClose: () => void;
 }
 
@@ -24,10 +25,16 @@ export function DiagramLightbox({
   pngDataUrl,
   widthPx,
   heightPx,
+  formula,
   onClose,
 }: DiagramLightboxProps) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
+  const scale = boundedScale(widthPx, heightPx, PixelRatio.get(), formula ? 8 : xml && !pngDataUrl ? 3 : 1);
+  const width = widthPx * scale;
+  const height = heightPx * scale;
+  const inset = formula ? Math.min(width * 0.06, height * 0.3) : 0;
+  const surface = { width: width + 2 * inset, height: height + 2 * inset, padding: inset };
 
   const closeButtonStyle = useMemo(
     () => [
@@ -45,23 +52,23 @@ export function DiagramLightbox({
       <View style={styles.root}>
         <View style={styles.backdrop} />
         {xml || pngDataUrl ? (
-          <MermaidZoomView contentWidth={widthPx} contentHeight={heightPx}>
+          <MermaidZoomView contentWidth={surface.width} contentHeight={surface.height}>
             {/* Diagrams are rendered for the app theme with a transparent
                 background, so the card reproduces the inline preview's surface;
                 without it dark-on-transparent text vanishes into the backdrop. */}
             <View
               testID="diagram-lightbox-surface"
-              style={[styles.content, { width: widthPx, height: heightPx, backgroundColor: theme.colors.background }]}
+              style={[styles.content, surface, { backgroundColor: theme.colors.background }]}
             >
               {pngDataUrl ? (
                 <Image
                   testID="diagram-lightbox-image"
                   source={{ uri: pngDataUrl }}
-                  style={{ width: widthPx, height: heightPx }}
+                  style={{ width, height }}
                   resizeMode="contain"
                 />
               ) : (
-                <SvgXml xml={xml!} width={widthPx} height={heightPx} />
+                <SvgXml xml={xml!} width={width} height={height} />
               )}
             </View>
           </MermaidZoomView>

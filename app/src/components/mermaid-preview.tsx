@@ -1,22 +1,15 @@
 import React, { memo, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
-import { useUnistyles } from "react-native-unistyles";
-import { SvgXml } from "react-native-svg";
-import { Maximize2 } from "lucide-react-native";
 import { Fonts } from "@/constants/theme";
-import { fitScale } from "./math-svg";
+import { MarkdownFigure } from "./markdown-figure";
 import { getCachedMermaidSvg, type MermaidSvgEntry } from "./mermaid-svg-cache";
 import { renderMermaidSvg } from "./mermaid-svg-service";
-import { MermaidLightbox } from "./mermaid-lightbox";
 import { perfLog, perfNow } from "@/utils/perf-log";
 
 interface MermaidPreviewProps {
@@ -34,17 +27,10 @@ export const MermaidPreview = memo(function MermaidPreview({
   source,
   isDark,
 }: MermaidPreviewProps) {
-  const { theme } = useUnistyles();
   const themeName = isDark ? "dark" : "default";
-  const { width: windowWidth } = useWindowDimensions();
-  // Matches the markdown scroll content padding (see file-pane
-  // previewMarkdownScrollContent) minus the container border on each side.
-  const contentWidth = Math.max(0, windowWidth - 2 * theme.spacing[4] - 2);
-
   const [entry, setEntry] = useState<MermaidSvgEntry | null | undefined>(() =>
     getCachedMermaidSvg(themeName, source),
   );
-  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const cached = getCachedMermaidSvg(themeName, source);
@@ -87,40 +73,7 @@ export const MermaidPreview = memo(function MermaidPreview({
     );
   }
 
-  const scale = fitScale(entry.widthPx, contentWidth);
-  const displayWidth = entry.widthPx * scale;
-  const displayHeight = entry.heightPx * scale;
-  return (
-    <View style={styles.container}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Expand diagram"
-        onPress={() => setExpanded(true)}
-        style={styles.diagram}
-      >
-        {entry.pngDataUrl ? (
-          <Image
-            source={{ uri: entry.pngDataUrl }}
-            style={{ width: displayWidth, height: displayHeight }}
-            resizeMode="contain"
-          />
-        ) : entry.xml ? (
-          <SvgXml xml={entry.xml} width={displayWidth} height={displayHeight} />
-        ) : null}
-        <View style={[styles.expandBadge, { backgroundColor: theme.colors.surface2 }]} pointerEvents="none">
-          <Maximize2 size={12} color={theme.colors.foregroundMuted} />
-        </View>
-      </Pressable>
-      {expanded ? (
-        <MermaidLightbox
-          entry={entry}
-          source={source}
-          themeName={themeName}
-          onClose={() => setExpanded(false)}
-        />
-      ) : null}
-    </View>
-  );
+  return <MarkdownFigure entry={entry} source={source} testID="mermaid-preview" />;
 });
 
 const styles = StyleSheet.create({
@@ -135,21 +88,6 @@ const styles = StyleSheet.create({
     height: 240,
     alignItems: "center",
     justifyContent: "center",
-  },
-  diagram: {
-    alignItems: "center",
-    paddingVertical: 16,
-  },
-  expandBadge: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    opacity: 0.85,
   },
   errorScroll: {
     maxHeight: 200,

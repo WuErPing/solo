@@ -104,7 +104,8 @@ vi.mock("@/constants/platform", () => ({
   isDev: false,
 }));
 
-vi.mock("@/components/file-preview-scroll-view", () => ({
+vi.mock("@/components/file-preview-scroll-view", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./file-preview-scroll-view")>(),
   FilePreviewScrollView: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
@@ -170,6 +171,19 @@ describe("FilePane markdown preview", () => {
     expect(screen.getByText("# Guide")).toBeTruthy();
     const cached = queryClient.getQueryData(["workspaceFile", "server", "/repo", "docs/guide.md"]);
     expect(cached).toMatchObject({ file: { content } });
+    queryClient.clear();
+  });
+
+  it("does not mount the far end of a formula-heavy preview on first paint", async () => {
+    const content = Array.from({ length: 1000 }, (_, i) => "$$ x_{" + i + "} $$").join("\n\n");
+    exploreFileSystemMock.mockResolvedValueOnce({
+      file: { kind: "text", path: "math.md", content, size: content.length, modifiedAt: 1 },
+    });
+    const { queryClient } = renderFilePane("math.md");
+    await screen.findByTestId("markdown-refresh");
+    const body = screen.getByTestId("workspace-file-pane").textContent;
+    expect(body).toContain("x_{0}");
+    expect(body).not.toContain("x_{95}");
     queryClient.clear();
   });
 

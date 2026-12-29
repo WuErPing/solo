@@ -248,6 +248,7 @@ Tasks 保留旧日程与循环模板的原始 ID 和历史。下文 5.1 至 5.5 
 - **Settings Screen**：设置管理
   - Tmux Agents 设置区（`tmux-agents-section.tsx`）
   - Providers / Keyboard Shortcuts 设置区
+- **Markdown 公式与图形** 移动端优先加载可见区域。点击公式、工作区 SVG、Mermaid 或 PlantUML 图表可全屏查看，支持双指缩放、双击和拖动。长按公式可复制 LaTeX，超宽的块级公式可以横向滚动。无法渲染的公式会显示原文。[真机验收步骤](../verification/markdown-preview.md)
 - **Mermaid Preview**：Markdown 文件面板内嵌 Mermaid 图表实时渲染
 - **PlantUML Preview**：Markdown 文件面板内嵌 `plantuml` / `puml` 图表渲染，由本机 daemon 调用本地 PlantUML（CLI 或自建兼容服务）生成 SVG，源码不出本机；支持浅色/深色主题与全屏缩放查看
 - **SVG Preview**：SVG 文件预览，支持 Web 和移动端（WebView 渲染）

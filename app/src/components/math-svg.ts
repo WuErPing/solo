@@ -1,13 +1,6 @@
-// TeX → SVG rendering on the native side. MathJax v4 (tex-svg) runs purely in
-// JS via its lite DOM adaptor, and react-native-svg paints the resulting paths
-// as ordinary native views. Unlike the previous per-formula WebView, SVG needs
-// no async measuring and no separate surface, so formulas paint synchronously
-// with deterministic size — the source of the Android flicker is gone.
-//
-// @mathjax/src is required lazily on first use so app startup never parses it.
-/* eslint-disable @typescript-eslint/no-require-imports -- lazy requires keep @mathjax/src out of startup */
-import { perfLog, perfNow } from "@/utils/perf-log";
-
+// Bundled only into the offline preview renderer. Keep this module free of
+// React Native imports so MathJax never runs in the UI runtime.
+/* eslint-disable @typescript-eslint/no-require-imports -- initialize only on the first TeX job */
 export interface MathSvgData {
   /** Complete `<svg …>…</svg>` document ready for `SvgXml`. */
   xml: string;
@@ -63,25 +56,12 @@ function getMathJaxDoc(): MathJaxLite | null {
 }
 
 const SVG_NS = 'xmlns="http://www.w3.org/2000/svg"';
-const CACHE_LIMIT = 300;
-// LRU: hits re-insert at the tail; overflow evicts the oldest entry instead of
-// wiping the whole map (a 301-formula document used to clear everything).
-const cache = new Map<string, MathSvgData | null>();
-
-/** Shrink factor so a display formula never overflows its container. */
-export function fitScale(naturalWidthPx: number, containerWidthPx: number): number {
-  if (containerWidthPx <= 0 || naturalWidthPx <= containerWidthPx) {
-    return 1;
-  }
-  return containerWidthPx / naturalWidthPx;
-}
-
 function attr(tag: string, name: string): string | null {
   const match = tag.match(new RegExp(`${name}="([^"]*)"`));
   return match ? match[1] : null;
 }
 
-function parseSvgDocument(outer: string, color: string, pxPerEx: number): MathSvgData | null {
+function parseSvgDocument(outer: string, pxPerEx: number): MathSvgData | null {
   const start = outer.indexOf("<svg");
   if (start < 0) return null;
   // MathJax does not throw on malformed TeX — it renders an <merror> box
@@ -111,9 +91,8 @@ function parseSvgDocument(outer: string, color: string, pxPerEx: number): MathSv
   // attachment layout in RN leaves the box too high by exactly this amount.
   const verticalAlign = svgTag.match(/vertical-align:\s*(-?[\d.]+)ex/);
   const baselineShiftPx = verticalAlign ? -Number(verticalAlign[1]) * pxPerEx : 0;
-  // MathJax paints with currentColor; swap in the theme color so the glyphs
-  // match the surrounding markdown text in both light and dark themes.
-  const inner = outer.slice(tagEnd + 1, close).split("currentColor").join(color);
+  // currentColor is resolved at paint time. Geometry survives theme changes.
+  const inner = outer.slice(tagEnd + 1, close);
 
   return {
     xml: `<svg ${SVG_NS} viewBox="${vbX} ${vbY} ${vbW} ${vbH}">${inner}</svg>`,
@@ -124,40 +103,19 @@ function parseSvgDocument(outer: string, color: string, pxPerEx: number): MathSv
   };
 }
 
-/**
- * Render TeX to SVG data sized for React Native, or `null` when the input
- * cannot be typeset. Results are cached by (tex, display, color, scale).
- */
 export function texToMathSvg(
   tex: string,
   display: boolean,
-  color: string,
-  pxPerEx: number,
+  pxPerEx = display ? 9.8 : 8.5,
 ): MathSvgData | null {
-  const key = `${display ? "b" : "i"}|${pxPerEx}|${color}|${tex}`;
-  if (cache.has(key)) {
-    const hit = cache.get(key) ?? null;
-    cache.delete(key);
-    cache.set(key, hit);
-    return hit;
-  }
-
-  let result: MathSvgData | null = null;
+  if (tex.length > 8192) return null;
   const doc = getMathJaxDoc();
-  if (doc) {
-    try {
-      const convertStart = perfNow();
-      result = parseSvgDocument(doc.outerHTML(doc.convert(tex, { display })), color, pxPerEx);
-      perfLog("math.miss", { ms: +(perfNow() - convertStart).toFixed(2), cached: cache.size });
-    } catch {
-      result = null;
-    }
+  if (!doc) return null;
+  try {
+    const outer = doc.outerHTML(doc.convert(tex, { display }));
+    if (outer.length > 512 * 1024 || (outer.match(/<path\b/g)?.length ?? 0) > 400) return null;
+    return parseSvgDocument(outer, pxPerEx);
+  } catch {
+    return null;
   }
-  cache.set(key, result);
-  while (cache.size > CACHE_LIMIT) {
-    const oldest = cache.keys().next();
-    if (oldest.done) break;
-    cache.delete(oldest.value);
-  }
-  return result;
 }

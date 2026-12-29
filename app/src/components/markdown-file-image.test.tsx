@@ -198,6 +198,7 @@ describe("MarkdownFileImage", () => {
 
     const svg = await screen.findByTestId("svg-xml");
     expect(exploreFileSystemMock).toHaveBeenCalledWith("/repo", "docs/imgs/architecture.svg", "file");
+    expect(queryClient.getQueryData(["workspaceFile", "server", "/repo", "docs/imgs/architecture.svg"])).toBeUndefined();
     expect(svg.getAttribute("data-width")).not.toBe("0");
     expect(svg.textContent).toContain('font-family="PingFang SC"');
     expect(persistAttachmentMock).not.toHaveBeenCalled();

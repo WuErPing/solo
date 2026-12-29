@@ -16,6 +16,7 @@ const customWebPlatform = (process.env.SOLO_WEB_PLATFORM ?? "")
   .replace(/^\./, "")
   .toLowerCase();
 
+require("./scripts/preview-worker.cjs").preparePreviewWorker();
 const config = getDefaultConfig(projectRoot);
 const defaultResolveRequest = config.resolver.resolveRequest ?? resolve;
 const escapedAppSrcRoot = appSrcRoot

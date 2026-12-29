@@ -31,6 +31,9 @@ import { MarkdownFileImage, isWorkspaceImageReference } from "@/components/markd
 import { MarkdownFileLink } from "@/components/markdown-file-link";
 import { MermaidPreview } from "@/components/mermaid-preview";
 import { PlantUmlPreview } from "@/components/plantuml-preview";
+import { PreviewRenderProvider } from "./preview-render";
+import { PreviewBoundary } from "./preview-boundary";
+import { MarkdownList } from "./markdown-list";
 import { MathText } from "@/components/math-text";
 import { mathPlugin } from "@/components/markdown-math-plugin";
 import {
@@ -115,9 +118,6 @@ async function createFilePanePreview(file: ExplorerFile | null): Promise<{
   };
 }
 
-const INITIAL_MARKDOWN_BLOCKS = 24;
-const MARKDOWN_BLOCKS_PER_TICK = 24;
-
 interface MemoizedMarkdownBlockProps {
   text: string;
   rules: RenderRules;
@@ -138,11 +138,9 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
   );
 });
 
-interface MarkdownFilePreviewProps
-  extends FilePaneProps, Pick<
-    React.ComponentProps<typeof FilePreviewScrollView>,
-    "scrollRef" | "scrollbar" | "pagerEnabled" | "showsVerticalScrollIndicator"
-  > {
+interface MarkdownFilePreviewProps extends FilePaneProps {
+  pagerEnabled: boolean;
+  desktopScrollbar: boolean;
   content: string;
   onRefresh?: () => void;
 }
@@ -164,10 +162,8 @@ function MarkdownFilePreview({
   onNewAgent,
   onNewTmux,
   onRefresh,
-  scrollRef,
-  scrollbar,
   pagerEnabled,
-  showsVerticalScrollIndicator,
+  desktopScrollbar,
 }: MarkdownFilePreviewProps) {
   const content = useMemo(() => stripOkfFrontmatter(source), [source]);
   const { theme } = useUnistyles();
@@ -216,17 +212,20 @@ function MarkdownFilePreview({
         const language = sourceInfo?.trim().split(/\s+/)[0].toLowerCase();
         if (language === "mermaid") {
           return (
-            <MermaidPreview key={node.key} source={node.content} isDark={isDark} />
+            <PreviewBoundary key={node.key} source={node.content}>
+              <MermaidPreview source={node.content} isDark={isDark} />
+            </PreviewBoundary>
           );
         }
         if (language === "plantuml" || language === "puml") {
           return (
-            <PlantUmlPreview
-              key={node.key}
-              source={node.content}
-              isDark={isDark}
-              serverId={serverId}
-            />
+            <PreviewBoundary key={node.key} source={node.content}>
+              <PlantUmlPreview
+                source={node.content}
+                isDark={isDark}
+                serverId={serverId}
+              />
+            </PreviewBoundary>
           );
         }
         return selectMode
@@ -255,14 +254,15 @@ function MarkdownFilePreview({
         // a bogus URL. Hand those to the daemon-backed renderer instead.
         if (isWorkspaceImageReference(filePath, uri, workspaceRoot, allowedImageHandlers)) {
           return (
-            <MarkdownFileImage
-              key={node.key}
-              src={uri}
-              alt={alt}
-              serverId={serverId}
-              workspaceRoot={workspaceRoot}
-              filePath={filePath}
-            />
+            <PreviewBoundary key={node.key} source={uri}>
+              <MarkdownFileImage
+                src={uri}
+                alt={alt}
+                serverId={serverId}
+                workspaceRoot={workspaceRoot}
+                filePath={filePath}
+              />
+            </PreviewBoundary>
           );
         }
         if (!show && !defaultImageHandler) {
@@ -280,10 +280,14 @@ function MarkdownFilePreview({
         );
       },
       math_inline: (node: ASTNode) => (
-        <MathText key={node.key} tex={node.content} display={false} isDark={isDark} />
+        <PreviewBoundary key={node.key} source={node.content}>
+          <MathText tex={node.content} display={false} isDark={isDark} />
+        </PreviewBoundary>
       ),
       math_block: (node: ASTNode) => (
-        <MathText key={node.key} tex={node.content} display isDark={isDark} />
+        <PreviewBoundary key={node.key} source={node.content}>
+          <MathText tex={node.content} display isDark={isDark} />
+        </PreviewBoundary>
       ),
     }),
     [isDark, selectMode, serverId, workspaceRoot, filePath, onOpenFile, markdownStyles],
@@ -299,79 +303,24 @@ function MarkdownFilePreview({
     return blocks;
   }, [content]);
 
-  // Progressive mount: the first batch paints immediately; the rest append in
-  // event-loop slices so a large document never monopolizes the JS thread for
-  // one multi-second commit. Mermaid previews mount (and enqueue their SVG
-  // renders) only when their block mounts.
-  const [mountedCount, setMountedCount] = React.useState(INITIAL_MARKDOWN_BLOCKS);
-  const [prevContent, setPrevContent] = React.useState(content);
-  if (prevContent !== content) {
-    setPrevContent(content);
-    setMountedCount(INITIAL_MARKDOWN_BLOCKS);
-    setSelectMode(false);
-  }
-  React.useEffect(() => {
-    if (mountedCount >= markdownBlocks.length) {
-      return;
-    }
-    const timer = setTimeout(
-      () =>
-        setMountedCount((count) =>
-          Math.min(count + MARKDOWN_BLOCKS_PER_TICK, markdownBlocks.length),
-        ),
-      0,
-    );
-    return () => clearTimeout(timer);
-  }, [mountedCount, markdownBlocks.length]);
-
-  // The service WebView carries a multi-MB inline mermaid bundle — create it
-  // after the first batch commits, off the critical first-paint path.
-  const hasMermaid = useMemo(() => content.includes("```mermaid"), [content]);
-  const [serviceMounted, setServiceMounted] = React.useState(false);
-  React.useEffect(() => {
-    if (!hasMermaid) {
-      return;
-    }
-    const timer = setTimeout(() => setServiceMounted(true), 0);
-    return () => clearTimeout(timer);
-  }, [hasMermaid]);
-
-  // Dev-only commit marker: re-created when content changes so the effect
-  // below can report render→commit latency per document version.
-  const commitMark = useMemo(() => ({ content, at: perfNow() }), [content]);
-  React.useEffect(() => {
-    if (!commitMark.content) {
-      return;
-    }
-    perfLog("filepane.markdown.commit", {
-      bytes: commitMark.content.length,
-      blocks: markdownBlocks.length,
-      mounted: mountedCount,
-      mermaid: commitMark.content.split("```mermaid").length - 1,
-      ms: Math.round(perfNow() - commitMark.at),
-    });
-  }, [commitMark, markdownBlocks, mountedCount]);
+  const hasMermaid = useMemo(() => /(?:`{3,}|~{3,})[ \t]*mermaid\b/i.test(content), [content]);
+  const renderBlock = React.useCallback((text: string) => (
+    <PreviewBoundary source={text}>
+      <MemoizedMarkdownBlock text={text} rules={markdownRules} parser={markdownParser} style={markdownStyles} />
+    </PreviewBoundary>
+  ), [markdownRules, markdownParser, markdownStyles]);
 
   return (
     <View style={styles.markdownPreviewContainer}>
-      <FilePreviewScrollView
-        scrollRef={scrollRef}
-        scrollbar={scrollbar}
-        pagerEnabled={pagerEnabled}
-        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
-        contentContainerStyle={styles.previewMarkdownScrollContent}
-      >
-        {serviceMounted ? <MermaidSvgServiceHost /> : null}
-        {markdownBlocks.slice(0, mountedCount).map((block, index) => (
-          <MemoizedMarkdownBlock
-            key={`${index}:${block.slice(0, 32)}`}
-            text={block}
-            rules={markdownRules}
-            parser={markdownParser}
-            style={markdownStyles}
-          />
-        ))}
-      </FilePreviewScrollView>
+      <PreviewRenderProvider>
+        <MarkdownList
+          blocks={markdownBlocks}
+          renderBlock={renderBlock}
+          pagerEnabled={pagerEnabled}
+          desktopScrollbar={desktopScrollbar}
+        />
+        {hasMermaid ? <MermaidSvgServiceHost /> : null}
+      </PreviewRenderProvider>
       <MarkdownFileActions content={content} filePath={filePath} selectMode={selectMode}
         setSelectMode={setSelectMode} onNewAgent={onNewAgent} onNewTmux={onNewTmux} onRefresh={onRefresh} />
     </View>
@@ -453,10 +402,8 @@ function FilePreviewBody({
           onNewAgent={onNewAgent}
           onNewTmux={onNewTmux}
           onRefresh={onRefresh}
-          scrollRef={previewScrollRef}
-          scrollbar={scrollbar}
+          desktopScrollbar={showDesktopWebScrollbar}
           pagerEnabled={showPagerButtons}
-          showsVerticalScrollIndicator={!showDesktopWebScrollbar}
         />
       );
     }
@@ -663,9 +610,6 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
   },
   previewCodeScrollContent: {
-    padding: theme.spacing[4],
-  },
-  previewMarkdownScrollContent: {
     padding: theme.spacing[4],
   },
   markdownPreviewContainer: {

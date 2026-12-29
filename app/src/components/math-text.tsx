@@ -1,14 +1,16 @@
-import React, { useMemo } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { boundedScale } from "./preview-geometry";
+import React, { useMemo, useState } from "react";
+import { Alert, Platform, Pressable, ScrollView, Text, ToastAndroid, useWindowDimensions, View } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import { SvgXml } from "react-native-svg";
+import * as Clipboard from "expo-clipboard";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useSidebarAnimation } from "@/contexts/sidebar-animation-context";
+import { useExplorerSidebarAnimationOptional } from "@/contexts/explorer-sidebar-animation-context";
 import { Fonts } from "@/constants/theme";
-import { fitScale, texToMathSvg, type MathSvgData } from "./math-svg";
-
-// MathJax measures in ex units; for its fonts 1ex ≈ 0.53em. Body text is
-// ~16px, so inline math lands at ~8.5px/ex; display math gets a bit more air.
-const INLINE_PX_PER_EX = 8.5;
-const BLOCK_PX_PER_EX = 9.8;
+import { DiagramLightbox } from "./diagram-lightbox";
+import { useRenderedFigure } from "./preview-render";
+import { PreviewBoundary } from "./preview-boundary";
 
 interface MathTextProps {
   tex: string;
@@ -16,74 +18,93 @@ interface MathTextProps {
   isDark?: boolean;
 }
 
-function MathSvgView({
-  data,
-  scale = 1,
-  translateY = 0,
-}: {
-  data: MathSvgData;
-  scale?: number;
-  translateY?: number;
-}) {
+async function copyTex(tex: string) {
+  try {
+    const copied = await Clipboard.setStringAsync(tex);
+    if (copied) {
+      if (Platform.OS === "android" && Number(Platform.Version) < 33) {
+        ToastAndroid.show("LaTeX copied", ToastAndroid.SHORT);
+      }
+      return;
+    }
+  } catch {
+    // Show the TeX when the OS refuses clipboard access.
+  }
+  Alert.alert("Could not copy LaTeX", tex);
+}
+
+// Give horizontal drag priority over both workspace drawers only within a
+// wide equation. The parent list still handles vertical scrolling.
+function WideEquation({ children }: React.PropsWithChildren) {
+  const left = useSidebarAnimation().openGestureRef;
+  const right = useExplorerSidebarAnimationOptional()?.openGestureRef;
+  const scroll = useMemo(() => {
+    const gesture = Gesture.Native().blocksExternalGesture(left);
+    if (right) gesture.blocksExternalGesture(right);
+    return gesture;
+  }, [left, right]);
   return (
-    <SvgXml
-      xml={data.xml}
-      width={data.widthPx * scale}
-      height={data.heightPx * scale}
-      {...(translateY !== 0 ? { style: { transform: [{ translateY }] } } : null)}
-    />
+    <GestureDetector gesture={scroll}>
+      <ScrollView horizontal nestedScrollEnabled style={{ alignSelf: "stretch" }}>
+        {children}
+      </ScrollView>
+    </GestureDetector>
   );
 }
 
 export const MathText = React.memo(function MathText({ tex, display = false }: MathTextProps) {
   const { theme } = useUnistyles();
+  const { width, scale: density } = useWindowDimensions();
+  const [expanded, setExpanded] = useState(false);
+  const [available, setAvailable] = useState(0);
+  const task = useMemo(() => tex.length <= 8192 ? { kind: "math" as const, tex, display } : null, [tex, display]);
+  const data = useRenderedFigure(task);
   const color = theme.colors.foreground;
-  // SVG size is derived synchronously from the TeX source, so formulas paint
-  // in the same pass as the surrounding text — no measuring, no re-layout,
-  // no flicker (this replaces the previous WebView-based renderer).
-  const data = useMemo(
-    () => texToMathSvg(tex, display, color, display ? BLOCK_PX_PER_EX : INLINE_PX_PER_EX),
-    [tex, display, color],
+  const xml = useMemo(() => data?.xml?.replaceAll("currentColor", color), [data, color]);
+  const fallback = <Text selectable style={{ fontFamily: Fonts.mono }}>{tex}</Text>;
+
+  if (data === undefined) {
+    return display ? <View style={{ height: 62 }} /> : <Text style={{ color: theme.colors.foregroundMuted }}>…</Text>;
+  }
+  if (!data || !xml) return fallback;
+
+  const maxWidth = width - 2 * theme.spacing[4];
+  const scale = boundedScale(data.widthPx, data.heightPx, density,
+    display ? 1 : Math.min(1, Math.max(1, maxWidth) / data.widthPx));
+  const size = { width: data.widthPx * scale, height: data.heightPx * scale };
+  const formula = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={"Expand formula " + tex}
+      accessibilityHint="Long press to copy LaTeX"
+      onPress={() => setExpanded(true)}
+      onLongPress={() => void copyTex(tex)}
+      style={size}
+    >
+      <SvgXml
+        xml={xml}
+        {...size}
+        fallback={fallback}
+        onError={() => {}}
+        style={display ? undefined : { transform: [{ translateY: (data.baselineShiftPx ?? 0) * scale }] }}
+      />
+      {expanded ? (
+        <DiagramLightbox formula xml={xml} widthPx={data.widthPx} heightPx={data.heightPx}
+          onClose={() => setExpanded(false)} />
+      ) : null}
+    </Pressable>
   );
 
-  if (!data) {
-    return <Text style={styles.fallback}>{tex}</Text>;
-  }
-  if (!display) {
-    // Inline formula inside the paragraph's <Text>. On the new architecture
-    // any View child becomes an inline attachment, so the SVG flows with the
-    // text and wraps across lines like regular characters. baselineShiftPx
-    // drops the box so its baseline sits on the text baseline.
-    return (
-      <View style={{ width: data.widthPx, height: data.heightPx }}>
-        <MathSvgView data={data} translateY={data.baselineShiftPx} />
-      </View>
-    );
-  }
-  return <MathBlock data={data} />;
-});
-
-function MathBlock({ data }: { data: MathSvgData }) {
-  const { width: windowWidth } = useWindowDimensions();
-  const { theme } = useUnistyles();
-  // The markdown preview pads its scroll content with spacing[4] on both
-  // sides (see file-pane previewMarkdownScrollContent). onLayout proved
-  // unreliable here, so the available width is derived from the window.
-  const contentWidth = Math.max(0, windowWidth - 2 * theme.spacing[4]);
-  const scale = fitScale(data.widthPx, contentWidth);
   return (
-    <View style={styles.blockContainer}>
-      <MathSvgView data={data} scale={scale} />
-    </View>
+    <PreviewBoundary source={tex}>
+      {display ? (
+        <View style={{ marginVertical: 8, alignItems: "center" }}
+          onLayout={event => setAvailable(event.nativeEvent.layout.width)}>
+          {size.width > (available || maxWidth) ? (
+            <WideEquation>{formula}</WideEquation>
+          ) : formula}
+        </View>
+      ) : formula}
+    </PreviewBoundary>
   );
-}
-
-const styles = StyleSheet.create({
-  blockContainer: {
-    alignItems: "center",
-    marginVertical: 8,
-  },
-  fallback: {
-    fontFamily: Fonts.mono,
-  },
 });

@@ -1,16 +1,12 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   ActivityIndicator,
-  Pressable,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { SvgXml } from "react-native-svg";
+import { StyleSheet } from "react-native-unistyles";
 import FitImage from "react-native-fit-image";
-import { Maximize2 } from "lucide-react-native";
 import { Buffer } from "buffer";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
 import { resolveMarkdownFilePath } from "@/utils/markdown-file-path";
@@ -18,8 +14,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBase64 } from "@/attachments/service";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
-import { DiagramLightbox } from "./diagram-lightbox";
-import { fitScale } from "./math-svg";
+import { MarkdownFigure } from "./markdown-figure";
 import { parseSvgDocument, type SvgDocument } from "./svg-document";
 
 export { resolveMarkdownFilePath as resolveMarkdownImagePath };
@@ -60,50 +55,6 @@ function decodeSvgFile(file: ExplorerFile): string | null {
   return file.content;
 }
 
-interface SvgFigureProps {
-  svg: SvgDocument;
-  alt?: string;
-}
-
-function SvgFigure({ svg, alt }: SvgFigureProps) {
-  const { theme } = useUnistyles();
-  const { width: windowWidth } = useWindowDimensions();
-  const [expanded, setExpanded] = useState(false);
-  // Matches the markdown scroll content padding (see file-pane
-  // previewMarkdownScrollContent) minus the container border on each side.
-  const contentWidth = Math.max(0, windowWidth - 2 * theme.spacing[4] - 2);
-  const scale = fitScale(svg.widthPx, contentWidth);
-
-  return (
-    <View style={styles.figure} testID="markdown-file-image-svg">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={alt ? `Expand ${alt}` : "Expand image"}
-        onPress={() => setExpanded(true)}
-        style={styles.figureContent}
-      >
-        <SvgXml xml={svg.xml} width={svg.widthPx * scale} height={svg.heightPx * scale} />
-        <View
-          style={[
-            styles.expandBadge,
-            { backgroundColor: theme.colors.surface2, pointerEvents: "none" },
-          ]}
-        >
-          <Maximize2 size={12} color={theme.colors.foregroundMuted} />
-        </View>
-      </Pressable>
-      {expanded ? (
-        <DiagramLightbox
-          xml={svg.xml}
-          widthPx={svg.widthPx}
-          heightPx={svg.heightPx}
-          onClose={() => setExpanded(false)}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 interface MarkdownFileImageProps {
   src: string;
   alt?: string;
@@ -114,10 +65,8 @@ interface MarkdownFileImageProps {
 
 /**
  * Renders a markdown image whose `src` is a workspace-relative path (for
- * example `imgs/architecture.svg`). The bytes are fetched from the daemon with
- * the same query key the file pane uses, so a file already open in a preview is
- * served from cache. SVG documents are painted with react-native-svg; raster
- * images go through the attachment store like any other preview.
+ * example `imgs/architecture.svg`). Use a distinct cache key because the
+ * file pane stores a different payload for the same workspace path.
  */
 export function MarkdownFileImage({
   src,
@@ -133,7 +82,7 @@ export function MarkdownFileImage({
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
 
   const query = useQuery({
-    queryKey: ["workspaceFile", serverId, workspaceRoot, resolvedPath],
+    queryKey: ["markdownImage", serverId, workspaceRoot, resolvedPath],
     enabled: Boolean(client && resolvedPath),
     queryFn: async (): Promise<{
       svg: SvgDocument | null;
@@ -158,7 +107,7 @@ export function MarkdownFileImage({
         }
       }
 
-      if (file.kind === "image" && file.content) {
+      if (file.kind === "image" && file.mimeType !== SVG_MIME_TYPE && file.content) {
         const attachment = await persistAttachmentFromBase64({
           id: createPreviewAttachmentId({
             mimeType: file.mimeType ?? "image/png",
@@ -191,7 +140,10 @@ export function MarkdownFileImage({
 
   const svg = query.data?.svg ?? null;
   if (svg) {
-    return <SvgFigure svg={svg} alt={alt} />;
+    return (
+      <MarkdownFigure entry={svg} source={svg.xml} testID="markdown-file-image-svg"
+        label={alt ? "Expand " + alt : "Expand image"} />
+    );
   }
 
   if (attachmentUri) {
@@ -223,21 +175,6 @@ const styles = StyleSheet.create((theme) => ({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(128,128,128,0.2)",
-  },
-  figureContent: {
-    alignItems: "center",
-    paddingVertical: 16,
-  },
-  expandBadge: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    opacity: 0.85,
   },
   placeholder: {
     height: 120,

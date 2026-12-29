@@ -1,6 +1,7 @@
 import { useCallback, useState, type ReactNode, type RefObject } from "react";
 import {
   ScrollView as RNScrollView,
+  type FlatListInstance,
   type ScrollViewInstance,
   View,
   type LayoutChangeEvent,
@@ -46,6 +47,28 @@ export function FilePreviewScrollView({
   contentContainerStyle,
   children,
 }: FilePreviewScrollViewProps) {
+  const { events, overlay } = usePreviewScroll(scrollRef, scrollbar, pagerEnabled);
+  return (
+    <View style={styles.container}>
+      <RNScrollView
+        {...events}
+        ref={scrollRef}
+        style={styles.content}
+        contentContainerStyle={contentContainerStyle}
+        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+      >
+        {children}
+      </RNScrollView>
+      {overlay}
+    </View>
+  );
+}
+
+export function usePreviewScroll(
+  scrollRef: RefObject<ScrollViewInstance | FlatListInstance | null>,
+  scrollbar: PreviewScrollbar,
+  pagerEnabled: boolean,
+) {
   const [pagerMetrics, setPagerMetrics] = useState<FilePreviewPagerMetrics>(EMPTY_PAGER_METRICS);
 
   const handleScroll = useCallback(
@@ -99,39 +122,33 @@ export function FilePreviewScrollView({
 
   const pagerState = getFilePreviewPagerState(pagerMetrics);
 
-  const handlePageUp = useCallback(() => {
-    scrollRef.current?.scrollTo({ y: pagerState.pageUpOffset, animated: true });
-  }, [pagerState.pageUpOffset, scrollRef]);
-
-  const handlePageDown = useCallback(() => {
-    scrollRef.current?.scrollTo({ y: pagerState.pageDownOffset, animated: true });
-  }, [pagerState.pageDownOffset, scrollRef]);
-
-  return (
-    <View style={styles.container}>
-      <RNScrollView
-        ref={scrollRef}
-        style={styles.content}
-        contentContainerStyle={contentContainerStyle}
-        onLayout={handleLayout}
-        onScroll={handleScroll}
-        onContentSizeChange={handleContentSizeChange}
-        scrollEventThrottle={16}
-        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
-      >
-        {children}
-      </RNScrollView>
+  function scrollTo(offset: number) {
+    const view = scrollRef.current;
+    if (view && "scrollToOffset" in view) view.scrollToOffset({ offset, animated: true });
+    else view?.scrollTo({ y: offset, animated: true });
+  }
+  const overlay = (
+    <>
       {scrollbar.overlay}
       {pagerEnabled ? (
         <FilePreviewPagerOverlay
           canPageUp={pagerState.canPageUp}
           canPageDown={pagerState.canPageDown}
-          onPageUp={handlePageUp}
-          onPageDown={handlePageDown}
+          onPageUp={() => scrollTo(pagerState.pageUpOffset)}
+          onPageDown={() => scrollTo(pagerState.pageDownOffset)}
         />
       ) : null}
-    </View>
+    </>
   );
+  return {
+    events: {
+      onLayout: handleLayout,
+      onScroll: handleScroll,
+      onContentSizeChange: handleContentSizeChange,
+      scrollEventThrottle: 16,
+    },
+    overlay,
+  };
 }
 
 const styles = StyleSheet.create(() => ({

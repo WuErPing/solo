@@ -48,3 +48,6 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Offline math and SVG service generated when Metro starts
+/.generated/

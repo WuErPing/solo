@@ -1,0 +1,44 @@
+diff --git a/node_modules/@mathjax/src/cjs/util/context.js b/node_modules/@mathjax/src/cjs/util/context.js
+index 26f1f25..ec53cfc 100644
+--- a/node_modules/@mathjax/src/cjs/util/context.js
++++ b/node_modules/@mathjax/src/cjs/util/context.js
+@@ -36,7 +36,7 @@ exports.context = {
+     os: (function () {
+         var e_1, _a;
+         if (exports.hasWindow && window.navigator) {
+-            var app = window.navigator.appVersion;
++            var app = window.navigator.appVersion || '';
+             var osNames = [
+                 ['Win', 'Windows'],
+                 ['Mac', 'MacOS'],
+@@ -58,7 +58,7 @@ exports.context = {
+                 }
+                 finally { if (e_1) throw e_1.error; }
+             }
+-            if (window.navigator.userAgent.includes('Android')) {
++            if ((window.navigator.userAgent || '').includes('Android')) {
+                 return 'Unix';
+             }
+         }
+diff --git a/node_modules/@mathjax/src/mjs/util/context.js b/node_modules/@mathjax/src/mjs/util/context.js
+index 969bdee..1ad697a 100644
+--- a/node_modules/@mathjax/src/mjs/util/context.js
++++ b/node_modules/@mathjax/src/mjs/util/context.js
+@@ -5,7 +5,7 @@ export const context = {
+     document: hasWindow ? window.document : null,
+     os: (() => {
+         if (hasWindow && window.navigator) {
+-            const app = window.navigator.appVersion;
++            const app = window.navigator.appVersion || '';
+             const osNames = [
+                 ['Win', 'Windows'],
+                 ['Mac', 'MacOS'],
+@@ -17,7 +17,7 @@ export const context = {
+                     return os;
+                 }
+             }
+-            if (window.navigator.userAgent.includes('Android')) {
++            if ((window.navigator.userAgent || '').includes('Android')) {
+                 return 'Unix';
+             }
+         }

@@ -11,12 +11,14 @@ export function chunkMarkdownBlocks(blocks: string[], maxChunkChars = 1200): str
   const chunks: string[] = [];
   let pending: string[] = [];
   let pendingChars = 0;
+  let pendingFigures = 0;
 
   const flush = () => {
     if (pending.length > 0) {
       chunks.push(pending.join("\n\n"));
       pending = [];
       pendingChars = 0;
+      pendingFigures = 0;
     }
   };
 
@@ -26,11 +28,15 @@ export function chunkMarkdownBlocks(blocks: string[], maxChunkChars = 1200): str
       chunks.push(block);
       continue;
     }
-    if (pendingChars > 0 && pendingChars + block.length > maxChunkChars) {
+    // Keep each paragraph intact, but limit expensive figures per list cell.
+    const dollars = block.match(/\$+/g)?.length ?? 0;
+    const figures = Math.ceil(dollars / 2) + (block.match(/!\[/g)?.length ?? 0);
+    if (pendingChars > 0 && (pendingChars + block.length > maxChunkChars || pendingFigures + figures > 4)) {
       flush();
     }
     pending.push(block);
     pendingChars += block.length;
+    pendingFigures += figures;
   }
   flush();
   return chunks;

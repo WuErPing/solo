@@ -40,10 +40,13 @@
 **Notable Components**:
 - `schedule-create-modal.tsx` / `schedule-edit-modal.tsx` — Schedule creation/editing modals
 - `schedule-assistant/` — Schedule Assistant chat panel (message list, proposal card, composer) with `use-schedule-assist` / `use-assistant-thread` / `use-proposal-confirm` hooks
+- `markdown-list.tsx` — virtualized Markdown cells. Chunking preserves fences and multiline display equations, and counts figures as well as characters.
+- `preview-render.tsx` / `preview-render-host.tsx` — each native Markdown preview starts one offline renderer on the first cache miss. Metro bundles `preview-worker.ts` using `app/scripts/preview-worker.cjs`. MathJax returns theme-independent SVG paths. The browser image decoder rasterizes complex SVGs without inserting them into the DOM. Web previews use KaTeX and browser image URLs.
+- `preview-render-queue.ts` — deduplicates pending work and removes unmounted subscribers. A worker loss fails the active job and allows one restart for waiting jobs. The shared result cache retains at most 300 entries and 4 Mi characters of keys and payloads.
 - `svg-preview.tsx` / `svg-preview.web.tsx` — SVG file preview (WebView for mobile, native for web)
 - `mermaid-preview.tsx` / `mermaid-preview.web.tsx` — Mermaid diagram rendering
 - `plantuml-preview.tsx` / `plantuml-render.ts` / `plantuml-svg.ts` — PlantUML fence rendering via the daemon, SVG normalization, RPC dedupe + per-host LRU cache
-- `diagram-lightbox.tsx` — Fullscreen pinch/pan/double-tap viewer shared by diagram previews
+- `diagram-lightbox.tsx` — fullscreen pinch, pan and double-tap viewer for SVG, Mermaid, PlantUML and native formulas. Drawing surfaces are limited to 3 million physical pixels and 3072 pixels per side before zoom.
 - `ansi-text-renderer.tsx` / `ansi-text-line.tsx` — ANSI escape sequence rendering
 - `error-boundary.tsx` — React error boundary
 
