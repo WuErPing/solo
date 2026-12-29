@@ -3,6 +3,7 @@ import { memo, useState } from "react";
 import { router, type Href } from "expo-router";
 import {
   ArrowRight,
+  Bot,
   Calendar,
   ChevronRight,
   FolderOpen,
@@ -247,6 +248,20 @@ export function HomeScreen() {
               href="/tasks"
             />
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Agent Center"
+            testID="home-agent-center"
+            onPress={() => openFromHome("/agent-center")}
+            style={({ pressed }) => [styles.resume, pressed && styles.pressed]}
+          >
+            <Bot size={22} color={theme.colors.accentBright} />
+            <View style={styles.details}>
+              <Text style={styles.name}>Agent Center</Text>
+              <Text style={styles.muted}>Sessions, terminals and provider status</Text>
+            </View>
+            <ChevronRight size={17} color={theme.colors.foregroundMuted} />
+          </Pressable>
           <Text accessibilityRole="header" style={styles.heading}>
             Hosts
           </Text>

@@ -387,6 +387,7 @@ func (d *Daemon) Start() error {
 	runner.ctx = execCtx
 	runner.runTurn = d.agentMgr.RunScheduledTurn
 	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
+	d.ws.center.start(execCtx, d.scheduleStore.Projects())
 	d.loopEngine.Start(execCtx)
 	d.scheduleExecutor.StartStandby(execCtx, d.ideaQuotas)
 	d.startTaskMonitor(execCtx)
@@ -544,6 +545,7 @@ func handleStatus(cfg *config.Config) http.HandlerFunc {
 
 // WSServer manages WebSocket connections.
 type WSServer struct {
+	center          *agentCenter
 	cfg             *config.Config
 	logger          *slog.Logger
 	sessions        map[string]*Session
@@ -592,6 +594,7 @@ func (s *WSServer) SetExitRequester(fn func(code int, reason string)) {
 // Deprecated: use NewWSServerWithConfig
 func NewWSServer(cfg *config.Config, logger *slog.Logger, agentMgr *agent.AgentManager, timelineStore *agent.InMemoryTimelineStore, registry *agent.ProviderRegistry, workspaceStore *WorkspaceStore, terminalMgr *terminal.TerminalManager, projectReg *workspace.ProjectRegistry, workspaceReg *workspace.WorkspaceRegistry, gitSvc workspace.WorkspaceGitService, scriptMgr *workspace.ScriptManager, scriptProxy *workspace.ScriptProxy, pushTokenStore push.TokenStore, pusher push.Pusher, activityTracker ActivityTracker, memoryBridge MemoryBridge, scheduleStore *schedule.Store, loopStore *loop.Store) *WSServer {
 	ws := &WSServer{
+		center:          newAgentCenter(agentMgr, registry, cfg),
 		cfg:             cfg,
 		logger:          logger,
 		sessions:        make(map[string]*Session),
@@ -855,6 +858,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 				IdeaAgentSessions: s.scheduleStore != nil,
 				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				TaskScheduler:     s.scheduleStore != nil,
+				AgentCenter:       s.center != nil,
 				TaskControl:       s.scheduleStore != nil,
 				TaskRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				Voice: &protocol.VoiceCapabilities{
@@ -928,6 +932,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 	sess.SetActivityTracker(s.activityTracker)
 	sess.SetMemoryBridge(s.memoryBridge)
 	sess.SetExitRequester(s.requestExit)
+	sess.center = s.center
 	sess.startTmuxWatcher = s.tmuxWatcher.StartOnce
 
 	// Set callback so the session can remove itself from the map when grace expires.

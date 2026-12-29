@@ -112,6 +112,7 @@ type processManager interface {
 // --- Claude Session ---
 
 type claudeSession struct {
+	base.ProcessIdentity
 	mu sync.Mutex
 
 	base        *base.BaseSession
@@ -322,6 +323,7 @@ func (s *claudeSession) startProcessLocked(ctx context.Context, prompt string) e
 	s.stdoutPipe = stdout
 	s.stderrPipe = stderr
 	s.cmd = cmd
+	s.TrackProcess(cmd)
 
 	go s.process.DrainStderr(stderr)
 

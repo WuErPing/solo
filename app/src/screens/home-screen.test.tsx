@@ -76,7 +76,7 @@ vi.mock("react-native", () => {
 });
 vi.mock("lucide-react-native", () =>
   Object.fromEntries(
-    "ArrowRight Calendar ChevronRight FolderOpen Gauge History Inbox Lightbulb Monitor Repeat Settings Terminal"
+    "ArrowRight Bot Calendar ChevronRight FolderOpen Gauge History Inbox Lightbulb Monitor Repeat Settings Terminal"
       .split(" ")
       .map((key) => [key, () => null]),
   ),
@@ -106,6 +106,7 @@ it("links to the saved workspace and cross-host task list", () => {
   expect(state.navigate).toHaveBeenCalledWith("/h/alpha/workspace/src");
   for (const [name, path] of [
     ["Inbox", "/dashboard"],
+    ["Agent Center", "/agent-center"],
     ["Usage", "/usage"],
     ["Ideas", "/ideas"],
     ["Tasks", "/tasks"],
@@ -114,7 +115,7 @@ it("links to the saved workspace and cross-host task list", () => {
     fireEvent.click(screen.getByRole("button", { name }));
     expect(state.navigate).toHaveBeenLastCalledWith(path);
   }
-  expect(state.closeDrawer).toHaveBeenCalledTimes(6);
+  expect(state.closeDrawer).toHaveBeenCalledTimes(7);
 });
 
 it("keeps brief outages quiet and only offers retry after confirmation", () => {

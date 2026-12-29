@@ -26,16 +26,19 @@ func runProviderLs(cmd *cobra.Command, _ []string) error {
 	}
 	defer closeDaemonClient(c)
 
-	ps := c.ProvidersSnapshot()
-	if ps == nil || len(ps.Entries) == 0 {
-		_, _ = fmt.Fprintln(cmdStdout, "No providers available")
-		return nil
+	ps, err := c.WaitProvidersSnapshot(ctx)
+	if err != nil {
+		return err
 	}
 
 	opts := getOutputOpts(flagFormat, flagJSON, flagQuiet, flagNoHeaders, flagNoColor)
 
 	if opts.Format == output.FormatJSON || opts.Format == output.FormatYAML {
 		return output.Render(cmdStdout, output.SingleResult(ps.Entries, nil), opts)
+	}
+
+	if len(ps.Entries) == 0 && opts.Format == output.FormatTable {
+		return errFprintln(cmdStdout, "No providers available")
 	}
 
 	// Table output
@@ -52,7 +55,7 @@ func runProviderLs(cmd *cobra.Command, _ []string) error {
 						return "green"
 					case "error", "unavailable":
 						return "red"
-					case "loading":
+					case "loading", "disabled":
 						return "yellow"
 					}
 					return ""
@@ -64,9 +67,13 @@ func runProviderLs(cmd *cobra.Command, _ []string) error {
 
 	var items []interface{}
 	for _, entry := range ps.Entries {
+		status := entry.Status
+		if !entry.Enabled {
+			status = "disabled"
+		}
 		items = append(items, providerEntry{
 			Provider:   entry.Provider,
-			Status:     string(entry.Status),
+			Status:     status,
 			Label:      entry.Label,
 			ModelCount: len(entry.Models),
 		})

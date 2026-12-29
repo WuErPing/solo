@@ -199,6 +199,7 @@ Tasks 保留旧日程与循环模板的原始 ID 和历史。下文 5.1 至 5.5 
 ### 7. App 客户端功能
 
 #### 7.1 核心界面
+- [Agent Center](agent-center.md)。从首页查看各主机提供商和会话的状态，按能力打开原会话、进入 tmux、查看独立进程或确认恢复历史。
 - **Inbox**。可切换当前主机、其他主机或 **All hosts**。按 Needs input、Failed、Running、New reply、Idle 分组，组内最近活动在前。紧凑布局下，主机页面底栏可切换 Projects、Inbox、Recent、Tmux。侧边栏支持固定 Tmux。
 - **Tmux Dashboard**：自动检测 tmux 会话中的 AI 代理，提供交互式控制
   - 三层代理检测（命令名 / 窗格标题 Unicode 归一化 / 子进程检查）

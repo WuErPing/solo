@@ -801,6 +801,14 @@ func awaitTurn(ctx context.Context, completion <-chan turnResult) (string, error
 	}
 }
 
+type reservationKey struct{}
+
+// WithTaskReservation carries the executor's existing capacity reservation
+// through an ordinary interactive send, including any provider crash recovery.
+func WithTaskReservation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reservationKey{}, true)
+}
+
 // startTurn marks the agent running and executes one turn in the background.
 // isCrashRecovery indicates an automatic retry after a provider crash; such
 // turns inherit the exhausted retry budget so at most one retry happens.
@@ -813,7 +821,7 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 	if err := agent.waitForPreviousTurn(ctx); err != nil {
 		return err
 	}
-	seq, ok := agent.tryStartTurn(isCrashRecovery)
+	seq, ok := agent.tryStartTurn(isCrashRecovery, completion != nil || ctx.Value(reservationKey{}) == true)
 	if !ok {
 		return fmt.Errorf("agent %s is already running", agent.ID)
 	}
@@ -1738,3 +1746,8 @@ func storedToRuntimeInfo(s *StoredRuntimeInfo) *protocol.AgentRuntimeInfo {
 
 // timeNowUTC returns the current UTC time (extracted for testability).
 var timeNowUTC = func() time.Time { return time.Now().UTC() }
+
+// HasRecentProgress includes acknowledged provider background work.
+func (m *AgentManager) HasRecentProgress(id string) bool {
+	return m.stallMonitor.HasRecentProgress(id)
+}

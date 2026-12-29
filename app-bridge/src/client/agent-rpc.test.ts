@@ -473,3 +473,19 @@ describe("AgentRpc — ping", () => {
     await cleanup();
   });
 });
+
+describe("Agent Center", () => {
+  it.each([{ action: "list" }, { action: "terminal", id: "local-1" }, { action: "resume", id: "local-1" }] as const)("correlates $action snapshots", async (command) => {
+    const { client, transport, cleanup } = createConnectedClient();
+    const result = client.agents.center(command);
+    const sent = findSentMessage(transport, "agent_center_request");
+    expect(sent?.parsed.message).toMatchObject(command);
+    const requestId = getRequestId(sent);
+    const entries = [{ id: "local-1", provider: "pi", pid: 9, access: "observe", status: "running", source: "process" }];
+    simulateServerResponse(transport, {
+      type: "agent_center_response", payload: { requestId, entries, agentId: "a" },
+    });
+    expect(await result).toEqual({ requestId, entries, agentId: "a" });
+    await cleanup();
+  });
+});

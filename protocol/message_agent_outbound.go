@@ -21,6 +21,7 @@ type ServerInfoPayload struct {
 }
 
 type ServerCapabilities struct {
+	AgentCenter bool `json:"agentCenter,omitempty"`
 	TaskControl bool `json:"taskControl,omitempty"`
 
 	TaskScheduler        bool               `json:"taskScheduler,omitempty"`
@@ -442,7 +443,7 @@ func (m *FetchAgentHistoryResponse) MsgType() string { return "fetch_agent_histo
 type ProviderSnapshotEntry struct {
 	Provider      string                 `json:"provider"`
 	Status        string                 `json:"status"`
-	Enabled       bool                   `json:"enabled,omitempty"`
+	Enabled       bool                   `json:"enabled"`
 	Error         string                 `json:"error,omitempty"`
 	Models        []AgentModelDefinition `json:"models,omitempty"`
 	Modes         []AgentMode            `json:"modes,omitempty"`

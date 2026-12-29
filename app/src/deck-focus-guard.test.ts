@@ -36,6 +36,8 @@ const ALLOWED_FILES = new Set([
   "app/pair-scan.tsx",
   "app/tmux-pane.tsx",
   "app/tmux-pane-xterm.tsx",
+  // Only mounted by the top-level /agent-center stack route.
+  "screens/agent-center/use-agent-center.ts",
   "screens/ideas/ideas-screen.tsx",
   "screens/loop-detail-screen.tsx",
   "screens/loop-instance-detail-screen.tsx",

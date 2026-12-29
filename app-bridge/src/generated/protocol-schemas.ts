@@ -12,6 +12,49 @@ export const AgentCapabilityFlagsSchema = z.object({
 });
 export type AgentCapabilityFlags = z.infer<typeof AgentCapabilityFlagsSchema>;
 
+export const AgentCenterRequestSchema = z.object({
+  type: z.string(),
+  requestId: z.string(),
+  action: z.string(),
+  id: z.string().optional(),
+});
+export type AgentCenterRequest = z.infer<typeof AgentCenterRequestSchema>;
+
+export const AgentInstanceSchema = z.object({
+  id: z.string(),
+  provider: z.string(),
+  source: z.string(),
+  access: z.string(),
+  status: z.string(),
+  detail: z.string().optional(),
+  pid: z.number().optional(),
+  startedAt: z.string().optional(),
+  cwd: z.string().optional(),
+  model: z.string().optional(),
+  nativeId: z.string().optional(),
+  agentId: z.string().optional(),
+  paneId: z.string().optional(),
+  panePid: z.number().optional(),
+  sessionName: z.string().optional(),
+  title: z.string().optional(),
+});
+export type AgentInstance = z.infer<typeof AgentInstanceSchema>;
+
+export const AgentCenterResponsePayloadSchema = z.object({
+  requestId: z.string(),
+  entries: z.array(AgentInstanceSchema),
+  agentId: z.string().optional(),
+  warning: z.string().optional(),
+  error: z.string().optional(),
+});
+export type AgentCenterResponsePayload = z.infer<typeof AgentCenterResponsePayloadSchema>;
+
+export const AgentCenterResponseSchema = z.object({
+  type: z.string(),
+  payload: AgentCenterResponsePayloadSchema,
+});
+export type AgentCenterResponse = z.infer<typeof AgentCenterResponseSchema>;
+
 export const AgentModeSchema = z.object({
   id: z.string(),
   label: z.string(),

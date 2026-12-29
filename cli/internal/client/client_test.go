@@ -362,3 +362,36 @@ func TestRequest_DefaultTimeoutApplies(t *testing.T) {
 		t.Fatalf("Request took %v, expected ~200ms default timeout", elapsed)
 	}
 }
+
+func TestHelloRespectsContextDeadline(t *testing.T) {
+	mock := clienttest.NewMockDaemon()
+	mock.HelloFrames = []protocol.WSOutboundMessage{protocol.NewPongMessage()}
+	srv := httptest.NewServer(mock)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if c, err := NewDaemonClient(ctx, srv.Listener.Addr().String(), "missing-hello"); err == nil {
+		c.Close()
+		t.Fatal("accepted server without server_info")
+	} else if ctx.Err() != context.DeadlineExceeded {
+		t.Fatal(err)
+	}
+}
+
+func TestDisconnectWhileWaitingForProviders(t *testing.T) {
+	mock := clienttest.NewMockDaemon()
+	mock.ProvidersSnapshot = nil
+	srv := httptest.NewServer(mock)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c, err := NewDaemonClient(ctx, srv.Listener.Addr().String(), "old-daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	mock.CloseConnections()
+	if ps, err := c.WaitProvidersSnapshot(ctx); ps != nil || err == nil || !strings.Contains(err.Error(), "connection closed") {
+		t.Fatalf("unexpected snapshot after disconnect: %+v (%v)", ps, err)
+	}
+}

@@ -168,6 +168,7 @@ Roadmap, feature inventory, and per-feature PRD/specs.
 | Document | Type | Summary |
 |----------|------|---------|
 | [2026 Roadmap](product/roadmap-2026.md) | Roadmap | v3.0 Task-delivery edition: Product/Task domain model, Delivery Loop, three pillars, quarterly plan, KPIs, risks |
+| [Agent Center](product/agent-center.md) | Guide | Cross-host discovery, session access, status signals and scheduling |
 | [Ideas and Tasks](product/ideas.md) | Guide | Cross-host automation, execution windows, quotas, verification and recovery |
 | [Features](product/features.md) | Reference | Web and Android workflows, Inbox, Markdown, automation and UI components |
 | [Task scheduler](product/task-scheduler.md) | Guide | Host controls, budgets, automatic routing and workflows |

@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
+	"github.com/WuErPing/solo/cli/internal/client"
 	"github.com/WuErPing/solo/cli/internal/output"
+	"github.com/WuErPing/solo/protocol"
 )
 
 var daemonStatusCmd = &cobra.Command{
@@ -32,15 +36,39 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 	defer closeDaemonClient(c)
 
 	si := c.ServerInfo()
-	ps := c.ProvidersSnapshot()
+	ps, err := c.WaitProvidersSnapshot(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintln(cmdStderr, "warning:", err)
+	}
+
+	ready, disabled := 0, 0
+	if ps != nil {
+		for _, entry := range ps.Entries {
+			if !entry.Enabled {
+				disabled++
+			} else if entry.Status == protocol.ProviderReady {
+				ready++
+			}
+		}
+	}
+	var agents *int
+	count, err := fetchAgentCount(ctx, c)
+	if err != nil {
+		_, _ = fmt.Fprintln(cmdStderr, "warning: unable to count agents:", err)
+	} else {
+		agents = &count
+	}
 
 	opts := getOutputOpts(flagFormat, flagJSON, flagQuiet, flagNoHeaders, flagNoColor)
 
 	if opts.Format == output.FormatJSON || opts.Format == output.FormatYAML {
 		result := map[string]interface{}{
-			"status":    "running",
-			"serverId":  "",
-			"providers": 0,
+			"status":            "running",
+			"serverId":          "",
+			"providers":         nil,
+			"providersReady":    nil,
+			"providersDisabled": nil,
+			"agents":            agents,
 		}
 		if si != nil {
 			result["serverId"] = si.ServerID
@@ -50,6 +78,8 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 		}
 		if ps != nil {
 			result["providers"] = len(ps.Entries)
+			result["providersReady"] = ready
+			result["providersDisabled"] = disabled
 		}
 		return output.Render(cmdStdout, output.SingleResult(result, nil), opts)
 	}
@@ -63,43 +93,49 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	if ps != nil {
-		ready := 0
-		for _, e := range ps.Entries {
-			if e.Status == "ready" {
-				ready++
-			}
-		}
-		_, _ = fmt.Fprintf(cmdStdout, "  Providers: %d (%d ready)\n", len(ps.Entries), ready)
+		_, _ = fmt.Fprintf(cmdStdout, "  Providers: %d (%d ready, %d disabled)\n", len(ps.Entries), ready, disabled)
 	}
-
-	// Fetch agent count
-	fetchReq := map[string]interface{}{
-		"type": "fetch_agents_request",
-	}
-	reqData, _ := json.Marshal(fetchReq)
-	var req struct {
-		Type      string `json:"type"`
-		RequestID string `json:"requestId"`
-	}
-	_ = json.Unmarshal(reqData, &req)
-
-	// Use client to count agents
-	fetchResp, err := c.Request(ctx, &agentCountRequest{})
-	if err == nil {
-		payload, _ := json.Marshal(fetchResp.Message)
-		var fr struct {
-			Payload struct {
-				Entries []interface{} `json:"entries"`
-			} `json:"payload"`
-		}
-		_ = json.Unmarshal(payload, &fr)
-		_, _ = fmt.Fprintf(cmdStdout, "  Agents:    %d\n", len(fr.Payload.Entries))
+	if agents != nil {
+		_, _ = fmt.Fprintf(cmdStdout, "  Agents:    %d\n", *agents)
 	}
 
 	return nil
 }
 
-// agentCountRequest is a minimal request just to get agent count
-type agentCountRequest struct{}
-
-func (a *agentCountRequest) MsgType() string { return "fetch_agents_request" }
+// Each page needs a typed request so the client can send its request ID.
+// Never publish a partial count if a daemon returns an invalid cursor.
+func fetchAgentCount(ctx context.Context, c *client.DaemonClient) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, client.DefaultRequestTimeout)
+	defer cancel()
+	seen := map[string]bool{}
+	page := &protocol.FetchPage{Limit: 100}
+	total := 0
+	for {
+		req := &protocol.FetchAgentsRequest{Type: "fetch_agents_request", Scope: new("active"), Page: page}
+		resp, err := c.Request(ctx, req)
+		if err != nil {
+			return 0, err
+		}
+		data, err := json.Marshal(resp.Message)
+		if err != nil {
+			return 0, err
+		}
+		var result protocol.FetchAgentsResponse
+		if err := json.Unmarshal(data, &result); err != nil {
+			return 0, err
+		}
+		if result.Type != result.MsgType() || result.Payload.Entries == nil {
+			return 0, errors.New("invalid agent directory response")
+		}
+		total += len(result.Payload.Entries)
+		info := result.Payload.PageInfo
+		if !info.HasMore {
+			return total, nil
+		}
+		if info.NextCursor == nil || *info.NextCursor == "" || seen[*info.NextCursor] {
+			return 0, errors.New("invalid agent directory cursor")
+		}
+		seen[*info.NextCursor] = true
+		page.Cursor = info.NextCursor
+	}
+}

@@ -223,6 +223,7 @@ func kimiModes() []protocol.AgentMode {
 // --- Kimi Session ---
 
 type kimiSession struct {
+	base.ProcessIdentity
 	mu sync.Mutex
 
 	base        *base.BaseSession
@@ -438,6 +439,7 @@ func (s *kimiSession) startProcessLocked(ctx context.Context, prompt string) err
 	s.stderrPipe = stderr
 	s.stdinPipe = stdin
 	s.cmd = cmd
+	s.TrackProcess(cmd)
 
 	go s.process.DrainStderr(stderr)
 

@@ -1,3 +1,4 @@
+import { AgentCenterRequestSchema, AgentCenterResponseSchema } from "../server/agent/center.js";
 // ============================================================================
 // messages.ts — Barrel re-export + session/WS union assembly + helpers
 //
@@ -354,6 +355,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ListProviderModesRequestMessageSchema,
   ListProviderFeaturesRequestMessageSchema,
   ListAvailableProvidersRequestMessageSchema,
+  AgentCenterRequestSchema,
   GetProvidersSnapshotRequestMessageSchema,
   RefreshProvidersSnapshotRequestMessageSchema,
   ProviderDiagnosticRequestMessageSchema,
@@ -557,6 +559,7 @@ export type SessionOutboundMessage =
   | z.infer<typeof ListProviderModesResponseMessageSchema>
   | z.infer<typeof ListProviderFeaturesResponseMessageSchema>
   | z.infer<typeof ListAvailableProvidersResponseSchema>
+  | z.infer<typeof AgentCenterResponseSchema>
   | z.infer<typeof GetProvidersSnapshotResponseMessageSchema>
   | z.infer<typeof ProvidersSnapshotUpdateMessageSchema>
   | z.infer<typeof RefreshProvidersSnapshotResponseMessageSchema>
@@ -690,6 +693,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ListProviderModesResponseMessageSchema,
   ListProviderFeaturesResponseMessageSchema,
   ListAvailableProvidersResponseSchema,
+  AgentCenterResponseSchema,
   GetProvidersSnapshotResponseMessageSchema,
   ProvidersSnapshotUpdateMessageSchema,
   RefreshProvidersSnapshotResponseMessageSchema,

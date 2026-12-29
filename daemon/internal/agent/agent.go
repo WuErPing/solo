@@ -57,6 +57,7 @@ type ManagedAgent struct {
 	// retry compares against the captured seq so it never fires after a newer
 	// turn has begun.
 	turnSeq          uint64
+	taskReservation  bool
 	settingsRevision uint64             // guarded by mu, invalidates stale metadata reads
 	runDone          chan struct{}      // closed when the provider has released its turn guard
 	submitMu         sync.Mutex         // serialize admission and turn finalization
@@ -449,7 +450,7 @@ func (a *ManagedAgent) SetSession(s AgentSession) {
 // running and returns the new turn sequence. It returns false if a turn is
 // already in progress. Recovery turns (isRecovery) inherit the exhausted
 // crash-retry budget so at most one automatic retry happens per crash chain.
-func (a *ManagedAgent) tryStartTurn(isRecovery bool) (uint64, bool) {
+func (a *ManagedAgent) tryStartTurn(isRecovery, reserved bool) (uint64, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.Lifecycle == protocol.AgentRunning {
@@ -457,6 +458,7 @@ func (a *ManagedAgent) tryStartTurn(isRecovery bool) (uint64, bool) {
 	}
 	a.Lifecycle = protocol.AgentRunning
 	a.turnSeq++
+	a.taskReservation = reserved
 	a.LastError = nil
 	a.LastFinalText = ""
 	now := time.Now()
@@ -466,6 +468,14 @@ func (a *ManagedAgent) tryStartTurn(isRecovery bool) (uint64, bool) {
 	}
 	a.UpdatedAt = time.Now()
 	return a.turnSeq, true
+}
+
+// HasTaskReservation distinguishes scheduler-owned turns from subsequent
+// interactive messages in the same session. Both may share a provider PID.
+func (a *ManagedAgent) HasTaskReservation() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.Lifecycle == protocol.AgentRunning && a.taskReservation
 }
 
 func (a *ManagedAgent) ownsTurn(seq uint64) bool {

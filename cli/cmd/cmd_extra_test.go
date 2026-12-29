@@ -805,10 +805,66 @@ func TestIntPtr(t *testing.T) {
 	}
 }
 
-func TestAgentCountRequest_MsgType(t *testing.T) {
-	req := &agentCountRequest{}
-	if req.MsgType() != "fetch_agents_request" {
-		t.Errorf("expected fetch_agents_request, got %q", req.MsgType())
+func TestDaemonStatusFetchesAllAgentPages(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		mock, out, warnings := setupTestCLI(t)
+		mock.HandleSession = func(msg json.RawMessage) *protocol.WSOutboundMessage {
+			var req protocol.FetchAgentsRequest
+			if err := json.Unmarshal(msg, &req); err != nil || req.Type != req.MsgType() || req.RequestID == "" || req.Page == nil {
+				t.Errorf("missing agent request fields in %s (%v)", msg, err)
+				return nil
+			}
+			page := protocol.FetchPageInfo{}
+			if req.Page.Cursor == nil {
+				page = protocol.FetchPageInfo{HasMore: true, NextCursor: new("second")}
+			} else if *req.Page.Cursor != "second" {
+				t.Errorf("unexpected cursor %s", *req.Page.Cursor)
+			}
+			resp := protocol.NewSessionMessage(&protocol.FetchAgentsResponse{
+				Type: "fetch_agents_response",
+				Payload: protocol.FetchAgentsResponsePayload{
+					RequestID: req.RequestID,
+					Entries:   []protocol.FetchAgentsEntry{{}},
+					PageInfo:  page,
+				},
+			})
+			return &resp
+		}
+		flagJSON = asJSON
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		cmd := &cobra.Command{}
+		cmd.SetContext(ctx)
+		err := runDaemonStatus(cmd, nil)
+		cancel()
+		want := "Agents:    2"
+		if asJSON {
+			want = `"agents": 2`
+		}
+		if err != nil || !strings.Contains(out.String(), want) || warnings.Len() > 0 {
+			t.Fatalf("count must include all agent pages: %q, %q (%v)", out.String(), warnings.String(), err)
+		}
+	}
+}
+
+func TestDaemonStatusRefusesPartialAgentCount(t *testing.T) {
+	mock, out, warnings := setupTestCLI(t)
+	mock.HandleSession = func(msg json.RawMessage) *protocol.WSOutboundMessage {
+		var req protocol.FetchAgentsRequest
+		_ = json.Unmarshal(msg, &req)
+		resp := protocol.NewSessionMessage(&protocol.FetchAgentsResponse{Type: "fetch_agents_response", Payload: protocol.FetchAgentsResponsePayload{
+			RequestID: req.RequestID,
+			Entries:   []protocol.FetchAgentsEntry{{}},
+			PageInfo:  protocol.FetchPageInfo{HasMore: true, NextCursor: new("repeated")},
+		}})
+		return &resp
+	}
+	flagJSON = true
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	if err := runDaemonStatus(cmd, nil); err != nil || !strings.Contains(out.String(), `"agents": null`) || !strings.Contains(warnings.String(), "cursor") {
+		t.Fatalf("expected unavailable agent count: %q, %q (%v)", out.String(), warnings.String(), err)
 	}
 }
 

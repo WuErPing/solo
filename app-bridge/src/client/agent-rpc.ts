@@ -37,6 +37,20 @@ type ShutdownRequestedStatusPayload = z.infer<typeof ShutdownRequestedStatusPayl
 export class AgentRpc {
   constructor(private readonly client: ConnectionManager) {}
 
+  center(command: { action: "list" } | { action: "resume" | "terminal"; id: string }) {
+    const requestId = this.client.createRequestId();
+    return this.client.sendRequest({
+      requestId,
+      message: { type: "agent_center_request", ...command, requestId },
+      timeout: 15000,
+      options: { skipQueue: true },
+      select: (msg) =>
+        msg.type === "agent_center_response" && msg.payload.requestId === requestId
+          ? msg.payload
+          : null,
+    });
+  }
+
   // ============================================================================
   // Attention / Heartbeat / Push / Ping
   // ============================================================================

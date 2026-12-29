@@ -29,6 +29,7 @@ type PlantUMLRenderer interface {
 
 // Session represents a single client WebSocket connection.
 type Session struct {
+	center           *agentCenter
 	clientID         string
 	clientType       string
 	conn             WSConn

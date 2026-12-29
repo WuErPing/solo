@@ -91,7 +91,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 			errMsg := fmt.Sprintf("agent %s not found", agentID)
 			return schedule.RunResult{Unsubmitted: true, AgentID: &agentID, Error: &errMsg}
 		}
-		if err := r.agentMgr.SendAgentMessage(ctx, agentID, sched.Prompt, nil, nil, ""); err != nil {
+		if err := r.agentMgr.SendAgentMessage(agent.WithTaskReservation(ctx), agentID, sched.Prompt, nil, nil, ""); err != nil {
 			errMsg := err.Error()
 			return schedule.RunResult{AgentID: &agentID, Error: &errMsg}
 		}
@@ -138,7 +138,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 			}
 			return result
 		}
-		if err := r.agentMgr.SendAgentMessage(ctx, agentID, sched.Prompt, nil, nil, ""); err != nil {
+		if err := r.agentMgr.SendAgentMessage(agent.WithTaskReservation(ctx), agentID, sched.Prompt, nil, nil, ""); err != nil {
 			errMsg := err.Error()
 			return schedule.RunResult{AgentID: &agentID, Error: &errMsg}
 		}

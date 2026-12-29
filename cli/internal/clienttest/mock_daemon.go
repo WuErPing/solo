@@ -19,6 +19,11 @@ import (
 // daemon for unit tests. It completes the hello handshake, sends a providers
 // snapshot, and responds to common session request types.
 type MockDaemon struct {
+	// Override the initial frames to exercise modern and legacy wire formats.
+	HelloFrames []protocol.WSOutboundMessage
+	// HandleSession optionally overrides the default session RPC responder.
+	HandleSession func(json.RawMessage) *protocol.WSOutboundMessage
+
 	ServerID          string
 	ProvidersSnapshot *protocol.ProvidersSnapshotPayload
 	Agents            []protocol.AgentSnapshotPayload
@@ -41,12 +46,14 @@ func NewMockDaemon() *MockDaemon {
 			Entries: []protocol.ProviderSnapshotEntry{
 				{
 					Provider: "openai",
+					Enabled:  true,
 					Status:   protocol.ProviderReady,
 					Label:    "OpenAI",
 					Models:   []protocol.AgentModelDefinition{{ID: "gpt-4", Label: "GPT-4"}},
 				},
 				{
 					Provider: "anthropic",
+					Enabled:  true,
 					Status:   protocol.ProviderLoading,
 					Label:    "Anthropic",
 					Models:   []protocol.AgentModelDefinition{{ID: "claude-3", Label: "Claude 3"}},
@@ -87,31 +94,39 @@ func (m *MockDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.conns = append(m.conns, conn)
 	m.mu.Unlock()
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	var hello protocol.WSInboundMessage
 	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
 		return
 	}
 
-	_ = conn.WriteJSON(protocol.WSOutboundMessage{
-		Type: "session",
-		Message: map[string]interface{}{
-			"type":     "server_info",
-			"status":   "server_info",
-			"serverId": m.ServerID,
-			"version":  "0.1.0",
-		},
-	})
-
-	if m.ProvidersSnapshot != nil {
+	if m.HelloFrames == nil {
 		_ = conn.WriteJSON(protocol.WSOutboundMessage{
 			Type: "session",
 			Message: map[string]interface{}{
-				"type":    "providers_snapshot_update",
-				"payload": m.ProvidersSnapshot,
+				"type":     "server_info",
+				"status":   "server_info",
+				"serverId": m.ServerID,
+				"version":  "0.1.0",
 			},
 		})
+
+		if m.ProvidersSnapshot != nil {
+			_ = conn.WriteJSON(protocol.WSOutboundMessage{
+				Type: "session",
+				Message: map[string]interface{}{
+					"type":    "providers_snapshot_update",
+					"payload": m.ProvidersSnapshot,
+				},
+			})
+		}
+	} else {
+		for _, frame := range m.HelloFrames {
+			if err := conn.WriteJSON(frame); err != nil {
+				return
+			}
+		}
 	}
 
 	for {
@@ -125,6 +140,13 @@ func (m *MockDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if inbound.Type != "session" {
 			continue
+		}
+
+		if m.HandleSession != nil {
+			if reply := m.HandleSession(inbound.Message); reply != nil {
+				_ = conn.WriteJSON(reply)
+				continue
+			}
 		}
 
 		var peek struct {

@@ -5,8 +5,9 @@ import (
 )
 
 var providerCmd = &cobra.Command{
-	Use:   "provider",
-	Short: "Manage agent providers",
+	Use:     "provider",
+	Aliases: []string{"providers"},
+	Short:   "Manage agent providers",
 }
 
 func init() {

@@ -69,6 +69,8 @@ type DaemonClient struct {
 	subscribers map[string][]*Subscription // inner msgType -> subscriptions
 
 	providersSnapshot *protocol.ProvidersSnapshotPayload
+	providersReady    chan struct{}
+	providersErr      error
 	serverInfo        *protocol.ServerInfoPayload
 
 	done      chan struct{}
@@ -86,6 +88,7 @@ func NewDaemonClient(ctx context.Context, host, clientID string, opts ...Option)
 		wsURL:          wsURL,
 		clientID:       clientID,
 		requestTimeout: DefaultRequestTimeout,
+		providersReady: make(chan struct{}),
 		pending:        make(map[string]chan *protocol.WSOutboundMessage),
 		subscribers:    make(map[string][]*Subscription),
 		logger:         slog.Default().With("component", "client"),
@@ -115,49 +118,10 @@ func NewDaemonClient(ctx context.Context, host, clientID string, opts ...Option)
 		return nil, fmt.Errorf("send hello: %w", err)
 	}
 
-	// Read server_info and providers_snapshot_update with timeout
-	_ = conn.SetReadDeadline(time.Now().Add(protocol.HelloTimeoutMs * time.Millisecond))
-
-	// Read server_info
-	var serverInfoMsg protocol.WSOutboundMessage
-	if err := conn.ReadJSON(&serverInfoMsg); err != nil {
+	if err := c.readHello(ctx); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("read server_info: %w", err)
 	}
-	if serverInfoMsg.Type == "session" {
-		payload, _ := json.Marshal(serverInfoMsg.Message)
-		var status struct {
-			Type   string `json:"type"`
-			Status string `json:"status"`
-		}
-		_ = json.Unmarshal(payload, &status)
-		if status.Status == "server_info" {
-			var si protocol.ServerInfoPayload
-			_ = json.Unmarshal(payload, &si)
-			c.serverInfo = &si
-		}
-	}
-
-	// Read providers_snapshot_update
-	var providersMsg protocol.WSOutboundMessage
-	if err := conn.ReadJSON(&providersMsg); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("read providers_snapshot: %w", err)
-	}
-	if providersMsg.Type == "session" {
-		payload, _ := json.Marshal(providersMsg.Message)
-		var msg struct {
-			Type string `json:"type"`
-		}
-		_ = json.Unmarshal(payload, &msg)
-		if msg.Type == "providers_snapshot_update" {
-			var update protocol.ProvidersSnapshotUpdate
-			_ = json.Unmarshal(payload, &update)
-			c.providersSnapshot = &update.Payload
-		}
-	}
-
-	_ = conn.SetReadDeadline(time.Time{}) // Clear deadline
 
 	// Start read pump
 	go c.readPump()
@@ -229,6 +193,9 @@ func (c *DaemonClient) Request(ctx context.Context, msg protocol.SessionInboundM
 	// Wait for response or context cancellation
 	select {
 	case resp := <-ch:
+		if resp == nil {
+			return nil, fmt.Errorf("connection closed")
+		}
 		return resp, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -269,11 +236,6 @@ func (c *DaemonClient) Unsubscribe(sub *Subscription) {
 			return
 		}
 	}
-}
-
-// ProvidersSnapshot returns the cached providers snapshot received after hello.
-func (c *DaemonClient) ProvidersSnapshot() *protocol.ProvidersSnapshotPayload {
-	return c.providersSnapshot
 }
 
 // ServerInfo returns the cached server info received after hello.
@@ -347,10 +309,6 @@ func (c *DaemonClient) readPump() {
 			continue
 		}
 
-		if msg.Type == "pong" {
-			continue
-		}
-
 		if msg.Type != "session" {
 			continue
 		}
@@ -366,6 +324,9 @@ func (c *DaemonClient) readPump() {
 		_ = json.Unmarshal(payload, &peek)
 
 		innerType := peek.Type
+		if innerType == "providers_snapshot_update" {
+			c.receiveProviders(payload)
+		}
 		reqID := peek.Payload.RequestID
 
 		// Try to route to pending request by requestId

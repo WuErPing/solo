@@ -3,14 +3,15 @@ import { processAgentStreamEvents } from "@/contexts/session-stream-reducers";
 import { AgentStreamEventPayloadSchema } from "@server/shared/messages";
 import type { AgentStreamEventPayload } from "@server/shared/messages";
 
+const startedAt = new Date(1000);
 let nextSeq = 1;
-function makePiEvent(event: AgentStreamEventPayload) {
+function makePiEvent(event: AgentStreamEventPayload, index: number) {
   const seq = event.type === "timeline" ? nextSeq++ : undefined;
   return {
     event,
     seq,
     epoch: event.type === "timeline" ? "epoch-1" : undefined,
-    timestamp: new Date(),
+    timestamp: new Date(startedAt.getTime() + index + 1),
   };
 }
 
@@ -58,7 +59,7 @@ describe("Pi frontend pipeline", () => {
       currentTail: [],
       currentHead: [],
       currentCursor: undefined,
-      currentAgent: { status: "running", updatedAt: new Date(), lastActivityAt: new Date() },
+      currentAgent: { status: "running", updatedAt: startedAt, lastActivityAt: startedAt },
     });
 
     expect(result.tail).toHaveLength(2);

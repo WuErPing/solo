@@ -50,6 +50,7 @@ func (s *Session) registerHandlers() {
 	r.Register("fetch_agent_history_request", typeHandler(s.handleFetchAgentHistory))
 	r.Register("get_daemon_config_request", typeHandler(s.handleGetDaemonConfig))
 	r.Register("set_daemon_config_request", typeHandler(s.handleSetDaemonConfig))
+	r.Register("agent_center_request", typeHandler(s.handleAgentCenter))
 	r.Register("get_providers_snapshot_request", typeHandler(s.handleGetProvidersSnapshot))
 
 	// --- Server control ---

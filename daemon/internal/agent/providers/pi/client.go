@@ -187,6 +187,7 @@ func piModes() []protocol.AgentMode {
 // --- Pi Session ---
 
 type piSession struct {
+	base.ProcessIdentity
 	mu sync.Mutex
 
 	base       *base.BaseSession
@@ -344,6 +345,7 @@ func (s *piSession) startProcessLocked(ctx context.Context, prompt string) error
 	s.stdoutPipe = stdout
 	s.stderrPipe = stderr
 	s.cmd = cmd
+	s.TrackProcess(cmd)
 
 	// Close stdin immediately — pi -p mode does not read from stdin,
 	// and keeping it open causes the process to hang indefinitely.

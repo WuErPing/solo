@@ -64,14 +64,17 @@ func (p *Projects) Reason(key string, deps []string) string {
 	if p.warning != "" {
 		return p.warning
 	}
+	if p.agents().dirs[c.dir] {
+		return "An active agent is using this project"
+	}
 	if p.busy[c.dir] != nil {
 		return "Another task is using this project"
 	}
-	if len(p.busy) >= p.hostLimit() {
+	if p.occupied() >= p.hostLimit() {
 		return "Waiting for a free worker on this host"
 	}
 	for _, name := range c.providers {
-		if p.used[name] >= p.providerLimit(name) {
+		if p.inUse(name) >= p.providerLimit(name) {
 			return "Waiting for a free " + name + " worker"
 		}
 	}
@@ -95,7 +98,7 @@ func (p *Projects) Score(route Route, remaining float64) (float64, string) {
 	}
 	s := p.state.Stats[name]
 	success := float64(1+s.Succeeded) / float64(2+s.Succeeded+s.Failed)
-	free := max(0, 1-float64(p.used[name])/float64(p.providerLimit(name)))
+	free := max(0, 1-float64(p.inUse(name))/float64(p.providerLimit(name)))
 	speed := .5
 	if s.DurationSeconds > 0 {
 		speed = time.Minute.Seconds() / (60 + s.DurationSeconds)

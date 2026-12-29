@@ -13,6 +13,7 @@ import (
 // jobs and revalidates the record before starting a worker. No queue lock
 // is held while calling a store, starting a process or checking quotas.
 type Projects struct {
+	load  agentUsage
 	Flows *Workflows
 	control
 	mu        sync.Mutex
@@ -112,11 +113,11 @@ func (p *Projects) providerLimit(v string) int {
 }
 
 func (p *Projects) capacity(c candidate) bool {
-	if p.blocked(c.providers) != "" || len(p.busy) >= p.hostLimit() || p.busy[c.dir] != nil {
+	if p.blocked(c.providers) != "" || p.occupied() >= p.hostLimit() || p.busy[c.dir] != nil || p.agents().dirs[c.dir] {
 		return false
 	}
 	for _, v := range c.providers {
-		if p.used[v] >= p.providerLimit(v) {
+		if p.inUse(v) >= p.providerLimit(v) {
 			return false
 		}
 	}
@@ -126,11 +127,11 @@ func (p *Projects) capacity(c candidate) bool {
 // A waiter reserves only the last slot it actually competes for. A free
 // project on another provider can still run while earlier work is waking.
 func (p *Projects) competes(a, b candidate) bool {
-	if a.dir == b.dir || len(p.busy)+1 >= p.hostLimit() {
+	if a.dir == b.dir || p.occupied()+1 >= p.hostLimit() {
 		return true
 	}
 	for _, v := range a.providers {
-		if p.used[v]+1 >= p.providerLimit(v) && slices.Contains(b.providers, v) {
+		if p.inUse(v)+1 >= p.providerLimit(v) && slices.Contains(b.providers, v) {
 			return true
 		}
 	}

@@ -68,6 +68,7 @@ On **Home**, **Continue** reopens the last workspace when it is available. Host 
 
 | Where to go | What you can do |
 | --- | --- |
+| [Agent Center](../product/agent-center.md) | Find managed sessions, tmux tools and standalone agent processes across hosts. Use `solo-cli agent discover --json` for one host. |
 | **Inbox** | Find approvals, failed runs, running agents, and new replies across hosts or on one computer. |
 | **Usage** | Compare reported quotas, balances, and reset times. Cached results remain visible during reconnects. |
 | **Ideas** | Capture instructions, run once for a result, or schedule future work. |

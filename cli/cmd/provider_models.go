@@ -31,10 +31,9 @@ func runProviderModels(cmd *cobra.Command, args []string) error {
 	}
 	defer closeDaemonClient(c)
 
-	ps := c.ProvidersSnapshot()
-	if ps == nil {
-		_, _ = fmt.Fprintln(cmdStdout, "No providers available")
-		return nil
+	ps, err := c.WaitProvidersSnapshot(ctx)
+	if err != nil {
+		return err
 	}
 
 	providerName := args[0]

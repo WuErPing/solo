@@ -135,6 +135,7 @@ func codexModes() []protocol.AgentMode {
 // --- Session ---
 
 type codexSession struct {
+	base.ProcessIdentity
 	mu         sync.Mutex
 	base       *base.BaseSession
 	dispatcher *base.ChannelDispatcher
@@ -251,6 +252,7 @@ func (s *codexSession) startProcessLocked(ctx context.Context, prompt string) er
 	}
 
 	s.cmd = cmd
+	s.TrackProcess(cmd)
 	s.stdoutPipe = stdout
 	s.stdinPipe = stdin
 	s.stderrPipe = stderr

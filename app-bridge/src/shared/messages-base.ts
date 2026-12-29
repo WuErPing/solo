@@ -215,6 +215,7 @@ export const ServerCapabilitiesSchema = z
     ideaAgentSessions: z.boolean().optional(),
     ideaRecovery: z.boolean().optional(),
     taskScheduler: z.boolean().optional(),
+    agentCenter: z.boolean().optional(),
     taskControl: z.boolean().optional(),
     taskRecovery: z.boolean().optional(),
     guardedTmuxInput: z.boolean().optional(),

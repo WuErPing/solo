@@ -124,6 +124,7 @@ func init() {
 	RegisterInbound("fetch_agent_history_request", func() SessionInboundMessage { return &FetchAgentHistoryRequest{} })
 	RegisterInbound("fetch_agent_timeline_request", func() SessionInboundMessage { return &FetchAgentTimelineRequest{} })
 	RegisterInbound("fetch_workspaces_request", func() SessionInboundMessage { return &FetchWorkspacesRequest{} })
+	RegisterInbound("agent_center_request", func() SessionInboundMessage { return &AgentCenterRequest{} })
 	RegisterInbound("get_providers_snapshot_request", func() SessionInboundMessage { return &GetProvidersSnapshotRequest{} })
 	RegisterInbound("set_agent_mode_request", func() SessionInboundMessage { return &SetAgentModeRequest{} })
 	RegisterInbound("set_agent_model_request", func() SessionInboundMessage { return &SetAgentModelRequest{} })
