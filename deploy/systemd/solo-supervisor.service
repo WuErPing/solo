@@ -1,0 +1,14 @@
+[Unit]
+Description=Solo daemon supervisor
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.solo/bin/solo-supervisor
+Environment=PATH=%h/.local/bin:%h/.solo/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,8 +1,10 @@
 package schedule
 
 import (
+	"path/filepath"
 	"time"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -61,9 +63,19 @@ func (st *Store) claimSchedule(job protocol.StoredSchedule, token, dir string) (
 	run := protocol.ScheduleRun{ID: generateID(), ScheduledFor: *job.NextRunAt, StartedAt: now, Status: "running"}
 	if token != "" {
 		run.WorkerID, run.WorkerCwd = token, dir
+		run.WorkerProvider = scheduleProviders(job)[0]
+		if st.dataPath != "" {
+			job.Runs = nil
+			if err := automation.StageWorker(filepath.Dir(st.dataPath), automation.WorkerRequest{Token: token, Legacy: true, Job: job}); err != nil {
+				return false, err
+			}
+		}
 	}
 	s.Runs = append(s.Runs, run)
-	if err := st.saveLocked(); err != nil {
+	if err := st.saveLocked(s.ID); err != nil {
+		if token != "" && st.dataPath != "" {
+			automation.CleanupWorker(filepath.Dir(st.dataPath), token)
+		}
 		s.Runs = s.Runs[:len(s.Runs)-1]
 		return false, err
 	}

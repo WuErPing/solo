@@ -45,6 +45,10 @@ func validatePlan(p protocol.IdeaPlan) error {
 	if info, err := os.Stat(p.Cwd); err != nil || !info.IsDir() {
 		return errors.New("project directory not found on this host")
 	}
+	return validateTiming(p)
+}
+
+func validateTiming(p protocol.IdeaPlan) error {
 	switch p.Repeat {
 	case "now", "cron", "interval":
 		if p.Zone == "" || p.Zone == "Local" {
@@ -106,6 +110,10 @@ func nextIdeaStart(p protocol.IdeaPlan, after time.Time) (time.Time, error) {
 		}
 		return next, nil
 	}
+	return nextCalendarStart(p, after, loc)
+}
+
+func nextCalendarStart(p protocol.IdeaPlan, after time.Time, loc *time.Location) (time.Time, error) {
 	day, err := time.Parse("2006-01-02", p.Date)
 	if err != nil {
 		return time.Time{}, errors.New("enter a valid date in YYYY-MM-DD format")

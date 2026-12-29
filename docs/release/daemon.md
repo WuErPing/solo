@@ -72,3 +72,11 @@ curl http://localhost:17612/api/health
 # 确认已连上 Relay（生产端口 8081，见 relay.md）
 ssh tencent_gz_6 "curl -s http://127.0.0.1:8081/health"   # sessions >= 1
 ```
+
+## 登录时启动 Supervisor
+
+先完成 supervised 部署，将适配本机的 `solo` 和 `solo-supervisor` 一起安装到 `~/.solo/bin/`，确认 `~/.solo/versions/current` 指向有效的同版本 daemon，且没有第二个启动项在运行。以下模板只启动 supervisor，daemon 的重启与版本切换仍由 supervisor 管理。按实际安装位置调整模板中的提供商 CLI 搜索路径。
+
+macOS 可将 [LaunchAgent 模板](../../deploy/launchd/com.solo.supervisor.plist) 中所有 `__HOME__` 替换为本机用户目录的绝对路径，保存到 `~/Library/LaunchAgents/com.solo.supervisor.plist`。先用 `plutil -lint` 检查，再下次登录生效。LaunchAgent 需要用户登录，开启 FileVault 的机器重启后可能需要先解锁。
+
+Linux 可将 [systemd 用户服务](../../deploy/systemd/solo-supervisor.service) 保存到 `~/.config/systemd/user/solo-supervisor.service`，执行 `systemctl --user daemon-reload` 和 `systemctl --user enable solo-supervisor.service`。默认在用户会话启动后运行。需要无人登录开机启动时，由主机管理员按当地运维要求为该用户启用 linger。停用时使用 `systemctl --user disable solo-supervisor.service`。停止整个用户服务可能终止 Worker，恢复行为见[调度说明](../product/task-scheduler.md)。

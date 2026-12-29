@@ -29,6 +29,7 @@ import (
 	"github.com/WuErPing/solo/daemon/internal/push"
 	"github.com/WuErPing/solo/daemon/internal/relayclient"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
+	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/daemon/internal/terminal"
 	"github.com/WuErPing/solo/daemon/internal/workspace"
 	"github.com/WuErPing/solo/protocol"
@@ -59,8 +60,11 @@ type Daemon struct {
 	ln               net.Listener
 	memoryRecorder   MemoryRecorder
 	memoryBridge     MemoryBridge
+	taskDB           *taskdb.DB
 	scheduleStore    *schedule.Store
 	scheduleExecutor *schedule.Executor
+	taskPolicy       automation.Policy
+	monitorDone      chan struct{}
 	loopStore        *loop.Store
 	loopEngine       *loop.Engine
 	executorCancel   context.CancelFunc
@@ -108,6 +112,7 @@ func RunTaskWorker(cfg *config.Config, logger *slog.Logger) error {
 		}
 		registry := configuredRegistry(cfg, logger)
 		mgr := agent.NewAgentManager(storage, registry, logger)
+		mgr.WorkerProgress = func(waiting *bool) { automation.ProviderEvent(ctx, waiting) }
 		if req.Loop != nil {
 			return loop.RunWorker(ctx, cfg.SoloHome, dir, req.Loop, mgr, logger)
 		}
@@ -122,6 +127,10 @@ func RunTaskWorker(cfg *config.Config, logger *slog.Logger) error {
 
 // NewDaemon creates and wires up all daemon services.
 func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
+	policy, err := automation.ReadPolicy(cfg.SoloHome)
+	if err != nil {
+		return nil, fmt.Errorf("load scheduler policy: %w", err)
+	}
 	// Initialize agent storage
 	agentsDir := filepath.Join(cfg.SoloHome, "agents")
 	agentStorage := agent.NewAgentStorage(agentsDir, logger)
@@ -167,6 +176,42 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	pusher := push.NewExpoPushService("", pushTokenStore, logger)
 	activityTracker := NewClientActivityTracker()
 
+	tasks, err := taskdb.Open(cfg.SoloHome)
+	if err != nil {
+		return nil, fmt.Errorf("open task database: %w", err)
+	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			_ = tasks.Close()
+		}
+	}()
+	// Create shared schedule store (single instance for all sessions)
+	scheduleStore := schedule.NewStore(
+		schedule.WithTaskRecovery(),
+		schedule.WithDatabase(tasks),
+		schedule.WithDataPath(filepath.Join(cfg.SoloHome, "schedules.json")),
+		schedule.WithLogger(logger),
+	)
+
+	// Create shared loop store (single instance for all sessions)
+	loopStore := loop.NewStore(
+		loop.WithDatabase(tasks),
+		loop.WithDataPath(filepath.Join(cfg.SoloHome, "loops.json")),
+		loop.WithLogPath(filepath.Join(cfg.SoloHome, "logs")),
+		loop.WithLogger(logger),
+	)
+
+	if err := scheduleStore.LoadError(); err != nil {
+		return nil, fmt.Errorf("load scheduled tasks: %w", err)
+	}
+	if err := loopStore.LoadError(); err != nil {
+		return nil, fmt.Errorf("load loops: %w", err)
+	}
+	if err := configureTasks(scheduleStore, loopStore, policy, cfg.SoloHome, cfg.ServerID); err != nil {
+		return nil, err
+	}
+
 	// Build session-memory feature (recorder + redactor + bridge).
 	// Enabled by default: a zero-value MemoryConfig runs the feature.
 	// Explicit false opts out. Build errors in auto-enable mode are
@@ -187,20 +232,6 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 			memoryRecorder = memoryFeature.Recorder
 		}
 	}
-
-	// Create shared schedule store (single instance for all sessions)
-	scheduleStore := schedule.NewStore(
-		schedule.WithTaskRecovery(),
-		schedule.WithDataPath(filepath.Join(cfg.SoloHome, "schedules.json")),
-		schedule.WithLogger(logger),
-	)
-
-	// Create shared loop store (single instance for all sessions)
-	loopStore := loop.NewStore(
-		loop.WithDataPath(filepath.Join(cfg.SoloHome, "loops.json")),
-		loop.WithLogPath(filepath.Join(cfg.SoloHome, "logs")),
-		loop.WithLogger(logger),
-	)
 
 	// Create shared loop engine (single instance for all sessions)
 	loopEngine := loop.NewEngine(loopStore, agentMgr, logger)
@@ -261,7 +292,9 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		scriptProxy:    scriptProxy,
 		memoryRecorder: memoryRecorder,
 		memoryBridge:   memoryBridge,
+		taskDB:         tasks,
 		scheduleStore:  scheduleStore,
+		taskPolicy:     policy,
 		loopStore:      loopStore,
 		loopEngine:     loopEngine,
 		exitCh:         make(chan ExitRequest, 1),
@@ -290,6 +323,7 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	// clients; main() acts on the request after a graceful Stop.
 	ws.SetExitRequester(d.RequestExit)
 
+	initialized = true
 	return d, nil
 }
 
@@ -323,6 +357,8 @@ func (d *Daemon) Start() error {
 	runner.runTurn = d.agentMgr.RunScheduledTurn
 	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
 	d.loopEngine.Start(execCtx)
+	d.scheduleExecutor.StartStandby(execCtx, d.ideaQuotas)
+	d.startTaskMonitor(execCtx)
 	d.scheduleExecutor.Start(execCtx)
 	d.scheduleExecutor.StartIdeas(execCtx, runner, d.ideaQuotas)
 
@@ -364,6 +400,9 @@ func (d *Daemon) Stop(ctx context.Context) error {
 	if d.executorCancel != nil {
 		d.executorCancel()
 	}
+	if d.monitorDone != nil {
+		<-d.monitorDone
+	}
 	if d.scheduleExecutor != nil {
 		d.scheduleExecutor.Wait()
 	}
@@ -377,6 +416,11 @@ func (d *Daemon) Stop(ctx context.Context) error {
 	d.gitSvc.StopBackgroundRefresh()
 	d.terminalMgr.KillAll()
 	d.ws.Close()
+	if d.taskDB != nil {
+		if err := d.taskDB.Close(); err != nil {
+			d.logger.Warn("close task database", "error", err)
+		}
+	}
 	// Shutdown OpenCode server manager (terminates background server processes)
 	opencode.ShutdownOpenCodeServerManager()
 	// Drain session-memory: flush any in-flight streaming chunks first,
@@ -779,6 +823,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
 				IdeaAgentSessions: s.scheduleStore != nil,
 				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
+				TaskScheduler:     s.scheduleStore != nil,
 				TaskRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

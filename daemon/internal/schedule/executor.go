@@ -4,8 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,16 +20,25 @@ type Runner interface {
 }
 
 type Executor struct {
-	legacyActive atomic.Int32
-	store        *Store
-	runner       Runner
-	interval     time.Duration
-	logger       *slog.Logger
-	wg           sync.WaitGroup
+	wake     chan struct{}
+	store    *Store
+	runner   Runner
+	interval time.Duration
+	logger   *slog.Logger
+	wg       sync.WaitGroup
 }
 
 func NewExecutor(store *Store, runner Runner, interval time.Duration, logger *slog.Logger) *Executor {
+	wake := make(chan struct{}, 1)
+	store.Projects().OnRelease(func() {
+		store.Ideas.notify()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})
 	return &Executor{
+		wake:     wake,
 		store:    store,
 		runner:   runner,
 		interval: interval,
@@ -54,6 +64,7 @@ func (e *Executor) Start(ctx context.Context) {
 			case <-ctx.Done():
 				e.logger.Info("schedule executor stopping")
 				return
+			case <-e.wake:
 			case <-ticker.C:
 			}
 		}
@@ -100,16 +111,24 @@ type scheduleClaim struct {
 }
 
 func (e *Executor) launchSchedule(ctx context.Context, claim scheduleClaim) {
-	e.legacyActive.Add(1)
-	e.wg.Go(func() {
-		defer e.legacyActive.Add(-1)
-		e.runSchedule(ctx, claim)
-	})
+	e.wg.Go(func() { e.runSchedule(ctx, claim) })
 }
 
 func (e *Executor) dispatchSchedules(ctx context.Context, launch func(context.Context, scheduleClaim)) {
-	for _, sched := range e.store.DueSchedules(time.Now().UTC()) {
-		if ctx.Err() != nil || e.legacyActive.Load() >= maxConcurrentIdeas {
+	batch := e.store.DueSchedules(time.Now().UTC())
+	p := e.store.Projects()
+	slices.SortFunc(batch, func(a, b protocol.StoredSchedule) int {
+		diff := p.Priority("schedule:"+b.ID, 0) - p.Priority("schedule:"+a.ID, 0)
+		if diff != 0 {
+			return diff
+		}
+		return strings.Compare(*a.NextRunAt, *b.NextRunAt)
+	})
+	for _, sched := range batch {
+		if e.store.Ideas.standby["schedule:"+sched.ID] != nil {
+			continue
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		dir := ""
@@ -124,7 +143,13 @@ func (e *Executor) dispatchSchedules(ctx context.Context, launch func(context.Co
 		if dir == "" && sched.Target.Config != nil {
 			dir = sched.Target.Config.Cwd
 		}
-		release, ok := e.store.Ideas.projects.Try(dir)
+		providers := scheduleProviders(sched)
+		if resolver, ok := e.runner.(interface {
+			ProjectProvider(protocol.StoredSchedule) string
+		}); ok && sched.Target.Type == "agent" {
+			providers = []string{resolver.ProjectProvider(sched)}
+		}
+		release, ok := p.Admit("schedule:"+sched.ID, dir, providers, 0)
 		if !ok {
 			continue
 		}
@@ -157,7 +182,7 @@ func (e *Executor) runSchedule(ctx context.Context, c scheduleClaim) {
 		}
 		if c.release == nil {
 			var err error
-			c.release, err = e.store.Projects().Wait(ctx, last.WorkerCwd)
+			c.release, err = e.store.Projects().Wait(ctx, last.WorkerCwd, scheduleProviders(job)...)
 			if err != nil {
 				return
 			}

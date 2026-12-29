@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestIdeaEditPreservesScheduledState(t *testing.T) {
 		before := *i.Task
 		req := protocol.IdeasRequest{Action: "edit", ID: i.ID, Version: i.Version, Title: title, Prompt: "  Updated  instructions\n  缩进  "}
 		i = saveIdea(t, s, req)
-		if i.Task == nil || *i.Task != before || i.Title != title || i.Prompt != req.Prompt {
+		if i.Task == nil || !reflect.DeepEqual(*i.Task, before) || i.Title != title || i.Prompt != req.Prompt {
 			t.Fatalf("edit changed task: %+v", i)
 		}
 		if _, err := s.Apply(req); err == nil {

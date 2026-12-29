@@ -20,7 +20,7 @@ func (s *Ideas) restoreWorker(i protocol.Idea) error {
 		return errors.New("invalid running worker")
 	}
 	// Reserve before any legacy schedule or loop can enter this directory.
-	release, ok := s.projects.Try(i.Task.Plan.Cwd)
+	release, ok := s.projects.Restore(i.Task.Plan.Cwd, []string{i.Runs[0].Provider})
 	if !ok {
 		return errors.New("multiple workers for the same project")
 	}
@@ -52,25 +52,36 @@ func (s *Ideas) resumeWorkers(ctx context.Context, launch func(func() error)) {
 	}
 }
 
-func (s *Ideas) startWorker(ctx context.Context, id string, job protocol.StoredSchedule, end time.Time) error {
-	s.mu.Lock()
-	i := s.records[id]
-	stopping := s.active[id].stopRequested
-	s.mu.Unlock()
-	if stopping || ctx.Err() != nil {
-		return s.finish(id, taskError("Canceled before dispatch"))
-	}
-	if s.path == "" {
-		return s.finish(id, taskError("Restart recovery requires persistent storage"))
-	}
+func ideaRequest(i protocol.Idea, job protocol.StoredSchedule, end time.Time) (automation.WorkerRequest, error) {
 	p := i.Task.Plan
 	req := automation.WorkerRequest{Plan: p, End: end, Token: i.Task.WorkerID, Job: job}
 	if p.TimeoutMinutes > 0 {
 		start, err := time.Parse(time.RFC3339, i.Runs[0].StartedAt)
 		if err != nil {
-			return s.finish(id, taskError("Invalid worker start time"))
+			return req, err
 		}
 		req.Deadline = start.Add(time.Duration(p.TimeoutMinutes) * time.Minute)
+	}
+	return req, nil
+}
+
+func (s *Ideas) startWorker(ctx context.Context, id string, job protocol.StoredSchedule, end time.Time) error {
+	s.mu.Lock()
+	i := s.records[id]
+	stopping := s.active[id].stopRequested
+	s.mu.Unlock()
+	if !stopping && ctx.Err() != nil {
+		return nil
+	}
+	if stopping {
+		return s.finish(id, taskError("Canceled before dispatch"))
+	}
+	if s.path == "" {
+		return s.finish(id, taskError("Restart recovery requires persistent storage"))
+	}
+	req, err := ideaRequest(i, job, end)
+	if err != nil {
+		return s.finish(id, taskError("Invalid worker start time"))
 	}
 	if err := automation.StartWorker(filepath.Dir(s.path), req); err != nil {
 		return s.finish(id, taskError("Cannot start task worker: "+err.Error()))

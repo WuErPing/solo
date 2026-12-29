@@ -31,12 +31,16 @@ func (s *Store) Overview(templates []protocol.LoopTemplateSummary) ([]protocol.T
 			row.Cwd = t.Plan.Cwd
 			row.NextAt = t.NextAt
 			row.Detail = t.Reason
+			if row.Status == "queued" && row.Detail == "" {
+				row.Detail = s.waitingReason("idea:"+i.ID, t.Plan.DependsOn)
+			}
 			if t.CheckAt != "" {
 				row.NextAt = t.CheckAt
 			}
 			if t.Status == "running" && len(i.Runs) > 0 {
 				run := i.Runs[0]
 				row.Provider = run.Provider
+				row.Activity = s.Activity(t.WorkerID, run.StartedAt)
 				row.NextAt = ""
 				if len(run.Attempts) > 0 && row.Detail == "" {
 					a := run.Attempts[len(run.Attempts)-1]
@@ -46,11 +50,7 @@ func (s *Store) Overview(templates []protocol.LoopTemplateSummary) ([]protocol.T
 		}
 		rows = append(rows, row)
 	}
-	s.mu.RLock()
-	for _, job := range s.schedules {
-		rows = append(rows, scheduledOverview(job))
-	}
-	s.mu.RUnlock()
+	rows = s.appendSchedules(rows)
 	for _, l := range templates {
 		rows = append(rows, protocol.TaskSummary{Source: "loop", ID: l.ID, Title: l.Name, Provider: l.Provider, Cwd: l.Cwd, Status: l.LatestStatus, LastAt: l.LastRunAt, LastStatus: l.LatestStatus, Detail: fmt.Sprintf("%d runs", l.InstanceCount)})
 	}
@@ -97,4 +97,28 @@ func scheduledOverview(job *protocol.StoredSchedule) protocol.TaskSummary {
 		}
 	}
 	return row
+}
+
+func (s *Store) appendSchedules(rows []protocol.TaskSummary) []protocol.TaskSummary {
+	runningIDs := map[int]string{}
+	s.mu.RLock()
+	for _, job := range s.schedules {
+		if running(job) {
+			runningIDs[len(rows)] = job.Runs[len(job.Runs)-1].WorkerID
+		}
+		rows = append(rows, scheduledOverview(job))
+		if b := s.Ideas.standby["schedule:"+job.ID]; b != nil {
+			b.decorate(&rows[len(rows)-1])
+		}
+	}
+	s.mu.RUnlock()
+	for idx, token := range runningIDs {
+		rows[idx].Activity = s.Activity(token, rows[idx].LastAt)
+	}
+	for i, r := range rows {
+		if r.Source == "schedule" && r.Status == "queued" {
+			rows[i].Detail = s.waitingReason("schedule:"+r.ID, nil)
+		}
+	}
+	return rows
 }

@@ -170,6 +170,8 @@ Roadmap, feature inventory, and per-feature PRD/specs.
 | [2026 Roadmap](product/roadmap-2026.md) | Roadmap | v3.0 Task-delivery edition: Product/Task domain model, Delivery Loop, three pillars, quarterly plan, KPIs, risks |
 | [Ideas and Tasks](product/ideas.md) | Guide | Cross-host automation, execution windows, quotas, verification and recovery |
 | [Features](product/features.md) | Reference | Web and Android workflows, Inbox, Markdown, automation and UI components |
+| [Task scheduler](product/task-scheduler.md) | Guide | Shared limits, prerequisites, wake, alerts and SQLite migration |
+| [Standby hosts](product/standby.md) | Guide | Opt-in takeover of eligible unattended work |
 | [Loop Schedule Spec](product/prd/loop-schedule-spec.md) | PRD/Spec | Loop-as-Schedule unification: protocol, daemon, executors, migration |
 | [Provider Hub Design](product/prd/provider-hub-design.md) | PRD/Design | Provider Hub, Local API Proxy, MCP/Skills/Prompts, config exporter |
 | [Product Layer Evolution](product/prd/product-layer-evolution.md) | PRD | Absorb Multica abstractions: Skills, Profiles, unified Task, Board, Inbox, Triggers |

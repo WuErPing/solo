@@ -5,13 +5,14 @@ import {
   type IdeaPlan,
 } from "../../generated/protocol-schemas.js";
 
-export type { TaskSummary, Idea, IdeaPlan, IdeaTask, IdeaRun } from "../../generated/protocol-schemas.js";
+export type { TaskHistoryEntry, TaskActivity, TaskSummary, Idea, IdeaPlan, IdeaTask, IdeaRun } from "../../generated/protocol-schemas.js";
 
 type Reference = { id: string; version: number };
 type Draft = { title: string; prompt: string };
 
 export type IdeasAction =
   | { action: "list" | "overview" }
+  | { action: "history"; source: string; id: string; before?: number }
   | ({ action: "create"; id: string } & Draft)
   | ({ action: "edit" } & Reference & Draft)
   | ({ action: "enqueue"; id: string; plan: IdeaPlan } & Draft)
@@ -20,7 +21,7 @@ export type IdeasAction =
 
 export const IdeasRequestSchema = Request.extend({
   type: z.literal("ideas/request"),
-  action: z.enum(["overview", "enqueue", "plan", "stop", "list", "create", "edit", "schedule", "pause", "resume", "delete", "cancel"]),
+  action: z.enum(["overview", "history", "enqueue", "plan", "stop", "list", "create", "edit", "schedule", "pause", "resume", "delete", "cancel"]),
 });
 
 export const IdeasResponseSchema = Response.extend({ type: z.literal("ideas/response") });

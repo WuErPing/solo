@@ -129,11 +129,13 @@ func init() { maxAgentRunDuration.Store(int64(35 * time.Minute)) }
 
 // AgentManager orchestrates all agent lifecycle operations.
 type AgentManager struct {
-	mu       sync.RWMutex
-	agents   map[string]*ManagedAgent
-	storage  *AgentStorage
-	registry *ProviderRegistry
-	logger   *slog.Logger
+	// Only set on isolated unattended workers, before creating any agents.
+	WorkerProgress func(background *bool)
+	mu             sync.RWMutex
+	agents         map[string]*ManagedAgent
+	storage        *AgentStorage
+	registry       *ProviderRegistry
+	logger         *slog.Logger
 
 	subscribers map[uint64]AgentEventFunc
 	nextSubID   uint64
@@ -1460,6 +1462,13 @@ func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamE
 		case protocol.TimelineStreamEvent: // delayed content still belongs in history
 		default:
 			return
+		}
+	}
+	if m.WorkerProgress != nil {
+		if signal, ok := event.Event.(ProviderActivity); ok {
+			m.WorkerProgress(&signal.WaitingForBackground)
+		} else {
+			m.WorkerProgress(nil)
 		}
 	}
 	if _, activity := event.Event.(ProviderActivity); activity {

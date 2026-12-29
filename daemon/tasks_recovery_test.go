@@ -12,6 +12,7 @@ import (
 
 	"github.com/WuErPing/solo/daemon/internal/loop"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
+	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -55,10 +56,18 @@ echo '{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text"
 			var st *schedule.Store
 			var ls *loop.Store
 			var eng *loop.Engine
-			var id string
+			var id, source, taskID string
+			var db *taskdb.DB
 			open := func() {
-				st = schedule.NewStore(schedule.WithDataPath(filepath.Join(home, "schedules.json")), schedule.WithTaskRecovery())
-				ls = loop.NewStore(loop.WithDataPath(filepath.Join(home, "loops.json")), loop.WithLogPath(filepath.Join(home, "logs")))
+				db, err = taskdb.Open(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				st = schedule.NewStore(schedule.WithDatabase(db), schedule.WithDataPath(filepath.Join(home, "schedules.json")), schedule.WithTaskRecovery())
+				ls = loop.NewStore(loop.WithDatabase(db), loop.WithDataPath(filepath.Join(home, "loops.json")), loop.WithLogPath(filepath.Join(home, "logs")))
+				if st.LoadError() != nil || ls.LoadError() != nil {
+					t.Fatal(st.LoadError(), ls.LoadError())
+				}
 				eng = loop.NewEngine(ls, nil, slog.Default())
 				eng.Projects = st.Projects()
 				eng.WorkerHome = home
@@ -69,21 +78,31 @@ echo '{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text"
 				ex := schedule.NewExecutor(st, noInlineRunner{}, time.Hour, slog.Default())
 				ex.Start(ctx)
 				ex.StartIdeas(ctx, noInlineRunner{}, nil)
-				return func() { cancel(); ex.Wait(); eng.Stop() }
+				return func() {
+					cancel()
+					ex.Wait()
+					eng.Stop()
+					if err := db.Close(); err != nil {
+						t.Error(err)
+					}
+				}
 			}
 			open()
 			switch kind {
 			case "verified":
 				p := protocol.IdeaPlan{Cwd: dir, Zone: "UTC", Provider: "pi", Repeat: "now", Attempts: 2, Check: "echo checked >> verified; test ! -f second && touch second && exit 1; exit 0"}
-				if _, err := st.Ideas.Apply(protocol.IdeasRequest{Action: "enqueue", Title: "task", Prompt: "work", Plan: &p}); err != nil {
+				items, err := st.Ideas.Apply(protocol.IdeasRequest{Action: "enqueue", Title: "task", Prompt: "work", Plan: &p})
+				if err != nil {
 					t.Fatal(err)
 				}
+				source, taskID = "idea", items[0].ID
 			case "legacy":
 				job, err := st.Create(protocol.ScheduleCreateRequest{Cwd: &dir, Prompt: "task", Target: protocol.ScheduleTarget{Type: "provider", ProviderID: "pi"}, Cadence: protocol.ScheduleCadence{Type: "every", EveryMs: 1}, MaxRuns: new(1)})
 				if err != nil {
 					t.Fatal(err)
 				}
 				id = job.ID
+				source, taskID = "schedule", id
 				time.Sleep(5 * time.Millisecond)
 			default:
 				rec, err := ls.Create(protocol.LoopRunRequest{Cwd: dir, Prompt: "loop", Provider: new("pi"), VerifyChecks: []string{"echo checked >> verified"}}, nil)
@@ -91,10 +110,15 @@ echo '{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text"
 					t.Fatal(err)
 				}
 				id = rec.ID
+				source, taskID = "loop", rec.TemplateID
 			}
 			stop := start()
 			calls := filepath.Join(dir, "calls")
 			wait(func() bool { _, err := os.Stat(calls); return err == nil })
+			claimed, err := st.History(source, taskID, 0, 2)
+			if err != nil || len(claimed) != 1 || claimed[0].Status != "running" {
+				t.Fatal("missing claim", claimed, err)
+			}
 			stop()
 			open()
 			finish := start()
@@ -154,6 +178,10 @@ echo '{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text"
 					}
 					return true
 				})
+			}
+			rows, err := st.History(source, taskID, 0, 2)
+			if err != nil || len(rows) != 1 || rows[0].Seq != claimed[0].Seq || rows[0].FinishedAt == "" || rows[0].Status == "running" {
+				t.Fatal("missing or duplicate run", rows, err)
 			}
 			if got, err := os.ReadFile(calls); err != nil || string(got) != expected {
 				t.Fatalf("calls %q, want %q, %v", got, expected, err)

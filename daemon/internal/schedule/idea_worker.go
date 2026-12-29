@@ -3,12 +3,14 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -131,18 +133,14 @@ func due(t *protocol.IdeaTask, now time.Time) bool {
 	return err == nil && !at.After(now) && !check.After(now)
 }
 
-// Bound concurrent provider work on a host, even across unrelated projects.
-const maxConcurrentIdeas = 2
-
 // The executor owns a single admission loop. Workers retain the project lock
 // and publish their own result, then wake the loop to fill the freed slot.
 func (s *Ideas) dispatch(ctx context.Context, r Runner, source QuotaSource, launch func(func() error)) error {
 	s.resumeWorkers(ctx, launch)
 	s.mu.Lock()
 	saveErr := s.flushPendingLocked()
-	slots := maxConcurrentIdeas - len(s.active)
 	s.mu.Unlock()
-	if saveErr != nil || slots <= 0 {
+	if saveErr != nil {
 		return saveErr
 	}
 	list, err := s.Apply(protocol.IdeasRequest{Action: "list"})
@@ -151,17 +149,30 @@ func (s *Ideas) dispatch(ctx context.Context, r Runner, source QuotaSource, laun
 	}
 	now := s.now()
 	list = slices.DeleteFunc(list, func(i protocol.Idea) bool { return !due(i.Task, now) })
-	slices.SortStableFunc(list, func(a, b protocol.Idea) int { return strings.Compare(a.Task.NextAt, b.Task.NextAt) })
+	slices.SortStableFunc(list, func(a, b protocol.Idea) int {
+		pa, pb := s.projects.Priority("idea:"+a.ID, a.Task.Plan.Priority), s.projects.Priority("idea:"+b.ID, b.Task.Plan.Priority)
+		if pa != pb {
+			return pb - pa
+		}
+		return strings.Compare(a.Task.NextAt, b.Task.NextAt)
+	})
 	var usage []protocol.UsageQuotaSnapshot
 	fresh := false
 	var interactive bool
 	for _, i := range list {
-		if slots == 0 || ctx.Err() != nil {
+		if s.standby["idea:"+i.ID] != nil {
+			continue
+		}
+		if ctx.Err() != nil {
 			return nil
 		}
 		at, end, err := currentSlot(*i.Task, s.now())
 		if err != nil {
 			return err
+		}
+		key := "idea:" + i.ID
+		if withinWindow(s.now(), end) && !s.projects.Ready(key, i.Task.Plan.DependsOn) {
+			continue
 		}
 		// Kimi's interactive and scheduled transports can use different CLIs.
 		if withinWindow(s.now(), end) && (!fresh || interactive != i.Task.Plan.AgentSession) && metered(i.Task.Plan.Provider) {
@@ -172,11 +183,12 @@ func (s *Ideas) dispatch(ctx context.Context, r Runner, source QuotaSource, laun
 		if ctx.Err() != nil {
 			return nil
 		}
-		release, ok := s.projects.Try(i.Task.Plan.Cwd)
+		provider := availableProvider(i.Task.Plan, usage)
+		release, ok := s.reserveIdea(key, i.Task.Plan, provider, end)
 		if !ok {
 			continue
 		}
-		job, err := s.claim(i, at, end, availableProvider(i.Task.Plan, usage))
+		job, err := s.claim(i, at, end, provider)
 		if err != nil || job == nil {
 			release()
 			if err != nil {
@@ -184,7 +196,7 @@ func (s *Ideas) dispatch(ctx context.Context, r Runner, source QuotaSource, laun
 			}
 			continue
 		}
-		slots--
+
 		launch(func() error {
 			defer s.notify()
 			defer release()
@@ -206,7 +218,7 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	defer s.mu.Unlock()
 	now := s.now()
 	current := s.records[i.ID]
-	if len(s.active) >= maxConcurrentIdeas || current.Task != i.Task || i.Version != current.Version || !due(i.Task, now) || now.Before(at) {
+	if current.Task != i.Task || i.Version != current.Version || !due(i.Task, now) || now.Before(at) {
 		return nil, nil
 	}
 	t := *i.Task
@@ -245,16 +257,30 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	t.Reason = ""
 	t.CheckAt = ""
 	run := protocol.IdeaRun{
+		ID:          uuid.NewString(),
 		ScheduledAt: t.NextAt, StartedAt: stamp(now), Provider: provider, Status: "running",
 		Cwd: t.Plan.Cwd, Instructions: conciseText(i.Prompt, 180),
 	}
 	i.Runs = append([]protocol.IdeaRun{run}, i.Runs[:min(len(i.Runs), 9)]...)
+	job := &protocol.StoredSchedule{ID: "idea-" + i.ID, Name: &i.Title, Prompt: i.Prompt, Cwd: &t.Plan.Cwd,
+		Target: protocol.ScheduleTarget{Type: "provider", ProviderID: provider}}
+	if t.WorkerID != "" && s.path != "" {
+		req, err := ideaRequest(i, *job, end)
+		if err != nil {
+			return nil, err
+		}
+		if err = automation.StageWorker(filepath.Dir(s.path), req); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.putLocked(i, false); err != nil {
+		if s.path != "" && t.WorkerID != "" {
+			s.cleanupWorker(t.WorkerID)
+		}
 		return nil, err
 	}
 	s.active[i.ID] = &ideaExecution{}
-	return &protocol.StoredSchedule{ID: "idea-" + i.ID, Name: &i.Title, Prompt: i.Prompt, Cwd: &t.Plan.Cwd,
-		Target: protocol.ScheduleTarget{Type: "provider", ProviderID: provider}}, nil
+	return job, nil
 }
 
 func boundedText(v *string) string {
@@ -287,6 +313,7 @@ func (s *Ideas) finishAt(id string, result RunResult, finished time.Time, interr
 	if result.Attempts != nil {
 		run.Attempts = result.Attempts
 	}
+	run.Activity = result.Activity
 	completeIdeaRun(run, result)
 	if interrupted {
 		run.Status = "interrupted"
@@ -323,4 +350,17 @@ func (s *Ideas) flushPendingLocked() error {
 		}
 	}
 	return nil
+}
+
+// Re-check all dependencies after the quota request. Expiry and quota-only
+// updates need no worker slot and must not block anyone else in the queue.
+func (s *Ideas) reserveIdea(key string, plan protocol.IdeaPlan, provider string, end time.Time) (func(), bool) {
+	if !withinWindow(s.now(), end) || provider == "" {
+		s.projects.Forget(key)
+		return func() {}, true
+	}
+	if !s.projects.Ready(key, plan.DependsOn) {
+		return nil, false
+	}
+	return s.projects.Admit(key, plan.Cwd, []string{provider}, plan.Priority)
 }

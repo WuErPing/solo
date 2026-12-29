@@ -44,6 +44,7 @@ func (st *Store) completeRun(scheduleID string, slot *string, result RunResult, 
 	}
 
 	run := protocol.ScheduleRun{
+		Activity:     result.Activity,
 		ID:           generateID(),
 		ScheduledFor: scheduledFor,
 		StartedAt:    nowStr,

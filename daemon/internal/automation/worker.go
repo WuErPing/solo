@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 )
 
 type RunResult struct {
+	Activity *protocol.TaskActivity
 	Attempts []protocol.TaskAttempt
 	Loop     *protocol.LoopRecord
 	Stopped  bool
@@ -58,34 +60,93 @@ func StartWorker(home string, req WorkerRequest) error {
 	if !ValidToken(req.Token) || home == "" {
 		return errors.New("invalid worker")
 	}
-	bin, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
 	dir := WorkerDir(home, req.Token)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
+	// Standby dispatchers can supply a fresh token without a local claim.
+	if _, err := os.Stat(filepath.Join(dir, "lock")); errors.Is(err, os.ErrNotExist) {
+		if err := StageWorker(home, req); err != nil {
+			return err
+		}
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	return launchWorker(dir, req.Token, false)
+}
+
+var errWorkerBusy = errors.New("worker is already running")
+
+// Reacquire the original lock before inspecting a restart ticket. Only a
+// matching persisted claim may call this, never a directory scan.
+func launchWorker(dir, token string, restart bool) error {
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	cmd := exec.Command(bin, "--idea-worker")
-	cmd.Stdin = bytes.NewReader(data)
-	// Acquire before fork so there is no gap where a restarted host could
-	// mistake a starting worker for a dead one. The last close unlocks.
-	if err = prepareWorker(cmd, lock); err != nil {
+	bin, err := os.Executable()
+	if err != nil {
 		return err
 	}
+	cmd := exec.Command(bin, "--idea-worker")
+	if err = prepareWorker(cmd, lock); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return errWorkerBusy
+		}
+		return err
+	}
+	data, err := launchTicket(dir, token, restart)
+	if err != nil {
+		return err
+	}
+	cmd.Stdin = bytes.NewReader(data)
 	if err = cmd.Start(); err != nil {
 		return err
 	}
 	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func launchTicket(dir, token string, restart bool) ([]byte, error) {
+	c, err := readCheckpoint(dir, token)
+	if err != nil {
+		return nil, err
+	}
+	if c.Starts >= maxWorkerStarts || (!restart && c.Starts != 0) {
+		return nil, errors.New("worker launch limit reached")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "result.json")); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("worker result exists or cannot be read")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "stop")); err == nil {
+		return nil, context.Canceled
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	data, req, err := c.ticket()
+	if err != nil {
+		return nil, err
+	}
+	if err := req.validateStart(time.Now(), restart && c.Count == 0); err != nil {
+		return nil, err
+	}
+	c.Recovering = restart
+	c.Starts++
+	if err = c.commit(); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (req WorkerRequest) validateStart(now time.Time, unstarted bool) error {
+	if !req.Deadline.IsZero() && !now.Before(req.Deadline) {
+		return context.DeadlineExceeded
+	}
+	if unstarted && !req.End.IsZero() && !now.Before(req.End) {
+		return errors.New("start window closed before recovery")
+	}
+	if unstarted && req.Legacy && req.Job.ExpiresAt != nil && *req.Job.ExpiresAt != "" {
+		end, err := time.Parse(time.RFC3339, *req.Job.ExpiresAt)
+		if err != nil || !now.Before(end) {
+			return errors.New("schedule expired before recovery")
+		}
+	}
 	return nil
 }
 
@@ -124,6 +185,7 @@ func ServeWorker(home string, turn WorkerTurn) error {
 	}
 	defer func() { _ = lock.Close() }()
 	result := RunWorkerTurn(dir, req, turn)
+	result.Activity = ReadActivity(dir)
 	outcome := WorkerResult{Result: result, FinishedAt: time.Now().UTC()}
 	for {
 		err = Save(filepath.Join(dir, "result.json"), outcome)
@@ -157,6 +219,17 @@ func RunWorkerTurn(dir string, req WorkerRequest, turn WorkerTurn) RunResult {
 		msg := ctx.Err().Error()
 		return RunResult{Error: &msg}
 	}
+	ctx = startTelemetry(ctx, dir)
+	defer finishTelemetry(ctx)
+	var err error
+	ctx, err = withCheckpoint(ctx, dir, req.Token)
+	if err != nil {
+		msg := err.Error()
+		return RunResult{Error: &msg}
+	}
+	if Recovering(ctx) {
+		Report(ctx, "recovering")
+	}
 	go func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
@@ -172,7 +245,16 @@ func RunWorkerTurn(dir string, req WorkerRequest, turn WorkerTurn) RunResult {
 			}
 		}
 	}()
-	result := turn(ctx, dir, req)
+	var result RunResult
+	if req.Loop == nil && (req.Legacy || req.Plan.Attempts == 0) {
+		result, err = Step(ctx, "executing", func() RunResult { return turn(ctx, dir, req) })
+		if err != nil {
+			result = RunResult{Error: new(err.Error())}
+		}
+	} else {
+		// Verified tasks and loops checkpoint each provider call and check.
+		result = turn(ctx, dir, req)
+	}
 	if stopped() {
 		result.Stopped = true
 	} else if ctx.Err() != nil {
@@ -183,13 +265,20 @@ func RunWorkerTurn(dir string, req WorkerRequest, turn WorkerTurn) RunResult {
 	return result
 }
 
-// WaitWorker observes the original child without resubmitting work. A
-// canceled watcher detaches, preserving the claim and eventual report.
-func WaitWorker(ctx context.Context, home, token string, progress func(string)) (WorkerResult, bool) {
+// WaitWorker watches the original child. After a crash, launchWorker may
+// continue from durable replies, never from an unacknowledged operation.
+// A canceled watcher detaches, preserving the claim and eventual report.
+func WaitWorker(ctx context.Context, home, token string, progress func(string)) (report WorkerResult, ready bool) {
 	if !ValidToken(token) || home == "" {
 		return interrupted("Invalid worker identity."), true
 	}
 	dir := WorkerDir(home, token)
+	// Preserve the last confirmed phase on an abrupt process exit too.
+	defer func() {
+		if ready && report.Result.Activity == nil {
+			report.Result.Activity = ReadActivity(dir)
+		}
+	}()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -204,7 +293,13 @@ func WaitWorker(ctx context.Context, home, token string, progress func(string)) 
 			var outcome WorkerResult
 			switch {
 			case errors.Is(readErr, os.ErrNotExist):
-				return interrupted("Worker exited without a result. Check for partial changes before retrying."), true
+				if ctx.Err() != nil {
+					return WorkerResult{}, false
+				}
+				if result, done := recoverWorker(dir, token); done {
+					return result, true
+				}
+
 			case readErr == nil:
 				if json.Unmarshal(b, &outcome) != nil || outcome.FinishedAt.IsZero() {
 					return interrupted("Invalid worker result. Check for partial changes before retrying."), true
@@ -218,6 +313,24 @@ func WaitWorker(ctx context.Context, home, token string, progress func(string)) 
 			return WorkerResult{}, false
 		case <-ticker.C:
 		}
+	}
+}
+
+// A competing watcher may already have resumed a process. In that case
+// continue observing the lease, leaving both ownership and state intact.
+func recoverWorker(dir, token string) (WorkerResult, bool) {
+	err := launchWorker(dir, token, true)
+	switch {
+	case err == nil, errors.Is(err, errWorkerBusy):
+		return WorkerResult{}, false
+	case errors.Is(err, context.Canceled):
+		return WorkerResult{Result: RunResult{Stopped: true}, FinishedAt: time.Now().UTC()}, true
+	case errors.Is(err, context.DeadlineExceeded):
+		return WorkerResult{Result: RunResult{Error: new(err.Error())}, FinishedAt: time.Now().UTC()}, true
+	case errors.Is(err, os.ErrNotExist):
+		return interrupted("Worker exited without a checkpoint. Check for partial changes before retrying."), true
+	default:
+		return interrupted("Cannot safely resume worker: " + err.Error()), true
 	}
 }
 

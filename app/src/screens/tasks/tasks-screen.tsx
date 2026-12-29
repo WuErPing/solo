@@ -18,6 +18,7 @@ import { isNative } from "@/constants/platform";
 import { Choices, styles } from "../ideas/idea-ui";
 import { formatAt, providerName } from "../ideas/idea-model";
 import { useTasks } from "./use-tasks";
+import { TaskTimeline } from "./task-timeline";
 import { TaskDetails } from "./task-details";
 import { tabs, visibleTasks, type Tab, type Task } from "./task-model";
 
@@ -274,18 +275,21 @@ export function TasksScreen() {
             ) : null}
           </View>
         }
-        renderItem={({ item }) =>
-          expanded === key(item) ? (
-            <TaskDetails
-              id={item.id}
-              serverId={item.serverId}
-              host={item.host}
-              onClose={() => setExpanded("")}
-            />
-          ) : (
-            <TaskRow item={item} history={tab === "history"} open={() => open(item)} />
-          )
-        }
+        renderItem={({ item }) => (
+          <View style={styles.stack}>
+            {expanded === key(item) ? (
+              <TaskDetails
+                id={item.id}
+                serverId={item.serverId}
+                host={item.host}
+                onClose={() => setExpanded("")}
+              />
+            ) : (
+              <TaskRow item={item} history={tab === "history"} open={() => open(item)} />
+            )}
+            <TaskTimeline task={item} />
+          </View>
+        )}
       />
       {chosen && (
         <TaskDetails

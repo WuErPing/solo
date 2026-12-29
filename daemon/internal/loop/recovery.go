@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,9 @@ import (
 // scheduler writes loops.json. Logs use the existing per-loop file.
 func RunWorker(ctx context.Context, home, dir string, record *protocol.LoopRecord, mgr *agent.AgentManager, logger *slog.Logger) automation.RunResult {
 	store := NewStore(WithDataPath(filepath.Join(dir, "loop.json")), WithLogPath(filepath.Join(home, "logs")), WithLogger(logger))
+	if saved := store.records[record.ID]; saved != nil && saved.WorkerID == record.WorkerID {
+		record.NextLogSeq = max(record.NextLogSeq, saved.NextLogSeq)
+	}
 	store.records[record.ID] = record
 	engine := NewEngine(store, mgr, logger)
 	engine.run(ctx, record.ID)
@@ -27,26 +31,53 @@ func RunWorker(ctx context.Context, home, dir string, record *protocol.LoopRecor
 }
 
 // Persist a unique identity before starting even the first iteration.
-func (s *Store) claimWorker(id, cwd string) (*protocol.LoopRecord, error) {
+func (s *Store) claimWorker(id, cwd, home string, providers []string) (*protocol.LoopRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.records[id]
-	if r == nil || r.Status != string(StatusRunning) || r.WorkerID != "" || r.StopRequestedAt != nil || r.Cwd != cwd {
+	if r == nil || r.Status != string(StatusRunning) || r.WorkerID != "" || r.StopRequestedAt != nil || r.Cwd != cwd || !slices.Equal(loopProviders(r), providers) {
 		return nil, nil
 	}
 	r.WorkerID = uuid.NewString()
-	if err := s.saveLocked(); err != nil {
+	job := copyRecord(r)
+	job.Logs = nil
+	if home != "" {
+		if err := automation.StageWorker(home, loopRequest(job)); err != nil {
+			r.WorkerID = ""
+			return nil, err
+		}
+	}
+	if err := s.saveLocked(r.ID); err != nil {
+		automation.CleanupWorker(home, r.WorkerID)
 		r.WorkerID = ""
 		return nil, err
 	}
-	job := copyRecord(r)
-	job.Logs = nil
 	return job, nil
+}
+
+func loopProviders(r *protocol.LoopRecord) []string {
+	list := []string{agent.LoopRecordToWorkerConfig(*r).Provider}
+	if r.VerifyPrompt != nil && *r.VerifyPrompt != "" {
+		list = append(list, agent.LoopRecordToVerifierConfig(*r).Provider)
+	}
+	return list
+}
+
+func loopRequest(job *protocol.LoopRecord) automation.WorkerRequest {
+	req := automation.WorkerRequest{Token: job.WorkerID, Loop: job}
+	if job.MaxTimeMs != nil && *job.MaxTimeMs > 0 {
+		if start, err := time.Parse(time.RFC3339, job.StartedAt); err == nil {
+			req.Deadline = start.Add(time.Duration(*job.MaxTimeMs) * time.Millisecond)
+		}
+	}
+	return req
 }
 
 // Re-read queued settings on every admission attempt. A change of directory
 // must redirect the wait, and no provider call precedes a committed claim.
 func (e *Engine) acquireWorker(ctx context.Context, id string) (*protocol.LoopRecord, func()) {
+	key := "loop:" + id
+	defer e.Projects.Forget(key)
 	for ctx.Err() == nil {
 		e.store.mu.RLock()
 		r := e.store.records[id]
@@ -55,21 +86,28 @@ func (e *Engine) acquireWorker(ctx context.Context, id string) (*protocol.LoopRe
 			return nil, nil
 		}
 		dir := r.Cwd
+		providers := loopProviders(r)
+		template := r.TemplateID
 		e.store.mu.RUnlock()
-		if release, ok := e.Projects.Try(dir); ok {
-			if ctx.Err() != nil {
+		policyKey := "loop:" + template
+		if !e.Projects.Ready(policyKey, nil) {
+			e.Projects.Forget(key)
+		} else {
+			if release, ok := e.Projects.Admit(key, dir, providers, e.Projects.Priority(policyKey, 0)); ok {
+				if ctx.Err() != nil {
+					release()
+					return nil, nil
+				}
+				job, err := e.store.claimWorker(id, dir, e.WorkerHome, providers)
+				if job != nil {
+					return job, release
+				}
 				release()
-				return nil, nil
+				if err == nil {
+					continue
+				}
+				e.logger.Error("cannot claim loop", "error", err)
 			}
-			job, err := e.store.claimWorker(id, dir)
-			if job != nil {
-				return job, release
-			}
-			release()
-			if err == nil {
-				continue
-			}
-			e.logger.Error("cannot claim loop", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -86,12 +124,10 @@ func (e *Engine) startWorker(ctx context.Context, id string) {
 		return
 	}
 	defer release()
-	req := automation.WorkerRequest{Token: job.WorkerID, Loop: job}
-	if job.MaxTimeMs != nil && *job.MaxTimeMs > 0 {
-		if start, err := time.Parse(time.RFC3339, job.StartedAt); err == nil {
-			req.Deadline = start.Add(time.Duration(*job.MaxTimeMs) * time.Millisecond)
-		}
+	if ctx.Err() != nil {
+		return
 	}
+	req := loopRequest(job)
 	if err := automation.StartWorker(e.WorkerHome, req); err != nil {
 		reason := "Cannot start loop worker: " + err.Error()
 		e.commitWorker(ctx, job, automation.WorkerResult{Result: automation.RunResult{Error: &reason}, FinishedAt: time.Now().UTC()})
@@ -101,11 +137,11 @@ func (e *Engine) startWorker(ctx context.Context, id string) {
 }
 
 func (e *Engine) resumeWorker(r *protocol.LoopRecord) {
-	release, _ := e.Projects.Try(r.Cwd)
+	release, _ := e.Projects.Restore(r.Cwd, loopProviders(r))
 	e.wg.Go(func() {
 		if release == nil {
 			var err error
-			release, err = e.Projects.Wait(e.ctx, r.Cwd)
+			release, err = e.Projects.Wait(e.ctx, r.Cwd, loopProviders(r)...)
 			if err != nil {
 				return
 			}
@@ -169,6 +205,7 @@ func (s *Store) mergeResult(job *protocol.LoopRecord, outcome automation.WorkerR
 	r.CompletedAt = &r.UpdatedAt
 	r.Status = string(StatusFailed)
 	result := outcome.Result
+	r.Activity = result.Activity
 	if final := result.Loop; final != nil && final.ID == job.ID && final.WorkerID == job.WorkerID {
 		r.Iterations, r.NextLogSeq = final.Iterations, final.NextLogSeq
 		if final.Status == string(StatusSucceeded) && result.Error == nil {
@@ -182,7 +219,7 @@ func (s *Store) mergeResult(job *protocol.LoopRecord, outcome automation.WorkerR
 		r.Iterations[n-1].Status = r.Status
 	}
 	s.records[job.ID] = r
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveLocked(r.ID); err != nil {
 		s.records[job.ID] = prev
 		return err
 	}

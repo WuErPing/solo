@@ -25,16 +25,18 @@ type ScheduleAgentConfig = AgentTemplate
 // --- Schedule Run ---
 
 type ScheduleRun struct {
-	WorkerID     string  `json:"workerId,omitempty"`
-	WorkerCwd    string  `json:"workerCwd,omitempty"`
-	ID           string  `json:"id"`
-	ScheduledFor string  `json:"scheduledFor"`
-	StartedAt    string  `json:"startedAt"`
-	EndedAt      *string `json:"endedAt"`
-	Status       string  `json:"status"` // "running" | "succeeded" | "failed"
-	AgentID      *string `json:"agentId"`
-	Output       *string `json:"output"`
-	Error        *string `json:"error"`
+	WorkerProvider string        `json:"workerProvider,omitempty"`
+	Activity       *TaskActivity `json:"activity,omitempty"`
+	WorkerID       string        `json:"workerId,omitempty"`
+	WorkerCwd      string        `json:"workerCwd,omitempty"`
+	ID             string        `json:"id"`
+	ScheduledFor   string        `json:"scheduledFor"`
+	StartedAt      string        `json:"startedAt"`
+	EndedAt        *string       `json:"endedAt"`
+	Status         string        `json:"status"` // "running" | "succeeded" | "failed"
+	AgentID        *string       `json:"agentId"`
+	Output         *string       `json:"output"`
+	Error          *string       `json:"error"`
 }
 
 // --- Stored Schedule ---

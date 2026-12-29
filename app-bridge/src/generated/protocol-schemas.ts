@@ -84,6 +84,23 @@ export const DaemonVersionSwitchRequestedStatusPayloadSchema = z.object({
 });
 export type DaemonVersionSwitchRequestedStatusPayload = z.infer<typeof DaemonVersionSwitchRequestedStatusPayloadSchema>;
 
+export const TaskEventSchema = z.object({
+  phase: z.string(),
+  at: z.string(),
+});
+export type TaskEvent = z.infer<typeof TaskEventSchema>;
+
+export const TaskActivitySchema = z.object({
+  phase: z.string(),
+  heartbeatAt: z.string(),
+  progressAt: z.string(),
+  providerAt: z.string().optional(),
+  warning: z.string().optional(),
+  recoveries: z.number(),
+  events: z.array(TaskEventSchema).optional(),
+});
+export type TaskActivity = z.infer<typeof TaskActivitySchema>;
+
 export const TaskAttemptSchema = z.object({
   startedAt: z.string(),
   finishedAt: z.string().optional(),
@@ -94,6 +111,8 @@ export const TaskAttemptSchema = z.object({
 export type TaskAttempt = z.infer<typeof TaskAttemptSchema>;
 
 export const IdeaRunSchema = z.object({
+  id: z.string().optional(),
+  activity: TaskActivitySchema.nullable().optional(),
   agentId: z.string().optional(),
   attempts: z.array(TaskAttemptSchema).optional(),
   scheduledAt: z.string(),
@@ -111,6 +130,8 @@ export const IdeaRunSchema = z.object({
 export type IdeaRun = z.infer<typeof IdeaRunSchema>;
 
 export const IdeaPlanSchema = z.object({
+  priority: z.number().optional(),
+  dependsOn: z.array(z.string()).optional(),
   catchUp: z.boolean().nullable().optional(),
   keepRunning: z.boolean().nullable().optional(),
   agentSession: z.boolean().optional(),
@@ -157,6 +178,8 @@ export const IdeaSchema = z.object({
 export type Idea = z.infer<typeof IdeaSchema>;
 
 export const IdeasRequestSchema = z.object({
+  source: z.string().optional(),
+  before: z.number().optional(),
   type: z.string(),
   requestId: z.string(),
   action: z.string(),
@@ -168,7 +191,21 @@ export const IdeasRequestSchema = z.object({
 });
 export type IdeasRequest = z.infer<typeof IdeasRequestSchema>;
 
+export const TaskHistoryEntrySchema = z.object({
+  seq: z.number(),
+  id: z.string(),
+  source: z.string(),
+  taskId: z.string(),
+  status: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
+  summary: z.string(),
+  activity: TaskActivitySchema.nullable().optional(),
+});
+export type TaskHistoryEntry = z.infer<typeof TaskHistoryEntrySchema>;
+
 export const TaskSummarySchema = z.object({
+  activity: TaskActivitySchema.nullable().optional(),
   id: z.string(),
   source: z.string(),
   title: z.string(),
@@ -184,6 +221,7 @@ export const TaskSummarySchema = z.object({
 export type TaskSummary = z.infer<typeof TaskSummarySchema>;
 
 export const IdeasResponsePayloadSchema = z.object({
+  history: z.array(TaskHistoryEntrySchema).optional(),
   tasks: z.array(TaskSummarySchema).optional(),
   requestId: z.string(),
   ideas: z.array(IdeaSchema),

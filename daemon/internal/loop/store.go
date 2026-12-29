@@ -8,17 +8,26 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WuErPing/solo/daemon/internal/automation"
+	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/protocol"
 )
 
 // StoreOption configures a Store.
 type StoreOption func(*Store)
+
+// WithDatabase uses the host task database. Keep the data path as the
+// location of the worker directories for restart recovery.
+func WithDatabase(db *taskdb.DB) StoreOption {
+	return func(s *Store) { s.db = db }
+}
 
 // WithDataPath sets the JSON persistence path. Empty disables persistence.
 func WithDataPath(path string) StoreOption {
@@ -41,8 +50,10 @@ func WithLogger(logger *slog.Logger) StoreOption {
 	}
 }
 
-// Store is an in-memory loop record store with optional JSON persistence.
+// Store tracks loop records with optional database or worker-file persistence.
 type Store struct {
+	db       *taskdb.DB
+	loadErr  error
 	mu       sync.RWMutex
 	records  map[string]*protocol.LoopRecord
 	dataPath string
@@ -59,12 +70,14 @@ func NewStore(opts ...StoreOption) *Store {
 		opt(s)
 	}
 	if s.dataPath != "" {
-		if err := s.load(); err != nil && s.logger != nil {
-			s.logger.Warn("failed to load loops", "error", err)
+		if s.loadErr = s.load(); s.loadErr != nil && s.logger != nil {
+			s.logger.Warn("failed to load loops", "error", s.loadErr)
 		}
 	}
 	return s
 }
+
+func (s *Store) LoadError() error { return s.loadErr }
 
 func generateID() string {
 	b := make([]byte, 8)
@@ -77,7 +90,11 @@ func nowISO() string {
 }
 
 // Create creates a new loop record and persists it.
-func (s *Store) Create(req protocol.LoopRunRequest, defaultProvider func() (string, error)) (*protocol.LoopRecord, error) { //nolint:gocyclo // grandfathered CC=22
+func (s *Store) Create(req protocol.LoopRunRequest, defaultProvider func() (string, error)) (*protocol.LoopRecord, error) {
+	return s.create(req, defaultProvider, generateID())
+}
+
+func (s *Store) create(req protocol.LoopRunRequest, defaultProvider func() (string, error), templateID string) (*protocol.LoopRecord, error) { //nolint:gocyclo // grandfathered CC=22
 	if strings.TrimSpace(req.Prompt) == "" {
 		return nil, fmt.Errorf("prompt is required")
 	}
@@ -150,7 +167,7 @@ func (s *Store) Create(req protocol.LoopRunRequest, defaultProvider func() (stri
 	now := nowISO()
 	record := &protocol.LoopRecord{
 		ID:                    generateID(),
-		TemplateID:            generateID(),
+		TemplateID:            templateID,
 		Prompt:                req.Prompt,
 		Cwd:                   req.Cwd,
 		Provider:              provider,
@@ -186,15 +203,15 @@ func (s *Store) Create(req protocol.LoopRunRequest, defaultProvider func() (stri
 	record.NextLogSeq = 2
 
 	s.mu.Lock()
-	s.records[record.ID] = record
-	err := s.saveLocked()
+	err := s.publishLocked(record)
+	result := copyRecord(record)
 	s.mu.Unlock()
 
 	if err != nil {
 		return nil, err
 	}
 
-	return copyRecord(record), nil
+	return result, nil
 }
 
 // List returns loop summaries sorted by UpdatedAt descending.
@@ -268,6 +285,7 @@ func (s *Store) Update(id string, input UpdateInput) (*protocol.LoopRecord, erro
 		return nil, fmt.Errorf("no fields to update")
 	}
 
+	r = copyRecord(r)
 	if input.Name != nil {
 		r.Name = input.Name
 	}
@@ -303,7 +321,7 @@ func (s *Store) Update(id string, input UpdateInput) (*protocol.LoopRecord, erro
 		r.VerifierModel = input.VerifierAgentTemplate.Model
 	}
 	r.UpdatedAt = nowISO()
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	result := copyRecord(r)
 	s.mu.Unlock()
 	if err != nil {
@@ -327,7 +345,10 @@ func (s *Store) Delete(id string) error {
 	}
 
 	delete(s.records, id)
-	err := s.saveLocked()
+	err := s.saveLocked(id)
+	if err != nil {
+		s.records[id] = r
+	}
 	s.mu.Unlock()
 
 	// Remove log file if separate log storage is enabled
@@ -373,11 +394,17 @@ func (s *Store) DeleteTemplate(templateID string) error {
 		return fmt.Errorf("cannot delete template with running instances")
 	}
 
-	// Delete all matching records
+	previous := make(map[string]*protocol.LoopRecord, len(idsToDelete))
 	for _, id := range idsToDelete {
+		previous[id] = s.records[id]
 		delete(s.records, id)
 	}
-	err := s.saveLocked()
+	err := s.saveLocked(idsToDelete...)
+	if err != nil {
+		for id, r := range previous {
+			s.records[id] = r
+		}
+	}
 	s.mu.Unlock()
 
 	// Remove log files if separate log storage is enabled
@@ -409,6 +436,7 @@ func (s *Store) Stop(id string) (*protocol.LoopRecord, error) {
 		return nil, fmt.Errorf("loop is not running")
 	}
 
+	r = copyRecord(r)
 	now := nowISO()
 	if r.WorkerID != "" {
 		if err := automation.StopWorker(filepath.Dir(s.dataPath), r.WorkerID); err != nil {
@@ -420,7 +448,7 @@ func (s *Store) Stop(id string) (*protocol.LoopRecord, error) {
 	}
 	r.StopRequestedAt = &now
 	r.UpdatedAt = now
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	result := copyRecord(r)
 	s.mu.Unlock()
 	if err != nil {
@@ -451,6 +479,7 @@ func (s *Store) AppendLog(id string, entry protocol.LoopLogEntry) error {
 		s.mu.Unlock()
 		return fmt.Errorf("loop not found")
 	}
+	r = copyRecord(r)
 	entry.Seq = r.NextLogSeq
 	r.NextLogSeq++
 	r.UpdatedAt = nowISO()
@@ -466,7 +495,7 @@ func (s *Store) AppendLog(id string, entry protocol.LoopLogEntry) error {
 		r.Logs = append(r.Logs, entry)
 	}
 
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	s.mu.Unlock()
 
 	return err
@@ -489,7 +518,7 @@ func (s *Store) appendLogToFile(id string, entry protocol.LoopLogEntry) error {
 	if err != nil {
 		return fmt.Errorf("open log file: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	b, err := json.Marshal(entry)
 	if err != nil {
@@ -574,12 +603,13 @@ func (s *Store) AppendIteration(id string, iter protocol.LoopIterationRecord) er
 		s.mu.Unlock()
 		return fmt.Errorf("loop not found")
 	}
+	r = copyRecord(r)
 	r.Iterations = append(r.Iterations, iter)
 	idx := len(r.Iterations)
 	r.ActiveIteration = &idx
 	r.ActiveWorkerAgentID = iter.WorkerAgentID
 	r.UpdatedAt = nowISO()
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	s.mu.Unlock()
 
 	return err
@@ -594,6 +624,7 @@ func (s *Store) UpdateIteration(id string, iter protocol.LoopIterationRecord) er
 		s.mu.Unlock()
 		return fmt.Errorf("loop not found")
 	}
+	r = copyRecord(r)
 	found := false
 	for i := range r.Iterations {
 		if r.Iterations[i].Index == iter.Index {
@@ -607,7 +638,7 @@ func (s *Store) UpdateIteration(id string, iter protocol.LoopIterationRecord) er
 		return fmt.Errorf("iteration not found")
 	}
 	r.UpdatedAt = nowISO()
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	s.mu.Unlock()
 
 	return err
@@ -623,6 +654,7 @@ func (s *Store) SetStatus(id string, status Status, failureReason *string) (*pro
 		return nil, fmt.Errorf("loop not found")
 	}
 
+	r = copyRecord(r)
 	r.Status = string(status)
 	now := nowISO()
 	r.UpdatedAt = now
@@ -642,13 +674,29 @@ func (s *Store) SetStatus(id string, status Status, failureReason *string) (*pro
 		})
 		r.NextLogSeq++
 	}
-	err := s.saveLocked()
+	err := s.publishLocked(r)
 	result := copyRecord(r)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// publishLocked commits a replacement while holding the write lock. Failed
+// writes must never leave a different runnable state in memory and on disk.
+func (s *Store) publishLocked(r *protocol.LoopRecord) error {
+	old := s.records[r.ID]
+	s.records[r.ID] = r
+	if err := s.saveLocked(r.ID); err != nil {
+		if old == nil {
+			delete(s.records, r.ID)
+		} else {
+			s.records[r.ID] = old
+		}
+		return err
+	}
+	return nil
 }
 
 // Save persists the store to disk.
@@ -659,7 +707,16 @@ func (s *Store) Save() error {
 }
 
 // saveLocked persists the store to disk. Caller must hold s.mu.
-func (s *Store) saveLocked() error {
+func (s *Store) saveLocked(changed ...string) error {
+	if s.db != nil && len(changed) > 0 {
+		data := make(map[string]*protocol.LoopRecord, len(changed))
+		for _, id := range changed {
+			if r := s.records[id]; r != nil {
+				data[id] = s.truncateForStorage(r)
+			}
+		}
+		return s.db.SaveLoops(data, changed...)
+	}
 	if s.dataPath == "" {
 		return nil
 	}
@@ -670,6 +727,9 @@ func (s *Store) saveLocked() error {
 		data[k] = record
 	}
 
+	if s.db != nil {
+		return s.db.SaveLoops(data)
+	}
 	return automation.Save(s.dataPath, data)
 }
 
@@ -703,20 +763,64 @@ func (s *Store) truncateForStorage(r *protocol.LoopRecord) *protocol.LoopRecord 
 	return &record
 }
 
-// truncateString keeps the last maxBytes of s, prepending "[truncated] " if truncated.
+// migrateLogs may be called again if the daemon stopped between writing
+// a log and clearing its embedded copy in the task database.
+func (s *Store) migrateLogs(record *protocol.LoopRecord) error {
+	existing, err := s.ReadLogs(record.ID)
+	if err != nil {
+		return err
+	}
+	seen := make(map[int]protocol.LoopLogEntry, len(existing))
+	for _, entry := range existing {
+		seen[entry.Seq] = entry
+	}
+	for _, entry := range record.Logs {
+		if previous, ok := seen[entry.Seq]; ok {
+			if !reflect.DeepEqual(previous, entry) {
+				return fmt.Errorf("conflicting log entry %d", entry.Seq)
+			}
+			continue
+		}
+		if err := s.appendLogToFile(record.ID, entry); err != nil {
+			return err
+		}
+	}
+	f, err := os.OpenFile(s.getLogFilePath(record.ID), os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Sync()
+}
+
+// Keep a UTF-8 suffix within the byte limit, including the marker.
 func truncateString(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
 	}
-	truncated := s[len(s)-maxBytes:]
-	return "[truncated] " + truncated
+	const prefix = "[truncated] "
+	if maxBytes <= len(prefix) {
+		return prefix[:max(0, maxBytes)]
+	}
+	start := len(s) - maxBytes + len(prefix)
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return prefix + s[start:]
 }
 
-func (s *Store) load() error { //nolint:gocyclo // grandfathered CC=33; tracked for split
+func (s *Store) load() error {
 	if s.dataPath == "" {
 		return nil
 	}
 
+	if s.db != nil {
+		data, err := s.db.Loops()
+		if err != nil {
+			return err
+		}
+		return s.restore(data)
+	}
 	b, err := os.ReadFile(s.dataPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -730,6 +834,18 @@ func (s *Store) load() error { //nolint:gocyclo // grandfathered CC=33; tracked 
 		return fmt.Errorf("unmarshal loops: %w", err)
 	}
 
+	return s.restore(data)
+}
+
+func (s *Store) restore(data map[string]*protocol.LoopRecord) error { //nolint:gocyclo // legacy migration
+	if data == nil {
+		return fmt.Errorf("invalid loop snapshot")
+	}
+	for id, r := range data {
+		if r == nil || r.ID != id || filepath.Base(id) != id || id == "" {
+			return fmt.Errorf("invalid loop record")
+		}
+	}
 	// Migrate legacy records without templateID
 	// Group records by name+cwd to identify templates
 	needsSave := false
@@ -776,8 +892,10 @@ func (s *Store) load() error { //nolint:gocyclo // grandfathered CC=33; tracked 
 			if s.logger != nil {
 				s.logger.Info("migrated legacy loop record", "id", record.ID, "templateID", record.TemplateID, "name", name)
 			}
-		} else {
-			// Record has templateID, check if it should be regrouped
+		} else if s.db == nil {
+			// Preserve explicit IDs in the database. Scheduler dependencies
+			// reference them even for distinct templates sharing a name and cwd.
+			// The legacy file reader still regroups historical duplicates.
 			expectedTID, exists := templateGroups[key]
 			if !exists {
 				// First time seeing this name+cwd with a templateID
@@ -793,25 +911,16 @@ func (s *Store) load() error { //nolint:gocyclo // grandfathered CC=33; tracked 
 		}
 	}
 
-	// Migrate logs from JSON to separate files when logPath is configured
 	if s.logPath != "" {
 		for _, record := range data {
-			if len(record.Logs) > 0 {
-				// Write all log entries to separate log file
-				for _, entry := range record.Logs {
-					if err := s.appendLogToFile(record.ID, entry); err != nil {
-						if s.logger != nil {
-							s.logger.Warn("failed to migrate log entry", "id", record.ID, "error", err)
-						}
-					}
-				}
-				// Clear logs from record
-				record.Logs = nil
-				needsSave = true
-				if s.logger != nil {
-					s.logger.Info("migrated logs to separate file", "id", record.ID)
-				}
+			if len(record.Logs) == 0 {
+				continue
 			}
+			if err := s.migrateLogs(record); err != nil {
+				return fmt.Errorf("migrate loop %s logs: %w", record.ID, err)
+			}
+			record.Logs = nil
+			needsSave = true
 		}
 	}
 
@@ -837,6 +946,7 @@ func (s *Store) load() error { //nolint:gocyclo // grandfathered CC=33; tracked 
 			if s.logger != nil {
 				s.logger.Warn("failed to save migrated loops", "error", err)
 			}
+			return err
 		}
 	}
 
@@ -993,7 +1103,7 @@ func (s *Store) CreateInstance(templateID string, req protocol.LoopRunRequest, d
 	var template *protocol.LoopRecord
 	for _, r := range s.records {
 		if r.TemplateID == templateID {
-			template = r
+			template = copyRecord(r)
 			break
 		}
 	}
@@ -1029,23 +1139,7 @@ func (s *Store) CreateInstance(templateID string, req protocol.LoopRunRequest, d
 		req.VerifierAgentTemplate = template.VerifierAgentTemplate
 	}
 
-	record, err := s.Create(req, defaultProvider)
-	if err != nil {
-		return nil, err
-	}
-
-	// Re-assign the templateID to link this instance to the template
-	s.mu.Lock()
-	record.TemplateID = templateID
-	s.records[record.ID] = record
-	err = s.saveLocked()
-	s.mu.Unlock()
-
-	if err != nil {
-		return nil, err
-	}
-
-	return copyRecord(record), nil
+	return s.create(req, defaultProvider, templateID)
 }
 
 // ListTemplates returns a summary of each unique template.

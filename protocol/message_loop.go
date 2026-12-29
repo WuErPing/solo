@@ -43,6 +43,7 @@ type LoopIterationRecord struct {
 }
 
 type LoopRecord struct {
+	Activity              *TaskActivity         `json:"activity,omitempty"`
 	WorkerID              string                `json:"workerId,omitempty"`
 	ID                    string                `json:"id"`
 	TemplateID            string                `json:"templateID,omitempty"`

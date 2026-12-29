@@ -2,8 +2,10 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,7 +17,7 @@ import (
 
 func metered(id string) bool { return id == "auto" || id == "kimi" || id == "codex" }
 
-func validateExecution(p protocol.IdeaPlan) error {
+func validateAgentSession(p protocol.IdeaPlan) error {
 	if p.AgentSession {
 		if p.Repeat != "now" || p.Attempts != 0 || p.Check != "" || p.VerifyPrompt != "" {
 			return errors.New("an Agent session requires a single immediate run without automatic verification")
@@ -23,6 +25,13 @@ func validateExecution(p protocol.IdeaPlan) error {
 		if p.Provider == "kimi" && p.ModeID == "yolo" {
 			return errors.New("choose a supported interactive Kimi mode")
 		}
+	}
+	return nil
+}
+
+func validateExecution(p protocol.IdeaPlan) error {
+	if err := validateAgentSession(p); err != nil {
+		return err
 	}
 	switch p.Provider {
 	case "auto", "kimi", "codex":
@@ -174,9 +183,30 @@ func (s *Ideas) execute(parent context.Context, i protocol.Idea, job protocol.St
 // RunWorkerTask keeps the original account, start window, quota checks and
 // verification rules for all attempts, even while the daemon is unavailable.
 func RunWorkerTask(ctx context.Context, dir string, req automation.WorkerRequest, r Runner, source QuotaSource) RunResult {
-	var attempts []protocol.TaskAttempt
+	if automation.Recovering(ctx) && !automation.Replaying(ctx) {
+		plan := req.Plan
+		plan.Provider = req.Job.Target.ProviderID
+		if err := (&Ideas{now: time.Now}).checkTurn(ctx, plan, req.End, source); err != nil {
+			return taskError(err.Error())
+		}
+	}
+	var attempts, prior []protocol.TaskAttempt
+	if automation.Replaying(ctx) {
+		if b, err := os.ReadFile(filepath.Join(dir, "attempts.json")); err == nil {
+			_ = json.Unmarshal(b, &prior)
+		}
+	}
 	progress := func(index int, a protocol.TaskAttempt) error {
+		if index < len(prior) {
+			a.StartedAt = prior[index].StartedAt
+			if a.FinishedAt != "" && prior[index].FinishedAt != "" {
+				a.FinishedAt = prior[index].FinishedAt
+			}
+		}
 		attempts = append(attempts[:index], a)
+		if automation.Replaying(ctx) {
+			return nil
+		}
 		return automation.Save(filepath.Join(dir, "attempts.json"), attempts)
 	}
 	result := (&Ideas{now: time.Now}).runAttempts(ctx, req.Job, req.Plan, req.End, r, source, progress)
@@ -197,7 +227,7 @@ func (s *Ideas) runAttempts(ctx context.Context, job protocol.StoredSchedule, p 
 		return s.checkTurn(ctx, p, end, source)
 	}
 	for index := 0; index < p.Attempts; index++ {
-		if index > 0 {
+		if index > 0 && !automation.Replaying(ctx) {
 			if err := checkBudget(); err != nil {
 				return taskError(err.Error())
 			}
@@ -206,7 +236,10 @@ func (s *Ideas) runAttempts(ctx context.Context, job protocol.StoredSchedule, p 
 		if err := progress(index, a); err != nil {
 			return taskError(err.Error())
 		}
-		result := runTask(ctx, r, job, false)
+		result, err := automation.Step(ctx, "executing", func() RunResult { return runTask(ctx, r, job, false) })
+		if err != nil {
+			return taskError(err.Error())
+		}
 		var report protocol.IdeaRun
 		completeIdeaRun(&report, result)
 		a.Summary = report.Summary
@@ -221,7 +254,7 @@ func (s *Ideas) runAttempts(ctx context.Context, job protocol.StoredSchedule, p 
 			if err := progress(index, a); err != nil {
 				return taskError(err.Error())
 			}
-			passed, feedback, err := verifyTask(ctx, r, job, p, report.Output, checkBudget)
+			passed, feedback, err := checkedVerification(ctx, r, job, p, report.Output, checkBudget)
 			a.Feedback = feedback
 			switch {
 			case err != nil:
@@ -250,7 +283,33 @@ func (s *Ideas) runAttempts(ctx context.Context, job protocol.StoredSchedule, p 
 	return taskError("invalid attempt limit")
 }
 
-func verifyTask(ctx context.Context, r Runner, job protocol.StoredSchedule, p protocol.IdeaPlan, output string, checkBudget func() error) (bool, string, error) {
+type verdict struct {
+	Passed   bool
+	Feedback string
+	Error    string
+}
+
+func checkedVerification(ctx context.Context, r Runner, job protocol.StoredSchedule, p protocol.IdeaPlan, output string, checkBudget func() error) (bool, string, error) {
+	if p.Check == "" && !automation.Replaying(ctx) {
+		if err := checkBudget(); err != nil {
+			return false, "", err
+		}
+	}
+	v, err := automation.Step(ctx, "verifying", func() verdict {
+		passed, feedback, err := verifyTask(ctx, r, job, p, output)
+		v := verdict{Passed: passed, Feedback: feedback}
+		if err != nil {
+			v.Error = err.Error()
+		}
+		return v
+	})
+	if v.Error != "" {
+		err = errors.New(v.Error)
+	}
+	return v.Passed, v.Feedback, err
+}
+
+func verifyTask(ctx context.Context, r Runner, job protocol.StoredSchedule, p protocol.IdeaPlan, output string) (bool, string, error) {
 	if p.Check != "" {
 		code, out, stderr, err := automation.Check(ctx, p.Cwd, p.Check, 30*time.Minute)
 		if ctx.Err() != nil {
@@ -264,9 +323,6 @@ func verifyTask(ctx context.Context, r Runner, job protocol.StoredSchedule, p pr
 			text = text[len(text)-2000:]
 		}
 		return err == nil, fmt.Sprintf("Exit %d. %s", code, string(text)), nil
-	}
-	if err := checkBudget(); err != nil {
-		return false, "", err
 	}
 	job.Target = protocol.ScheduleTarget{Type: "provider", ProviderID: p.Provider}
 	job.Prompt = fmt.Sprintf("Review only. Do not edit files. Return only JSON {\"passed\":bool,\"reason\":string}.\nCriteria: %s\nTask: %s\nWorker report: %s", p.VerifyPrompt, job.Prompt, output)

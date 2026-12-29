@@ -14,7 +14,7 @@ const runtime = vi.hoisted(() => ({
   visible: true,
   client: {
     getLastServerInfoMessage: () => ({
-      capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: true, taskRecovery: true },
+      capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: true, taskRecovery: true, taskScheduler: true },
     }),
     schedules: { ideas: vi.fn() },
   },
@@ -273,7 +273,7 @@ it("defaults interval tasks with verification to recovery and preserves explicit
 it("lets users explicitly clear unsupported recovery options on an older host", async () => {
   runtime.online = true;
   const info = vi.spyOn(runtime.client, "getLastServerInfoMessage").mockReturnValue({
-    capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: false, taskRecovery: false },
+    capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: false, taskRecovery: false, taskScheduler: false },
   });
   try {
     const plan = {
@@ -328,4 +328,26 @@ it("keeps a one-off run separate from a schedule draft and only submits after co
     ),
   );
   await waitFor(() => expect(book.snapshot().drafts.map((d) => d.key)).toEqual(["schedule:local"]));
+});
+
+it("saves host-scoped prerequisites and priority on a scheduled task", async () => {
+  runtime.online = true;
+  const plan = {
+    cwd: "/code", provider: "kimi", reserve: 50, repeat: "daily", zone: "Asia/Shanghai",
+    date: "2026-12-27", start: "00:00", end: "08:00",
+  };
+  const item = { ...entry, task: { status: "queued", plan } };
+  getIdeaLibrary("a")!.receive([item], true);
+  rpc.mockImplementation(async (req) => req.action === "overview"
+    ? { tasks: [{ source: "schedule", id: "123", title: "Compile" }] }
+    : { ideas: [item] });
+  render(page({ action: "schedule", item }));
+  fireEvent.click(screen.getByText("Advanced options"));
+  fireEvent.click(screen.getByText("High"));
+  fireEvent.click(screen.getByText("Choose prerequisites"));
+  fireEvent.click(await screen.findByText("Compile"));
+  fireEvent.click(screen.getByTestId("idea-submit"));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith(expect.objectContaining({
+    action: "plan", plan: expect.objectContaining({ priority: 1, dependsOn: ["schedule:123"] }),
+  })));
 });

@@ -1,3 +1,4 @@
+import { QueueOptions } from "./queue-options";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { useSessionStore } from "@/stores/session-store";
@@ -8,6 +9,8 @@ import { type IdeaPlan, providerName, repeatName, metered } from "./idea-model";
 
 export function PlanFields({
   advanced,
+  scheduler,
+  taskId,
   recovery,
   runOnce,
   entries,
@@ -16,6 +19,8 @@ export function PlanFields({
   change,
 }: {
   advanced: boolean;
+  scheduler: boolean;
+  taskId?: string;
   recovery: boolean;
   runOnce: boolean;
   entries?: ProviderSnapshotEntry[];
@@ -102,7 +107,11 @@ export function PlanFields({
       {advanced && (
         <>
           {!runOnce && <Verification plan={plan} change={change} />}
-          <Settings plan={plan} change={change} entries={entries} />
+          <Settings plan={plan} change={change} entries={entries}>
+            {!runOnce && scheduler && (
+              <QueueOptions serverId={serverId} taskId={taskId} plan={plan} change={change} />
+            )}
+          </Settings>
         </>
       )}
       {!runOnce && <RecoveryOptions supported={recovery} plan={plan} change={change} />}
@@ -364,7 +373,7 @@ function TimeoutOptions({ plan, change }: Options) {
   );
 }
 
-function Settings({ plan, change, entries }: Options & { entries?: ProviderSnapshotEntry[] }) {
+function Settings({ plan, change, entries, children }: React.PropsWithChildren<Options & { entries?: ProviderSnapshotEntry[] }>) {
   const options =
     plan.provider === "kimi" && !plan.agentSession
       ? [
@@ -381,6 +390,7 @@ function Settings({ plan, change, entries }: Options & { entries?: ProviderSnaps
       </Button>
       {more && (
         <>
+          {children}
           <TimeoutOptions plan={plan} change={change} />
           {plan.provider === "auto" ? (
             <Text style={styles.meta}>

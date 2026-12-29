@@ -79,3 +79,7 @@ describe("buildNotificationRoute", () => {
     ).toBe("/h/srv%2Fwith%2Fslash/agent/agent%20with%20space");
   });
 });
+
+it("opens the matching host for task alerts", () => {
+  expect(buildNotificationRoute({ serverId: "a/b", reason: "task" })).toBe("/tasks?serverId=a%2Fb");
+});

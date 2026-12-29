@@ -3,26 +3,28 @@ package protocol
 // genzod
 // IdeaPlan uses wall-clock times in Zone. End limits admission, not completion.
 type IdeaPlan struct {
-	CatchUp         *bool  `json:"catchUp,omitempty"`
-	KeepRunning     *bool  `json:"keepRunning,omitempty"`
-	AgentSession    bool   `json:"agentSession,omitempty"`
-	Cron            string `json:"cron,omitempty"`
-	IntervalMinutes int    `json:"intervalMinutes,omitempty"`
-	Check           string `json:"check,omitempty"`
-	VerifyPrompt    string `json:"verifyPrompt,omitempty"`
-	Attempts        int    `json:"attempts,omitempty"`
-	TimeoutMinutes  int    `json:"timeoutMinutes,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ModeID          string `json:"modeId,omitempty"`
-	Thinking        string `json:"thinking,omitempty"`
-	Cwd             string `json:"cwd"`
-	Provider        string `json:"provider"`
-	Reserve         int    `json:"reserve"`
-	Zone            string `json:"zone"`
-	Date            string `json:"date"`
-	Start           string `json:"start"`
-	End             string `json:"end"`
-	Repeat          string `json:"repeat"`
+	Priority        int      `json:"priority,omitempty"`
+	DependsOn       []string `json:"dependsOn,omitempty"`
+	CatchUp         *bool    `json:"catchUp,omitempty"`
+	KeepRunning     *bool    `json:"keepRunning,omitempty"`
+	AgentSession    bool     `json:"agentSession,omitempty"`
+	Cron            string   `json:"cron,omitempty"`
+	IntervalMinutes int      `json:"intervalMinutes,omitempty"`
+	Check           string   `json:"check,omitempty"`
+	VerifyPrompt    string   `json:"verifyPrompt,omitempty"`
+	Attempts        int      `json:"attempts,omitempty"`
+	TimeoutMinutes  int      `json:"timeoutMinutes,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	ModeID          string   `json:"modeId,omitempty"`
+	Thinking        string   `json:"thinking,omitempty"`
+	Cwd             string   `json:"cwd"`
+	Provider        string   `json:"provider"`
+	Reserve         int      `json:"reserve"`
+	Zone            string   `json:"zone"`
+	Date            string   `json:"date"`
+	Start           string   `json:"start"`
+	End             string   `json:"end"`
+	Repeat          string   `json:"repeat"`
 }
 
 // genzod
@@ -46,6 +48,8 @@ type TaskAttempt struct {
 
 // genzod
 type IdeaRun struct {
+	ID           string        `json:"id,omitempty"`
+	Activity     *TaskActivity `json:"activity,omitempty"`
 	AgentID      string        `json:"agentId,omitempty"`
 	Attempts     []TaskAttempt `json:"attempts,omitempty"`
 	ScheduledAt  string        `json:"scheduledAt"`
@@ -75,6 +79,8 @@ type Idea struct {
 
 // genzod
 type IdeasRequest struct {
+	Source    string    `json:"source,omitempty"`
+	Before    int       `json:"before,omitempty"`
 	Type      string    `json:"type"`
 	RequestID string    `json:"requestId"`
 	Action    string    `json:"action"`
@@ -89,25 +95,27 @@ func (m IdeasRequest) MsgType() string { return "ideas/request" }
 
 // genzod
 type TaskSummary struct {
-	ID         string `json:"id"`
-	Source     string `json:"source"`
-	Title      string `json:"title"`
-	Status     string `json:"status"`
-	Provider   string `json:"provider"`
-	Cwd        string `json:"cwd"`
-	NextAt     string `json:"nextAt,omitempty"`
-	LastAt     string `json:"lastAt,omitempty"`
-	LastStatus string `json:"lastStatus,omitempty"`
-	Detail     string `json:"detail,omitempty"`
-	Summary    string `json:"summary,omitempty"`
+	Activity   *TaskActivity `json:"activity,omitempty"`
+	ID         string        `json:"id"`
+	Source     string        `json:"source"`
+	Title      string        `json:"title"`
+	Status     string        `json:"status"`
+	Provider   string        `json:"provider"`
+	Cwd        string        `json:"cwd"`
+	NextAt     string        `json:"nextAt,omitempty"`
+	LastAt     string        `json:"lastAt,omitempty"`
+	LastStatus string        `json:"lastStatus,omitempty"`
+	Detail     string        `json:"detail,omitempty"`
+	Summary    string        `json:"summary,omitempty"`
 }
 
 // genzod
 type IdeasResponsePayload struct {
-	Tasks     []TaskSummary `json:"tasks,omitempty"`
-	RequestID string        `json:"requestId"`
-	Ideas     []Idea        `json:"ideas"`
-	Error     *string       `json:"error"`
+	History   []TaskHistoryEntry `json:"history,omitempty"`
+	Tasks     []TaskSummary      `json:"tasks,omitempty"`
+	RequestID string             `json:"requestId"`
+	Ideas     []Idea             `json:"ideas"`
+	Error     *string            `json:"error"`
 }
 
 // genzod
@@ -117,3 +125,33 @@ type IdeasResponse struct {
 }
 
 func (m IdeasResponse) MsgType() string { return "ideas/response" }
+
+// genzod
+type TaskEvent struct {
+	Phase string `json:"phase"`
+	At    string `json:"at"`
+}
+
+// genzod
+type TaskActivity struct {
+	Phase       string      `json:"phase"`
+	HeartbeatAt string      `json:"heartbeatAt"`
+	ProgressAt  string      `json:"progressAt"`
+	ProviderAt  string      `json:"providerAt,omitempty"`
+	Warning     string      `json:"warning,omitempty"`
+	Recoveries  int         `json:"recoveries"`
+	Events      []TaskEvent `json:"events,omitempty"`
+}
+
+// genzod
+type TaskHistoryEntry struct {
+	Seq        int           `json:"seq"`
+	ID         string        `json:"id"`
+	Source     string        `json:"source"`
+	TaskID     string        `json:"taskId"`
+	Status     string        `json:"status"`
+	StartedAt  string        `json:"startedAt"`
+	FinishedAt string        `json:"finishedAt"`
+	Summary    string        `json:"summary"`
+	Activity   *TaskActivity `json:"activity,omitempty"`
+}

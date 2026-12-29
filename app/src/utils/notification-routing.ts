@@ -31,6 +31,7 @@ export function resolveNotificationTarget(data: NotificationData): {
 
 export function buildNotificationRoute(data: NotificationData): NotificationRoute {
   const { serverId, agentId, workspaceId } = resolveNotificationTarget(data);
+  if (serverId && data?.reason === "task") return `/tasks?serverId=${encodeURIComponent(serverId)}` as const;
   if (serverId && agentId) {
     if (workspaceId) {
       const base = buildHostWorkspaceRoute(serverId, workspaceId);

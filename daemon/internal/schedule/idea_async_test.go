@@ -230,6 +230,11 @@ func TestWorkerLossDoesNotReplay(t *testing.T) {
 	}
 	// The worker exited before the scheduler saw the last checkpoint.
 	dir := automation.WorkerDir(filepath.Dir(path), s.records[i.ID].Task.WorkerID)
+	// Simulate a pre-checkpoint worker: attempt status alone doesn't prove
+	// whether the verification command was already submitted.
+	if err := os.Remove(filepath.Join(dir, "checkpoint.json")); err != nil {
+		t.Fatal(err)
+	}
 	attempts := []protocol.TaskAttempt{{Status: "verifying", StartedAt: stamp(time.Now())}}
 	if err := automation.Save(filepath.Join(dir, "attempts.json"), attempts); err != nil {
 		t.Fatal(err)

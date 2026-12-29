@@ -21,6 +21,7 @@ type ServerInfoPayload struct {
 }
 
 type ServerCapabilities struct {
+	TaskScheduler        bool               `json:"taskScheduler,omitempty"`
 	TaskRecovery         bool               `json:"taskRecovery,omitempty"`
 	IdeaRecovery         bool               `json:"ideaRecovery,omitempty"`
 	IdeaAgentSessions    bool               `json:"ideaAgentSessions,omitempty"`

@@ -26,6 +26,7 @@ function useIdeaConnection(serverId: string) {
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const caps = client?.getLastServerInfoMessage()?.capabilities;
+  const active = connected ? caps : undefined;
   const book = getIdeaLibrary(serverId);
   const state = useSyncExternalStore(book?.subscribe ?? noop, book?.snapshot ?? empty, empty);
   const advanced = Boolean(connected ? caps?.tasks : state?.advanced);
@@ -34,8 +35,9 @@ function useIdeaConnection(serverId: string) {
   const issue = state?.issue ?? connectionIssue(connected, !!caps?.ideas, offline, !!book);
   return {
     client,
-    agentSessions: Boolean(connected && caps?.ideaAgentSessions),
-    recovery: Boolean(connected && caps?.taskRecovery),
+    agentSessions: Boolean(active?.ideaAgentSessions),
+    scheduler: Boolean(active?.taskScheduler),
+    recovery: Boolean(active?.taskRecovery),
     advanced,
     book,
     connected,
@@ -112,6 +114,7 @@ export function useIdeas(serverId: string, focused: boolean) {
   return {
     serverId,
     agentSessions: connection.agentSessions,
+    scheduler: connection.scheduler,
     recovery: connection.recovery,
     book,
     advanced,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -33,6 +34,13 @@ func newDaemonRunner(agentMgr scheduleAgentManager, logger *slog.Logger) *daemon
 		agentMgr: agentMgr,
 		logger:   logger.With("component", "schedule-runner"),
 	}
+}
+
+func (r *daemonRunner) ProjectProvider(sched protocol.StoredSchedule) string {
+	if ag := r.agentMgr.GetAgent(sched.Target.AgentID); ag != nil {
+		return ag.ToSnapshot().Provider
+	}
+	return ""
 }
 
 func (r *daemonRunner) ProjectDir(sched protocol.StoredSchedule) string {
@@ -110,7 +118,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 		if sched.Target.Type == "provider" {
 			labels["providerId"] = sched.Target.ProviderID
 		}
-		ag, err := r.agentMgr.CreateScheduledAgent(ctx, &config, labels)
+		ag, err := automation.RetrySetup(ctx, func() (*agent.ManagedAgent, error) { return r.agentMgr.CreateScheduledAgent(ctx, &config, labels) })
 		if err != nil {
 			errMsg := fmt.Sprintf("create agent: %s", err.Error())
 			return schedule.RunResult{Error: &errMsg}

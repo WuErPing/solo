@@ -14,10 +14,17 @@ import (
 	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/automation"
+	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/protocol"
 )
 
 type StoreOption func(*Store)
+
+// WithDatabase uses the host task database. Keep the data path as the
+// location of the worker directories for restart recovery.
+func WithDatabase(db *taskdb.DB) StoreOption {
+	return func(s *Store) { s.db = db }
+}
 
 func WithDataPath(path string) StoreOption {
 	return func(s *Store) {
@@ -38,6 +45,8 @@ func WithLogger(logger *slog.Logger) StoreOption {
 }
 
 type Store struct {
+	db        *taskdb.DB
+	loadErr   error
 	recovered []scheduleClaim
 	Ideas     *Ideas
 	recovery  bool
@@ -58,7 +67,7 @@ func NewStore(opts ...StoreOption) *Store {
 	if s.dataPath != "" {
 		ideasPath = filepath.Join(filepath.Dir(s.dataPath), "ideas.json")
 	}
-	s.Ideas = newIdeas(ideasPath, time.Now)
+	s.Ideas = openIdeas(ideasPath, time.Now, s.db)
 	if s.recovery && ideasPath != "" {
 		s.Ideas.recovery = true
 		for _, i := range s.Ideas.records {
@@ -68,15 +77,26 @@ func NewStore(opts ...StoreOption) *Store {
 		}
 	}
 	if s.dataPath != "" {
-		if err := s.load(); err != nil && s.logger != nil {
-			s.logger.Warn("failed to load schedules", "error", err)
+		if s.loadErr = s.load(); s.loadErr != nil && s.logger != nil {
+			s.logger.Warn("failed to load schedules", "error", s.loadErr)
 		}
 	}
 	return s
 }
 
+func (st *Store) LoadError() error {
+	if st.Ideas.loadErr != nil {
+		return st.Ideas.loadErr
+	}
+	return st.loadErr
+}
+
+func (st *Store) History(source, id string, before, limit int) ([]taskdb.Entry, error) {
+	return st.db.History(source, id, before, limit)
+}
+
 // Projects coordinates admission with existing loop clients on the same host.
-func (s *Store) Projects() *automation.Projects { return s.Ideas.projects }
+func (st *Store) Projects() *automation.Projects { return st.Ideas.projects }
 
 func generateID() string {
 	b := make([]byte, 8)
@@ -97,9 +117,10 @@ func computeNextRun(cadence protocol.ScheduleCadence) *string {
 	return &s
 }
 
-// Caller holds the store lock. Keep the original file and IDs available
-// to older clients while using the same durable writer as the task queue.
-func (st *Store) saveLocked() error {
+func (st *Store) saveLocked(changed ...string) error {
+	if st.db != nil {
+		return st.db.SaveSchedules(st.schedules, changed...)
+	}
 	return automation.Save(st.dataPath, st.schedules)
 }
 
@@ -108,6 +129,13 @@ func (st *Store) load() error {
 		return nil
 	}
 
+	if st.db != nil {
+		records, err := st.db.Schedules()
+		if err != nil {
+			return err
+		}
+		return st.restore(records)
+	}
 	b, err := os.ReadFile(st.dataPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -121,6 +149,10 @@ func (st *Store) load() error {
 		return fmt.Errorf("unmarshal schedules: %w", err)
 	}
 
+	return st.restore(data)
+}
+
+func (st *Store) restore(data map[string]*protocol.StoredSchedule) error {
 	if data == nil {
 		return fmt.Errorf("invalid schedule snapshot")
 	}
@@ -130,19 +162,18 @@ func (st *Store) load() error {
 		}
 	}
 	st.schedules = data
-	st.fixupNextRunAt()
-	return nil
+	return st.fixupNextRunAt()
 }
 
 // Preserve the original due time. Recomputing on each launch skips overdue
 // cron jobs and postpones interval schedules indefinitely on frequent restarts.
-func (st *Store) fixupNextRunAt() {
+func (st *Store) fixupNextRunAt() error {
 	dirty := false
 	for _, s := range st.schedules {
 		if running(s) {
 			last := &s.Runs[len(s.Runs)-1]
 			if automation.ValidToken(last.WorkerID) {
-				release, ok := st.Projects().Try(last.WorkerCwd)
+				release, ok := st.Projects().Restore(last.WorkerCwd, scheduleProviders(*s))
 				if ok {
 					st.recovered = append(st.recovered, scheduleClaim{job: *scheduleSnapshot(s), token: last.WorkerID, release: release})
 					continue
@@ -176,10 +207,14 @@ func (st *Store) fixupNextRunAt() {
 		dirty = true
 	}
 	if dirty {
-		if err := st.saveLocked(); err != nil && st.logger != nil {
-			st.logger.Warn("fixupNextRunAt: failed to save", "error", err)
+		if err := st.saveLocked(); err != nil {
+			if st.logger != nil {
+				st.logger.Warn("fixupNextRunAt: failed to save", "error", err)
+			}
+			return err
 		}
 	}
+	return nil
 }
 
 func validateScheduleTarget(t protocol.ScheduleTarget) error {
@@ -217,7 +252,7 @@ func scheduleSnapshot(s *protocol.StoredSchedule) *protocol.StoredSchedule {
 }
 
 func (st *Store) saveSnapshotLocked(s *protocol.StoredSchedule) (*protocol.StoredSchedule, error) {
-	if err := st.saveLocked(); err != nil {
+	if err := st.saveLocked(s.ID); err != nil {
 		return nil, err
 	}
 	return scheduleSnapshot(s), nil
@@ -267,8 +302,7 @@ func (st *Store) Create(input protocol.ScheduleCreateRequest) (*protocol.StoredS
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.schedules[schedule.ID] = schedule
-	return st.saveSnapshotLocked(schedule)
+	return st.publishLocked(schedule)
 }
 
 func (st *Store) List() []protocol.ScheduleSummary {
@@ -303,11 +337,15 @@ func (st *Store) Pause(id string) (*protocol.StoredSchedule, error) {
 	if s.Status == "paused" {
 		return nil, fmt.Errorf("schedule already paused")
 	}
+	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+		return nil, err
+	}
+	s = scheduleSnapshot(s)
 	s.Status = "paused"
 	now := nowISO()
 	s.PausedAt = &now
 	s.UpdatedAt = now
-	return st.saveSnapshotLocked(s)
+	return st.publishLocked(s)
 }
 
 func (st *Store) Resume(id string) (*protocol.StoredSchedule, error) {
@@ -321,10 +359,14 @@ func (st *Store) Resume(id string) (*protocol.StoredSchedule, error) {
 	if s.Status == "active" {
 		return nil, fmt.Errorf("schedule already active")
 	}
+	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+		return nil, err
+	}
+	s = scheduleSnapshot(s)
 	s.Status = "active"
 	s.NextRunAt = computeNextRun(s.Cadence)
 	s.UpdatedAt = nowISO()
-	return st.saveSnapshotLocked(s)
+	return st.publishLocked(s)
 }
 
 func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredSchedule, error) {
@@ -351,6 +393,17 @@ func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredS
 		return nil, fmt.Errorf("schedule not found")
 	}
 
+	if b := st.Ideas.standby["schedule:"+s.ID]; b != nil {
+		proposed := *s
+		proposed.Target, proposed.Cwd = input.Target, input.Cwd
+		if err := b.validate(standbyLegacy(&proposed)); err != nil {
+			return nil, err
+		}
+		if err := b.withdraw(); err != nil {
+			return nil, err
+		}
+	}
+	s = scheduleSnapshot(s)
 	s.Prompt = input.Prompt
 	s.Cadence = input.Cadence
 	s.Target = input.Target
@@ -376,7 +429,24 @@ func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredS
 	} else {
 		s.ExpiresAt = nil
 	}
-	return st.saveSnapshotLocked(s)
+	return st.publishLocked(s)
+}
+
+// Never expose uncommitted edits to the executor.
+func (st *Store) publishLocked(s *protocol.StoredSchedule) (*protocol.StoredSchedule, error) {
+	previous := st.schedules[s.ID]
+	st.schedules[s.ID] = s
+	result, err := st.saveSnapshotLocked(s)
+	if err != nil {
+		if previous != nil {
+			st.schedules[s.ID] = previous
+		} else {
+			delete(st.schedules, s.ID)
+		}
+	} else {
+		st.Projects().Forget("schedule:" + s.ID)
+	}
+	return result, err
 }
 
 func (st *Store) Delete(id string) error {
@@ -389,8 +459,18 @@ func (st *Store) Delete(id string) error {
 		st.mu.Unlock()
 		return fmt.Errorf("wait for the current schedule run to finish before deleting it")
 	}
+	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+		st.mu.Unlock()
+		return err
+	}
+	old := st.schedules[id]
 	delete(st.schedules, id)
-	err := st.saveLocked()
+	err := st.saveLocked(id)
+	if err != nil {
+		st.schedules[id] = old
+	} else {
+		st.Projects().Forget("schedule:" + id)
+	}
 	st.mu.Unlock()
 
 	return err

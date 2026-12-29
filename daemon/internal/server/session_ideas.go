@@ -13,12 +13,14 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 	payload := protocol.IdeasResponsePayload{RequestID: m.RequestID, Ideas: []protocol.Idea{}}
 	if s.scheduleStore == nil {
 		payload.Error = strPtr("Ideas are unavailable on this host")
-	} else if m.Action == "overview" {
-		var templates []protocol.LoopTemplateSummary
-		if s.loopStore != nil {
-			templates = s.loopStore.ListTemplates()
+	} else if m.Action == "history" {
+		var err error
+		payload.History, err = s.scheduleStore.History(m.Source, m.ID, m.Before, 25)
+		if err != nil {
+			payload.Error = strPtr(err.Error())
 		}
-		tasks, err := s.scheduleStore.Overview(templates)
+	} else if m.Action == "overview" {
+		tasks, err := taskOverview(s.scheduleStore, s.loopStore)
 		payload.Tasks = tasks
 		if err != nil {
 			payload.Error = strPtr(err.Error())

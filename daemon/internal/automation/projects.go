@@ -4,48 +4,218 @@ package automation
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
+	"time"
 )
 
-// Projects gives one automated writer at a time access to a working directory.
-// The map lives on the daemon, not on a client connection.
+// Projects is the common admission queue. Each source retains its durable
+// jobs and revalidates the record before starting a worker. No queue lock
+// is held while calling a store, starting a process or checking quotas.
 type Projects struct {
-	mu   sync.Mutex
-	busy map[string]chan struct{}
+	mu        sync.Mutex
+	busy      map[string]chan struct{}
+	used      map[string]int
+	waiting   map[string]candidate
+	policy    Policy
+	succeeded func(string) bool
+	onRelease func()
 }
 
-func (p *Projects) acquire(dir string) (func(), <-chan struct{}) {
+type candidate struct {
+	dir        string
+	providers  []string
+	rank, seen time.Time
+}
+
+func (p *Projects) Configure(policy Policy, succeeded func(string) bool) {
+	p.policy = policy
+	p.succeeded = succeeded
+}
+
+func (p *Projects) OnRelease(f func()) { p.mu.Lock(); p.onRelease = f; p.mu.Unlock() }
+
+func (p *Projects) HasDependencies(key string) bool {
+	return p != nil && len(p.policy.DependsOn[key]) > 0
+}
+
+func (p *Projects) CheckGraph(plans map[string][]string) error { return p.policy.CheckGraph(plans) }
+
+func (p *Projects) Ready(key string, deps []string) bool {
 	if p == nil {
-		return func() {}, nil
+		return len(deps) == 0
 	}
+	for _, list := range [][]string{deps, p.policy.DependsOn[key]} {
+		for _, dep := range list {
+			if p.succeeded == nil || !p.succeeded(dep) {
+				p.Forget(key)
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (p *Projects) Forget(key string) {
+	if p != nil {
+		p.mu.Lock()
+		delete(p.waiting, key)
+		p.mu.Unlock()
+	}
+}
+
+func canonical(dir string) string {
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
-	dir = filepath.Clean(dir)
+	return filepath.Clean(dir)
+}
+
+func (p *Projects) hostLimit() int {
+	if p.policy.MaxWorkers == 0 {
+		return 4
+	}
+	return p.policy.MaxWorkers
+}
+
+func (p *Projects) providerLimit(v string) int {
+	if n := p.policy.Providers[v]; n > 0 {
+		return n
+	}
+	if v == "codex" || v == "kimi" {
+		return 2
+	}
+	return p.hostLimit()
+}
+
+func (p *Projects) capacity(c candidate) bool {
+	if len(p.busy) >= p.hostLimit() || p.busy[c.dir] != nil {
+		return false
+	}
+	for _, v := range c.providers {
+		if p.used[v] >= p.providerLimit(v) {
+			return false
+		}
+	}
+	return true
+}
+
+// A waiter reserves only the last slot it actually competes for. A free
+// project on another provider can still run while earlier work is waking.
+func (p *Projects) competes(a, b candidate) bool {
+	if a.dir == b.dir || len(p.busy)+1 >= p.hostLimit() {
+		return true
+	}
+	for _, v := range a.providers {
+		if p.used[v]+1 >= p.providerLimit(v) && slices.Contains(b.providers, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Projects) Priority(key string, fallback int) int {
+	if p != nil {
+		if v, ok := p.policy.Priority[key]; ok {
+			return v
+		}
+	}
+	return fallback
+}
+
+// A priority step buys five minutes, never an unlimited bypass. Give the
+// oldest eligible waiter first refusal when a worker releases its slot.
+func (p *Projects) Admit(key, dir string, providers []string, priority int) (func(), bool) {
+	if p == nil {
+		return func() {}, true
+	}
+	if !p.Ready(key, nil) {
+		return nil, false
+	}
+	now := time.Now()
+	c := candidate{dir: canonical(dir), providers: providers, seen: now, rank: now.Add(-time.Duration(p.Priority(key, priority)) * 5 * time.Minute)}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.waiting == nil {
+		p.waiting = make(map[string]candidate)
+	}
+	if prev, ok := p.waiting[key]; ok {
+		c.rank = prev.rank
+	}
+	p.waiting[key] = c
+	for k, other := range p.waiting {
+		if now.Sub(other.seen) > 90*time.Second {
+			delete(p.waiting, k)
+			continue
+		}
+		if other.rank.Before(c.rank) && p.capacity(other) && p.competes(c, other) {
+			return nil, false
+		}
+	}
+	if !p.capacity(c) {
+		return nil, false
+	}
+	delete(p.waiting, key)
+	return p.reserve(c.dir, providers), true
+}
+
+func (p *Projects) reserve(dir string, providers []string) func() {
+	if p.busy == nil {
+		p.busy = make(map[string]chan struct{})
+		p.used = make(map[string]int)
+	}
+	done := make(chan struct{})
+	p.busy[dir] = done
+	names := slices.Clone(providers)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, v := range names {
+		p.used[v]++
+	}
+	return sync.OnceFunc(func() {
+		p.mu.Lock()
+		delete(p.busy, dir)
+		for _, v := range names {
+			p.used[v]--
+		}
+		close(done)
+		wake := p.onRelease
+		pending := len(p.waiting) > 0
+		p.mu.Unlock()
+		if pending && wake != nil {
+			wake()
+		}
+	})
+}
+
+// Restore accounts for already running work even if limits were lowered
+// during restart. It must never wait behind jobs that haven't started yet.
+func (p *Projects) acquire(dir string, providers []string) (func(), <-chan struct{}) {
+	if p == nil {
+		return func() {}, nil
+	}
+	dir = canonical(dir)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if done := p.busy[dir]; done != nil {
 		return nil, done
 	}
-	if p.busy == nil {
-		p.busy = make(map[string]chan struct{})
-	}
-	done := make(chan struct{})
-	p.busy[dir] = done
-	return func() { p.mu.Lock(); delete(p.busy, dir); close(done); p.mu.Unlock() }, nil
+	return p.reserve(dir, providers), nil
 }
 
-func (p *Projects) Try(dir string) (func(), bool) {
-	release, _ := p.acquire(dir)
+func (p *Projects) Restore(dir string, providers []string) (func(), bool) {
+	release, _ := p.acquire(dir, providers)
 	return release, release != nil
 }
 
-func (p *Projects) Wait(ctx context.Context, dir string) (func(), error) {
+func (p *Projects) Try(dir string) (func(), bool) { return p.Restore(dir, nil) }
+
+func (p *Projects) Wait(ctx context.Context, dir string, providers ...string) (func(), error) {
 	for {
-		release, done := p.acquire(dir)
+		release, done := p.acquire(dir, providers)
 		if release != nil {
 			return release, nil
 		}
@@ -55,4 +225,15 @@ func (p *Projects) Wait(ctx context.Context, dir string) (func(), error) {
 		case <-done:
 		}
 	}
+}
+
+func (p *Projects) IdleThreshold() time.Duration {
+	return time.Duration(p.policy.IdleMinutes) * time.Minute
+}
+
+func (p *Projects) Waiting(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.waiting[key]
+	return ok
 }

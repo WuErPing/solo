@@ -11,6 +11,7 @@ import {
   ideaTitle,
   type Idea,
   type IdeasAction,
+  type IdeaPlan,
   newPlan,
   oneTimePlan,
   planError,
@@ -215,6 +216,14 @@ function LocalSave({ state, planning, keep }: { state: IdeasState; planning: boo
   );
 }
 
+function scheduleError(plan: IdeaPlan, state: IdeasState) {
+  if ((plan.dependsOn?.length || plan.priority) && !state.scheduler)
+    return "Reconnect or update Solo to use priority and prerequisites.";
+  if ((plan.catchUp || plan.keepRunning) && !state.recovery)
+    return "Update Solo on this host to use recovery options.";
+  return planError(plan);
+}
+
 export function IdeaEditor(props: EditorProps) {
   const { editor, state, serverId, host, close } = props;
   const { action, item } = editor;
@@ -233,9 +242,7 @@ export function IdeaEditor(props: EditorProps) {
       return;
     }
     if (action === "enqueue" || action === "schedule" || action === "run") {
-      const invalid = (plan.catchUp || plan.keepRunning) && !state.recovery
-        ? "Update Solo on this host to use recovery options."
-        : planError(plan);
+      const invalid = scheduleError(plan, state);
       if (invalid) {
         setWarning(invalid);
         return;
@@ -289,6 +296,8 @@ export function IdeaEditor(props: EditorProps) {
             <PlanFields
               entries={entries}
               advanced={advanced}
+              scheduler={state.scheduler}
+              taskId={item?.id}
               recovery={state.recovery}
               runOnce={action === "run"}
               serverId={serverId}

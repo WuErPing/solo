@@ -221,19 +221,20 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 			return
 		}
 
-		e.log(id, iterIndex, "loop", "info", fmt.Sprintf("Starting iteration %d", iterIndex))
+		restoredWorker := automation.Replaying(ctx)
+		if !restoredWorker {
+			e.log(id, iterIndex, "loop", "info", fmt.Sprintf("Starting iteration %d", iterIndex))
+		}
 
 		workerPrompt := buildWorkerPrompt(record.Prompt, prevIter)
-		outcome, workerErr, workerOutput := e.runWorker(ctx, record, &iter, workerPrompt)
+		outcome, workerErr, workerOutput := e.checkpointWorker(ctx, record, &iter, workerPrompt)
 		if outcome != nil {
 			iter.WorkerOutcome = outcome
 		}
-		completedAt := nowISO()
-		iter.WorkerCompletedAt = &completedAt
 
 		if workerErr != "" {
 			e.log(id, iterIndex, "worker", "error", workerErr)
-		} else {
+		} else if !restoredWorker && outcome != nil {
 			e.log(id, iterIndex, "worker", "info", fmt.Sprintf("Worker finished: %s", *outcome))
 		}
 
@@ -254,7 +255,8 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 			e.finish(id, StatusFailed, workerErr)
 			return
 		}
-		passed, reason, verifyErr := e.runVerifier(ctx, record, &iter, workerOutput)
+		restoredVerifier := automation.Replaying(ctx)
+		passed, reason, verifyErr := e.checkpointVerifier(ctx, record, &iter, workerOutput)
 		if ctx.Err() != nil {
 			iter.Status = string(StatusStopped)
 			_ = e.store.UpdateIteration(id, iter)
@@ -267,8 +269,13 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 			e.finish(id, StatusFailed, verifyErr.Error())
 			return
 		}
-		e.log(id, iterIndex, "verifier", "info", fmt.Sprintf("Verifier result: passed=%v reason=%s", passed, reason))
+		if !restoredVerifier {
+			e.log(id, iterIndex, "verifier", "info", fmt.Sprintf("Verifier result: passed=%v reason=%s", passed, reason))
+		}
 
+		if !passed {
+			iter.Status = string(StatusFailed)
+		}
 		if err := e.store.UpdateIteration(id, iter); err != nil {
 			e.logger.Error("failed to update iteration", "loopId", id, "iteration", iterIndex, "error", err)
 		}
@@ -292,7 +299,7 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 		iterCopy := iter
 		prevIter = &iterCopy
 
-		if record.SleepMs > 0 {
+		if record.SleepMs > 0 && !automation.Replaying(ctx) {
 			select {
 			case <-ctx.Done():
 				e.finish(id, StatusStopped, "stopped by user")
@@ -308,7 +315,9 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 func (e *Engine) runWorker(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, prompt string) (*string, string, string) {
 	config := agent.LoopRecordToWorkerConfig(*record)
 
-	ag, err := e.agentMgr.CreateAgent(ctx, &config, map[string]string{"source": "loop"})
+	ag, err := automation.RetrySetup(ctx, func() (*agent.ManagedAgent, error) {
+		return e.agentMgr.CreateAgent(ctx, &config, map[string]string{"source": "loop"})
+	})
 	if err != nil {
 		reason := fmt.Sprintf("create worker agent: %s", err.Error())
 		outcome := "failed"
@@ -418,27 +427,27 @@ func (e *Engine) runVerifyChecks(ctx context.Context, record *protocol.LoopRecor
 	results := make([]protocol.LoopVerifyCheckResult, 0, len(record.VerifyChecks))
 
 	for _, command := range record.VerifyChecks {
-		startedAt := nowISO()
-		exitCode, stdout, stderr, err := runShellCheck(ctx, record.Cwd, command, e.verifyTimeout)
-		completedAt := nowISO()
-
-		passed := exitCode == 0 && err == nil
-		if !passed {
-			allPassed = false
-		}
-
-		results = append(results, protocol.LoopVerifyCheckResult{
-			Command:     command,
-			ExitCode:    exitCode,
-			Passed:      passed,
-			Stdout:      stdout,
-			Stderr:      stderr,
-			StartedAt:   startedAt,
-			CompletedAt: completedAt,
+		var runErr error
+		check, err := automation.Step(ctx, "verifying", func() protocol.LoopVerifyCheckResult {
+			started := nowISO()
+			code, out, stderr, err := runShellCheck(ctx, record.Cwd, command, e.verifyTimeout)
+			runErr = err
+			return protocol.LoopVerifyCheckResult{Command: command, ExitCode: code, Passed: code == 0 && err == nil, Stdout: out, Stderr: stderr, StartedAt: started, CompletedAt: nowISO()}
 		})
-		if exitCode < 0 {
+		if err != nil {
+			return false, "", err
+		}
+		if check.Command != command {
+			return false, "", fmt.Errorf("verification checkpoint command changed")
+		}
+		allPassed = allPassed && check.Passed
+		results = append(results, check)
+		if check.ExitCode < 0 {
 			iter.VerifyChecks = results
-			return false, "", fmt.Errorf("verification interrupted: %w", err)
+			if runErr != nil {
+				return false, "", fmt.Errorf("verification interrupted: %w", runErr)
+			}
+			return false, "", fmt.Errorf("verification interrupted before recovery")
 		}
 	}
 
@@ -452,7 +461,9 @@ func (e *Engine) runVerifyChecks(ctx context.Context, record *protocol.LoopRecor
 func (e *Engine) runVerifyPrompt(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, workerOutput string) (bool, string, error) {
 	config := agent.LoopRecordToVerifierConfig(*record)
 
-	ag, err := e.agentMgr.CreateAgent(ctx, &config, map[string]string{"source": "loop-verifier"})
+	ag, err := automation.RetrySetup(ctx, func() (*agent.ManagedAgent, error) {
+		return e.agentMgr.CreateAgent(ctx, &config, map[string]string{"source": "loop-verifier"})
+	})
 	if err != nil {
 		iter.VerifyPrompt = &protocol.LoopVerifyPromptResult{
 			Passed:    false,
