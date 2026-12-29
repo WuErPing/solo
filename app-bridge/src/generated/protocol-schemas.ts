@@ -111,6 +111,8 @@ export const IdeaRunSchema = z.object({
 export type IdeaRun = z.infer<typeof IdeaRunSchema>;
 
 export const IdeaPlanSchema = z.object({
+  catchUp: z.boolean().nullable().optional(),
+  keepRunning: z.boolean().nullable().optional(),
   agentSession: z.boolean().optional(),
   cron: z.string().optional(),
   intervalMinutes: z.number().optional(),
@@ -133,6 +135,7 @@ export const IdeaPlanSchema = z.object({
 export type IdeaPlan = z.infer<typeof IdeaPlanSchema>;
 
 export const IdeaTaskSchema = z.object({
+  workerId: z.string().optional(),
   plan: IdeaPlanSchema,
   status: z.string(),
   nextAt: z.string().optional(),

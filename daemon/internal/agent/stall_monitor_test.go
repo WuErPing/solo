@@ -87,6 +87,19 @@ func TestStallMonitor_Inactivity(t *testing.T) {
 	}
 }
 
+func TestStallMonitorAllowsSilentBackgroundWorkUntilProviderResumes(t *testing.T) {
+	m := NewStallMonitor(slog.Default(), nil, WithInactivityThreshold(-time.Second))
+	m.RegisterAgent("scheduled")
+	m.RecordEvent("scheduled", AgentStreamEvent{Event: ProviderActivity{WaitingForBackground: true}})
+	if reason, _ := m.checkAgent("scheduled"); reason != "" {
+		t.Fatalf("background work reported as stalled: %s", reason)
+	}
+	m.RecordEvent("scheduled", AgentStreamEvent{Event: ProviderActivity{}})
+	if reason, _ := m.checkAgent("scheduled"); reason != StallReasonInactivity {
+		t.Fatalf("expected ordinary stall detection after continuation, got %s", reason)
+	}
+}
+
 func TestStallMonitor_ActivityResetsInactivity(t *testing.T) {
 	m, interrupted, _ := newTestStallMonitor(t)
 	m.RegisterAgent("agent-b")

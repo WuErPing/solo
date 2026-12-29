@@ -25,6 +25,8 @@ type ScheduleAgentConfig = AgentTemplate
 // --- Schedule Run ---
 
 type ScheduleRun struct {
+	WorkerID     string  `json:"workerId,omitempty"`
+	WorkerCwd    string  `json:"workerCwd,omitempty"`
 	ID           string  `json:"id"`
 	ScheduledFor string  `json:"scheduledFor"`
 	StartedAt    string  `json:"startedAt"`

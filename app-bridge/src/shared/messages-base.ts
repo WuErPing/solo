@@ -213,6 +213,8 @@ export const ServerCapabilitiesSchema = z
     ideas: z.boolean().optional(),
     tasks: z.boolean().optional(),
     ideaAgentSessions: z.boolean().optional(),
+    ideaRecovery: z.boolean().optional(),
+    taskRecovery: z.boolean().optional(),
     guardedTmuxInput: z.boolean().optional(),
     agentMessageReceipts: z.boolean().optional(),
   })

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,24 +21,34 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+// All fields are protected by Ideas.mu. A claim owns this entry until its
+// final record is durable, including the gap before the worker starts.
+type ideaExecution struct {
+	resumeRelease func()
+	cancel        context.CancelFunc
+	stopRequested bool
+	pending       *protocol.Idea
+}
+
 // Ideas owns a host's inbox and queue. Published records are immutable. Writes
 // replace the whole record only after the durable snapshot has been committed.
 type Ideas struct {
-	projects      *automation.Projects
-	wake          chan struct{}
-	cancel        context.CancelFunc
-	stopRequested bool
-	mu            sync.Mutex
-	worker        sync.Mutex
-	pending       *protocol.Idea // finished but awaiting durable storage, guarded by mu
-	path          string
-	now           func() time.Time
-	records       map[string]protocol.Idea
-	loadErr       error
+	projects *automation.Projects
+	recovery bool
+	wake     chan struct{}
+	mu       sync.Mutex
+	active   map[string]*ideaExecution
+	path     string
+	now      func() time.Time
+	records  map[string]protocol.Idea
+	loadErr  error
 }
 
 func newIdeas(path string, now func() time.Time) *Ideas {
-	s := &Ideas{wake: make(chan struct{}, 1), projects: &automation.Projects{}, path: path, now: now, records: map[string]protocol.Idea{}}
+	s := &Ideas{
+		wake: make(chan struct{}, 1), projects: &automation.Projects{}, path: path, now: now,
+		records: make(map[string]protocol.Idea), active: make(map[string]*ideaExecution),
+	}
 	if path != "" {
 		s.loadErr = s.load()
 	}
@@ -69,6 +80,12 @@ func (s *Ideas) load() error {
 		}
 		if len(i.Runs) == 0 {
 			return errors.New("missing running idea record")
+		}
+		if i.Task.WorkerID != "" {
+			if err := s.restoreWorker(i); err != nil {
+				return err
+			}
+			continue
 		}
 		// The provider may already have accepted the turn. Never replay that slot.
 		i.Runs[0].Status = "interrupted"
@@ -120,6 +137,9 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	// Normalize before checking enqueue retries, without mutating the caller's plan.
 	if req.Plan != nil {
 		plan := *req.Plan
+		if s.recovery {
+			setRecoveryDefaults(&plan)
+		}
 		cwd, err := hostpath.ExpandHome(plan.Cwd)
 		if err != nil {
 			return nil, err
@@ -134,28 +154,41 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	}
 	// The worker may have finished while storage was unavailable. A late
 	// stop must never leave a cancellation flag for the next run.
-	if req.Action == "stop" && s.pending != nil {
-		return nil, errors.New("task already finished. Waiting to save the result")
+	current := s.active[req.ID]
+	if req.Action == "stop" {
+		if current == nil {
+			return nil, errors.New("task is not running")
+		}
+		if current.pending != nil {
+			return nil, errors.New("task already finished. Waiting to save the result")
+		}
 	}
 	if req.Action != "list" && !s.alreadySaved(req) {
 		i, err := s.change(req)
 		if err != nil {
 			return nil, err
 		}
+		if req.Action == "stop" {
+			if token := i.Task.WorkerID; token != "" {
+				if err := s.requestWorkerStop(token); err != nil {
+					return nil, err
+				}
+			}
+			// A validated stop must still reach the worker if saving the
+			// intermediate status fails. Its final result is retried separately.
+			current.stopRequested = true
+			if current.cancel != nil {
+				current.cancel()
+			}
+		}
 		if err := s.putLocked(i, req.Action == "delete"); err != nil {
+			if req.Action == "stop" {
+				return nil, fmt.Errorf("stop requested but could not save status: %w", err)
+			}
 			return nil, err
 		}
-		if req.Action == "stop" {
-			s.stopRequested = true
-			if s.cancel != nil {
-				s.cancel()
-			}
-		}
 		if due(i.Task, s.now()) {
-			select {
-			case s.wake <- struct{}{}:
-			default:
-			}
+			s.notify()
 		}
 	}
 	result := make([]protocol.Idea, 0, len(s.records))
@@ -171,6 +204,13 @@ func (s *Ideas) Apply(req protocol.IdeasRequest) ([]protocol.Idea, error) {
 	return result, nil
 }
 
+func (s *Ideas) notify() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 // A client may lose the response after the draft or task is committed.
 func (s *Ideas) alreadySaved(req protocol.IdeasRequest) bool {
 	if req.Action != "create" && req.Action != "enqueue" {
@@ -180,7 +220,7 @@ func (s *Ideas) alreadySaved(req protocol.IdeasRequest) bool {
 	if !found || existing.Title != strings.TrimSpace(req.Title) || existing.Prompt != req.Prompt {
 		return false
 	}
-	return req.Action == "create" || (existing.Task != nil && req.Plan != nil && existing.Task.Plan == *req.Plan)
+	return req.Action == "create" || (existing.Task != nil && req.Plan != nil && reflect.DeepEqual(existing.Task.Plan, *req.Plan))
 }
 
 func isScheduled(t *protocol.IdeaTask) bool {

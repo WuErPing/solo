@@ -13,7 +13,9 @@ const runtime = vi.hoisted(() => ({
   online: false,
   visible: true,
   client: {
-    getLastServerInfoMessage: () => ({ capabilities: { tasks: true, ideas: true, ideaAgentSessions: true } }),
+    getLastServerInfoMessage: () => ({
+      capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: true, taskRecovery: true },
+    }),
     schedules: { ideas: vi.fn() },
   },
 }));
@@ -215,6 +217,83 @@ it("retains an offline schedule until explicit confirmation even after a local c
     ),
   );
   expect(book.snapshot().drafts).toHaveLength(0);
+});
+
+it("can clear an explicit task deadline and save a background schedule", async () => {
+  runtime.online = true;
+  const item = {
+    ...entry,
+    task: {
+      status: "queued",
+      plan: {
+        cwd: "/code",
+        provider: "kimi",
+        reserve: 50,
+        repeat: "daily",
+        zone: "Asia/Shanghai",
+        date: "2026-12-27",
+        start: "00:00",
+        end: "08:00",
+        timeoutMinutes: 15,
+      },
+    },
+  };
+  getIdeaLibrary("a")!.receive([item], true);
+  rpc.mockResolvedValue({ ideas: [item] });
+  render(page({ action: "schedule", item }));
+  fireEvent.click(screen.getByText("Host default"));
+  fireEvent.click(screen.getByText("Catch up once"));
+  fireEvent.click(screen.getByText("Keep running"));
+  fireEvent.click(screen.getByTestId("idea-submit"));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ action: "plan" })));
+  const plan = rpc.mock.calls.find(([req]) => req.action === "plan")?.[0].plan;
+  expect(plan).toEqual({ ...item.task.plan, timeoutMinutes: undefined, catchUp: true, keepRunning: true });
+});
+
+it("defaults interval tasks with verification to recovery and preserves explicit opt-outs", async () => {
+  runtime.online = true;
+  const plan = {
+    cwd: "/code", provider: "kimi", reserve: 50, repeat: "interval", intervalMinutes: 120,
+    zone: "UTC", date: "2026-12-27", start: "00:00", end: "08:00", attempts: 2, check: "make ci",
+  };
+  const item = { ...entry, task: { status: "queued", plan } };
+  getIdeaLibrary("a")!.receive([item], true);
+  rpc.mockResolvedValue({ ideas: [item] });
+  render(page({ action: "schedule", item }));
+  expect(screen.getByText(/Only the latest missed run/)).toBeTruthy();
+  expect(screen.getByText(/A separate process continues/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Skip"));
+  fireEvent.click(screen.getByText("Interrupt"));
+  fireEvent.click(screen.getByTestId("idea-submit"));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ action: "plan" })));
+  const sent = rpc.mock.calls.find(([req]) => req.action === "plan")?.[0].plan;
+  expect(sent).toEqual({ ...plan, catchUp: false, keepRunning: false });
+});
+
+it("lets users explicitly clear unsupported recovery options on an older host", async () => {
+  runtime.online = true;
+  const info = vi.spyOn(runtime.client, "getLastServerInfoMessage").mockReturnValue({
+    capabilities: { tasks: true, ideas: true, ideaAgentSessions: true, ideaRecovery: false, taskRecovery: false },
+  });
+  try {
+    const plan = {
+      cwd: "/code", provider: "kimi", reserve: 50, repeat: "daily", zone: "Asia/Shanghai",
+      date: "2026-12-27", start: "00:00", end: "08:00", catchUp: true, keepRunning: true,
+    };
+    const item = { ...entry, task: { status: "queued", plan } };
+    getIdeaLibrary("a")!.receive([item], true);
+    rpc.mockResolvedValue({ ideas: [item] });
+    render(page({ action: "schedule", item }));
+    fireEvent.click(screen.getByTestId("idea-submit"));
+    expect(rpc).not.toHaveBeenCalledWith(expect.objectContaining({ action: "plan" }));
+    fireEvent.click(screen.getByText("Remove recovery options"));
+    fireEvent.click(screen.getByTestId("idea-submit"));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ action: "plan" })));
+    const sent = rpc.mock.calls.find(([req]) => req.action === "plan")?.[0].plan;
+    expect(sent).toEqual({ ...plan, catchUp: undefined, keepRunning: undefined });
+  } finally {
+    info.mockRestore();
+  }
 });
 
 it("keeps a one-off run separate from a schedule draft and only submits after confirmation", async () => {

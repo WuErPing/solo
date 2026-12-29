@@ -41,7 +41,7 @@ func (s *acpSession) runACP(ctx context.Context, prompt string) (*agent.AgentRun
 		_ = in.Close()
 		timer := time.AfterFunc(time.Second, stop)
 		defer timer.Stop()
-		_ = cmd.Wait() // The ACP response, not termination after stdin EOF, ends the turn.
+		_ = cmd.Wait() // The result is determined before closing stdin.
 	}()
 	conn := acpConn{input: json.NewEncoder(in), output: bufio.NewScanner(out), session: s}
 	conn.output.Buffer(make([]byte, 64*1024), 8<<20)
@@ -60,6 +60,9 @@ type acpConn struct {
 	id           int
 	sessionID    string
 	text         strings.Builder
+	usedTool     bool
+	background   map[string]bool // true once counted at a usage boundary
+	waiting      bool
 }
 
 type acpResult struct {
@@ -79,8 +82,12 @@ type acpFrame struct {
 	Params struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind    string          `json:"sessionUpdate"`
-			Content json.RawMessage `json:"content"`
+			Kind       string          `json:"sessionUpdate"`
+			Used       int             `json:"used"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"toolCallId"`
+			Status     string          `json:"status"`
+			RawInput   json.RawMessage `json:"rawInput"`
 		} `json:"update"`
 	} `json:"params"`
 }
@@ -94,14 +101,11 @@ func (c *acpConn) call(method string, params map[string]any) (*acpResult, error)
 		return nil, fmt.Errorf("send Kimi %s: %w", method, err)
 	}
 	for c.output.Scan() {
-		var frame acpFrame
-		if json.Unmarshal(c.output.Bytes(), &frame) != nil {
-			return nil, errors.New("invalid Kimi ACP response")
+		frame, err := c.decodeFrame()
+		if err != nil {
+			return nil, err
 		}
 		if frame.Method != "" {
-			if err := c.handleUpdate(&frame); err != nil {
-				return nil, err
-			}
 			continue
 		}
 		if string(frame.ID) != strconv.Itoa(c.id) {
@@ -121,6 +125,24 @@ func (c *acpConn) call(method string, params map[string]any) (*acpResult, error)
 	return nil, fmt.Errorf("the Kimi Code connection closed during %s. Check the installed CLI and login", method)
 }
 
+func (c *acpConn) decodeFrame() (*acpFrame, error) {
+	var frame acpFrame
+	if json.Unmarshal(c.output.Bytes(), &frame) != nil {
+		return nil, errors.New("invalid Kimi ACP response")
+	}
+	if frame.Method != "" {
+		return &frame, c.handleUpdate(&frame)
+	}
+	return &frame, nil
+}
+
+func (f *acpFrame) updateKind(sessionID string) string {
+	if f.Method != "session/update" || sessionID == "" || f.Params.SessionID != sessionID {
+		return ""
+	}
+	return f.Params.Update.Kind
+}
+
 func (c *acpConn) handleUpdate(frame *acpFrame) error {
 	if frame.Method == "session/request_permission" {
 		// Never approve on behalf of an absent user, even in yolo mode.
@@ -130,28 +152,35 @@ func (c *acpConn) handleUpdate(frame *acpFrame) error {
 	if len(frame.ID) > 0 {
 		return errors.New("interactive input requested by Kimi during a scheduled run")
 	}
-	u := frame.Params.Update
-	if frame.Method != "session/update" || c.sessionID == "" || frame.Params.SessionID != c.sessionID {
+	kind := frame.updateKind(c.sessionID)
+	if kind == "" {
 		return nil
 	}
-	// Only real updates refresh the stall monitor. The overall deadline still
-	// applies even when the model continues producing output.
-	if time.Since(c.lastProgress) >= 15*time.Second {
-		c.lastProgress = time.Now()
-		c.session.dispatcher.Emit(agent.AgentStreamEvent{Event: agent.ProviderActivity{}, Timestamp: c.lastProgress})
+	switch kind {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call":
+		c.activity(false)
+	case "tool_call_update":
+		c.activity(c.waiting)
+	default:
+		return nil
 	}
-	if u.Kind == "tool_call" {
+	if kind == "tool_call" || kind == "tool_call_update" {
+		u := frame.Params.Update
+		c.trackTool(u.ToolCallID, u.Status, u.RawInput)
+	}
+	if kind == "tool_call" {
 		// Text before the latest tool call is a progress update, not a result.
+		c.usedTool = true
 		c.text.Reset()
 	}
-	if u.Kind != "agent_message_chunk" {
+	if kind != "agent_message_chunk" {
 		return nil
 	}
 	var content struct {
 		Type string
 		Text string
 	}
-	if json.Unmarshal(u.Content, &content) != nil {
+	if json.Unmarshal(frame.Params.Update.Content, &content) != nil {
 		return errors.New("invalid Kimi message")
 	}
 	if content.Type == "text" {
@@ -161,6 +190,92 @@ func (c *acpConn) handleUpdate(frame *acpFrame) error {
 		c.text.WriteString(content.Text)
 	}
 	return nil
+}
+
+func (c *acpConn) activity(waiting bool) {
+	if c.waiting == waiting && time.Since(c.lastProgress) < 15*time.Second {
+		return
+	}
+	c.waiting = waiting
+	c.lastProgress = time.Now()
+	c.session.dispatcher.Emit(agent.AgentStreamEvent{
+		Event: agent.ProviderActivity{WaitingForBackground: waiting}, Timestamp: c.lastProgress,
+	})
+}
+
+// Only suspend inactivity checks for explicitly backgrounded tools. A slow
+// foreground command or an empty reply still has ordinary stall detection.
+func (c *acpConn) trackTool(id, status string, raw json.RawMessage) {
+	if id == "" || c.background[id] {
+		return
+	}
+	switch status {
+	case "completed", "failed":
+		delete(c.background, id)
+	case "in_progress":
+		var input struct {
+			Background bool `json:"run_in_background"`
+		}
+		if len(raw) != 0 && json.Unmarshal(raw, &input) == nil && input.Background {
+			if c.background == nil {
+				c.background = make(map[string]bool)
+			}
+			c.background[id] = false
+		}
+	}
+}
+
+func (c *acpConn) newBackgroundTasks() int {
+	n := 0
+	for id, counted := range c.background {
+		if !counted {
+			c.background[id] = true
+			n++
+		}
+	}
+	return n
+}
+
+// Kimi 2.11.1 sends one usage_update for the original prompt and one for
+// each automatic notification turn. Those turns have no RPC response or
+// originating tool ID. Never submit a second prompt to obtain the result.
+func (c *acpConn) waitForNotification() error {
+	promptClosed := false
+	pending := 0
+	lastUsed := 0
+	hasActivity := false
+	for c.output.Scan() {
+		frame, err := c.decodeFrame()
+		if err != nil {
+			return err
+		}
+		if frame.Method == "" {
+			return errors.New("unexpected Kimi ACP response after end_turn")
+		}
+		switch frame.updateKind(c.sessionID) {
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call":
+			hasActivity = true
+		case "usage_update":
+			// When replies are batched, the first notification can advance
+			// usage without any visible content. Ignore duplicate boundaries.
+			used := frame.Params.Update.Used
+			if promptClosed && pending > 0 && (hasActivity || used > lastUsed) {
+				pending--
+			}
+			lastUsed = used
+			pending += c.newBackgroundTasks()
+			if promptClosed && pending == 0 && strings.TrimSpace(c.text.String()) != "" {
+				return nil
+			}
+			promptClosed = true
+			hasActivity = false
+			c.text.Reset() // Never return a launch acknowledgement or partial report.
+			if c.waiting != (pending > 0) {
+				c.activity(pending > 0)
+			}
+		}
+	}
+	return errors.New("scheduled Kimi task returned no result after tool use. Check the project for partial changes before retrying")
 }
 
 func (c *acpConn) turn(prompt string) (*agent.AgentRunResult, error) {
@@ -193,8 +308,13 @@ func (c *acpConn) turn(prompt string) (*agent.AgentRunResult, error) {
 	default:
 		return nil, errors.New("missing Kimi task completion confirmation")
 	}
-	if strings.TrimSpace(c.text.String()) == "" {
-		return nil, errors.New("scheduled Kimi task returned no result. Check the project and CLI login")
+	if len(c.background) > 0 || strings.TrimSpace(c.text.String()) == "" {
+		if !c.usedTool && len(c.background) == 0 {
+			return nil, errors.New("scheduled Kimi task returned no result. Check the project and CLI login")
+		}
+		if err := c.waitForNotification(); err != nil {
+			return nil, err
+		}
 	}
 	return &agent.AgentRunResult{SessionID: c.sessionID, FinalText: c.text.String()}, nil
 }

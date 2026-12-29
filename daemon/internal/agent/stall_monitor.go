@@ -54,8 +54,9 @@ type StallMonitor struct {
 }
 
 type stallState struct {
-	lastEventTime time.Time
-	recentTexts   []string // rolling window of normalized assistant texts
+	lastEventTime        time.Time
+	recentTexts          []string // rolling window of normalized assistant texts
+	waitingForBackground bool
 }
 
 // NewStallMonitor creates a monitor. All thresholds use package defaults unless
@@ -135,6 +136,8 @@ func (m *StallMonitor) RecordEvent(agentID string, event AgentStreamEvent) {
 		m.agents[agentID] = st
 	}
 	st.lastEventTime = time.Now()
+	activity, _ := event.Event.(ProviderActivity)
+	st.waitingForBackground = activity.WaitingForBackground
 
 	// Track assistant message text for repetition detection.
 	if text, ok := extractAssistantTextFromStreamEvent(event); ok && text != "" {
@@ -170,7 +173,7 @@ func (m *StallMonitor) HasRecentProgress(agentID string) bool {
 	if !ok {
 		return false
 	}
-	return time.Since(st.lastEventTime) <= m.inactivityThreshold
+	return st.waitingForBackground || time.Since(st.lastEventTime) <= m.inactivityThreshold
 }
 
 func (m *StallMonitor) loop() {
@@ -223,12 +226,13 @@ func (m *StallMonitor) checkAgent(agentID string) (StallReason, string) {
 		return "", ""
 	}
 	lastEvent := st.lastEventTime
+	waiting := st.waitingForBackground
 	recent := make([]string, len(st.recentTexts))
 	copy(recent, st.recentTexts)
 	m.mu.Unlock()
 
 	// 1. Inactivity check
-	if time.Since(lastEvent) > m.inactivityThreshold {
+	if !waiting && time.Since(lastEvent) > m.inactivityThreshold {
 		return StallReasonInactivity, fmt.Sprintf("no events for %v", time.Since(lastEvent).Round(time.Second))
 	}
 

@@ -82,6 +82,55 @@ reply '"result":{"stopReason":"end_turn"}'
 	}
 }
 
+// Kimi Code 2.11.1 ends the prompt at a background task notification.
+// Its automatic follow-up has no JSON-RPC response of its own.
+const backgroundTaskEnd = yoloThenPrompt + `
+update() { printf '{"method":"session/update","params":{"sessionId":"%s","update":%s}}\n' "$1" "$2"; }
+update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"checking"}}'
+update fresh '{"sessionUpdate":"tool_call","title":"TaskStop"}'
+reply '"result":{"stopReason":"end_turn"}'
+update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late progress"}}'
+update fresh '{"sessionUpdate":"usage_update","used":200,"size":1000}'
+`
+
+func TestScheduledKimiWaitsForNotificationReport(t *testing.T) {
+	s := scheduledKimi(t, backgroundTaskEnd+`
+update other '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unrelated"}}'
+update fresh '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}'
+update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"working"}}'
+update fresh '{"sessionUpdate":"tool_call","title":"Bash"}'
+update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final"}}'
+update other '{"sessionUpdate":"usage_update","used":300,"size":1000}'
+update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" report"}}'
+update fresh '{"sessionUpdate":"usage_update","used":500,"size":1000}'
+read -r extra
+`, protocol.AgentSessionConfig{})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	result, err := s.Run(ctx, "test", nil, nil, "")
+	if err != nil || result.FinalText != "final report" || result.SessionID != "fresh" {
+		t.Fatalf("got %+v, %v", result, err)
+	}
+}
+
+func TestScheduledKimiDoesNotAcceptIncompleteNotification(t *testing.T) {
+	for _, tc := range []struct{ name, script, want string }{
+		{"empty", "", "no result"},
+		{"partial", `update fresh '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial"}}'`, "no result"},
+		{"permission", `echo '{"id":"p","method":"session/request_permission","params":{"sessionId":"fresh"}}'; read -r answer`, "permission"},
+		{"invalid", `echo 'not-json secret'`, "invalid"},
+		{"unexpected reply", `reply '"result":{"stopReason":"end_turn"}'`, "unexpected"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := scheduledKimi(t, backgroundTaskEnd+tc.script, protocol.AgentSessionConfig{})
+			result, err := s.Run(t.Context(), "test", nil, nil, "")
+			if result != nil || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") {
+				t.Fatalf("got %+v, %v, want sanitized %s failure", result, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestScheduledKimiFailuresDoNotReturnPartialSuccess(t *testing.T) {
 	for _, tc := range []struct{ name, script, want string }{
 		{"auth", `reply '"error":{"code":-32603,"message":"401 secret"}'`, "authentication"},
@@ -106,12 +155,42 @@ func TestScheduledKimiFailuresDoNotReturnPartialSuccess(t *testing.T) {
 }
 
 func TestScheduledKimiCancelStopsBlockedProcess(t *testing.T) {
-	s := scheduledKimi(t, yoloThenPrompt+`read -r line`, protocol.AgentSessionConfig{})
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
-	defer cancel()
-	_, err := s.Run(ctx, "test", nil, nil, "")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %v", err)
+	for _, tc := range []struct{ name, script string }{
+		{"prompt", yoloThenPrompt},
+		{"waiting for notification", backgroundTaskEnd},
+		{"notification active", backgroundTaskEnd + `update fresh '{"sessionUpdate":"tool_call","title":"Bash"}'`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := filepath.Join(t.TempDir(), "ready")
+			t.Setenv("READY_FILE", ready)
+			s := scheduledKimi(t, tc.script+`
+echo ready > "$READY_FILE"
+read -r line
+`, protocol.AgentSessionConfig{})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := s.Run(ctx, "test", nil, nil, "")
+				done <- err
+			}()
+			// Don't cancel during process startup on slower hosts.
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case err := <-done:
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("got %v", err)
+					}
+					return
+				case <-ticker.C:
+					if _, err := os.Stat(ready); err == nil {
+						cancel()
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -169,5 +248,51 @@ func TestScheduledKimiSelection(t *testing.T) {
 	t.Setenv("KIMI_CODE_PATH", "relative/path")
 	if err := client.ScheduledClient().IsAvailable(t.Context()); err == nil {
 		t.Fatal("relative override accepted")
+	}
+}
+
+// A reply acknowledging background work is not its result. The ACP server
+// sends a usage boundary after each subsequent notification turn.
+func TestScheduledKimiBackgroundNotifications(t *testing.T) {
+	const started = yoloThenPrompt + `
+update() { printf '{"method":"session/update","params":{"sessionId":"fresh","update":%s}}\n' "$1"; }
+progress() { update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"started"}}'; }
+boundary() { update '{"sessionUpdate":"usage_update","used":200,"size":1000}'; }
+background() {
+  update '{"sessionUpdate":"tool_call","toolCallId":"'"$1"'","status":"pending","kind":"execute"}'
+  update '{"sessionUpdate":"tool_call_update","toolCallId":"'"$1"'","status":"in_progress","rawInput":{"run_in_background":true}}'
+}
+background first
+`
+	const end = `
+progress
+reply '"result":{"stopReason":"end_turn"}'
+boundary
+`
+	const final = `
+update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}'
+boundary
+`
+	for _, tc := range []struct{ name, script, want string }{
+		{"delayed", end + final, "done"},
+		{"two tasks", "background second\n" + end + "progress\nboundary\n" + final, "done"},
+		{"duplicate boundary", "background second\n" + end + "boundary\nprogress\nboundary\n" + final, "done"},
+		{"coalesced replies", "background second\n" + end + `update '{"sessionUpdate":"usage_update","used":225,"size":1000}'` + final, "done"},
+		{"repeated background update", end + `update '{"sessionUpdate":"tool_call_update","toolCallId":"first","status":"in_progress","rawInput":{"run_in_background":true}}'` + final, "done"},
+		{"nested", end + "background nested\nprogress\nboundary\n" + final, "done"},
+		{"already finished", `update '{"sessionUpdate":"tool_call_update","toolCallId":"first","status":"completed"}'` + end, "started"},
+		{"lost session", end, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := scheduledKimi(t, started+tc.script, protocol.AgentSessionConfig{})
+			result, err := s.Run(t.Context(), "test", nil, nil, "")
+			if tc.want == "" {
+				if err == nil || result != nil {
+					t.Fatal("accepted a progress message on disconnect")
+				}
+			} else if err != nil || result.FinalText != tc.want {
+				t.Fatalf("got %+v, %v, want %q", result, err, tc.want)
+			}
+		})
 	}
 }

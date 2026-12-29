@@ -722,6 +722,11 @@ type turnResult struct {
 	err  error
 }
 
+type turnCompletion struct {
+	result    chan turnResult
+	scheduled bool // only RunScheduledTurn delegates the lifetime to the scheduler
+}
+
 // RunIdeaTurn starts a normal interactive session, but waits for exactly its
 // first turn for the Idea report. Persist both records before dispatching any
 // work. A later message belongs to the conversation only.
@@ -750,13 +755,13 @@ func (m *AgentManager) RunIdeaTurn(ctx context.Context, config *protocol.AgentSe
 		return "", fmt.Errorf("save Idea session: %w", err)
 	}
 	m.publishAgent(ag)
-	completion := make(chan turnResult, 1)
+	completion := &turnCompletion{result: make(chan turnResult, 1)}
 	err = m.startTurn(ctx, ag, prompt, nil, nil, uuid.NewString(), false, nil, nil, completion)
 	ag.submitMu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	return awaitTurn(ctx, completion)
+	return awaitTurn(ctx, completion.result)
 }
 
 // RunScheduledTurn is for a newly created, single-use agent. Return the actual
@@ -771,13 +776,13 @@ func (m *AgentManager) RunScheduledTurn(ctx context.Context, agentID, prompt str
 		ag.submitMu.Unlock()
 		return "", fmt.Errorf("provider %s disabled", ag.Provider)
 	}
-	completion := make(chan turnResult, 1)
+	completion := &turnCompletion{result: make(chan turnResult, 1), scheduled: true}
 	err = m.startTurn(ctx, ag, prompt, nil, nil, "", false, nil, nil, completion)
 	ag.submitMu.Unlock()
 	if err != nil {
 		return "", err
 	}
-	return awaitTurn(ctx, completion)
+	return awaitTurn(ctx, completion.result)
 }
 
 func awaitTurn(ctx context.Context, completion <-chan turnResult) (string, error) {
@@ -797,7 +802,7 @@ func awaitTurn(ctx context.Context, completion <-chan turnResult) (string, error
 // startTurn marks the agent running and executes one turn in the background.
 // isCrashRecovery indicates an automatic retry after a provider crash; such
 // turns inherit the exhausted retry budget so at most one retry happens.
-func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func(), completion chan<- turnResult) error {
+func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text string, images []protocol.ImageAttachment, attachments []protocol.AgentAttachment, messageID string, isCrashRecovery bool, receipt *messageReceipt, onAccepted func(), completion *turnCompletion) error {
 	session := agent.GetSession()
 	if session == nil {
 		return fmt.Errorf("agent %s has no active session", agent.ID)
@@ -839,7 +844,7 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 		defer cancel()
 		var outcome turnResult
 		if completion != nil {
-			defer func() { completion <- outcome }()
+			defer func() { completion.result <- outcome }()
 		}
 		defer m.recoverTurnPanic(agent, seq, &outcome)
 
@@ -848,8 +853,8 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 			if err := runCtx.Err(); err != nil {
 				return nil, err
 			}
-			watchdog := m.turnWatchdog(agent, session, seq)
-			defer watchdog.Stop()
+			stopWatchdog := m.startTurnWatchdog(agent, session, seq, completion)
+			defer stopWatchdog()
 			return session.Run(runCtx, text, images, attachments, messageID)
 		}()
 		if result != nil {
@@ -890,8 +895,12 @@ func (m *AgentManager) startTurn(ctx context.Context, agent *ManagedAgent, text 
 	return nil
 }
 
-func (m *AgentManager) turnWatchdog(agent *ManagedAgent, session AgentSession, seq uint64) *time.Timer {
-	return time.AfterFunc(time.Duration(maxAgentRunDuration.Load()), func() {
+func (m *AgentManager) startTurnWatchdog(agent *ManagedAgent, session AgentSession, seq uint64, completion *turnCompletion) func() {
+	if completion != nil && completion.scheduled {
+		// The task owns its optional deadline. Stall detection remains active.
+		return func() {}
+	}
+	timer := time.AfterFunc(time.Duration(maxAgentRunDuration.Load()), func() {
 		agent.submitMu.Lock()
 		defer agent.submitMu.Unlock()
 		if !agent.ownsTurn(seq) || agent.GetLifecycle() != protocol.AgentRunning {
@@ -904,6 +913,7 @@ func (m *AgentManager) turnWatchdog(agent *ManagedAgent, session AgentSession, s
 		}
 		agent.stopTurn()
 	})
+	return func() { timer.Stop() }
 }
 
 func (m *AgentManager) recoverTurnPanic(agent *ManagedAgent, seq uint64, outcome *turnResult) {
@@ -1433,7 +1443,9 @@ func (m *AgentManager) forwardCriticalEventAsync(agent *ManagedAgent, event Agen
 
 // ProviderActivity reports real provider progress without publishing private
 // tool output or thought chunks to the timeline or persistent storage.
-type ProviderActivity struct{}
+type ProviderActivity struct {
+	WaitingForBackground bool
+}
 
 // handleStreamEvent processes a stream event from an agent session.
 func (m *AgentManager) handleStreamEvent(agent *ManagedAgent, event AgentStreamEvent) {

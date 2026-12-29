@@ -26,6 +26,13 @@ func main() {
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
+	if len(os.Args) == 2 && os.Args[1] == "--idea-worker" {
+		if err := server.RunTaskWorker(cfg, logger); err != nil {
+			logger.Error("task worker failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	var releasePID func()
 	if !cfg.Supervised {

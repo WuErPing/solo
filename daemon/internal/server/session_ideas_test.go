@@ -193,6 +193,38 @@ func TestLiveKimiIdeaQueue(t *testing.T) {
 	t.Logf("Kimi scheduled turn: %s / %s", run.Description, run.Summary)
 }
 
+// On Kimi Code 2.11.1 stopping a background task can end the original
+// session/prompt before the notification turn performs the file write.
+func TestLiveKimiIdeaBackgroundTask(t *testing.T) {
+	if testing.Short() || os.Getenv("SOLO_TEST_KIMI_ACP") != "1" {
+		t.Skip("requires local Kimi Code login")
+	}
+	dir := t.TempDir()
+	run := runIdeaFixture(t, kimi.NewClient("", runnerTestLogger), dir, `Local test. Only use Bash and TaskStop.
+Start "sleep 15" using Bash with run_in_background true. Immediately stop that background task with TaskStop.
+Then run "printf SOLO_OK > probe.txt" in the foreground and read it back. Do not use the network or access files outside the current temporary directory.
+Include the file content in SOLO_RESULT.`)
+	b, err := os.ReadFile(filepath.Join(dir, "probe.txt"))
+	if err != nil || string(b) != "SOLO_OK" || run.Description == "" || !strings.Contains(run.Summary, "SOLO_OK") {
+		t.Fatalf("invalid result: %v, description %q, summary %q", err, run.Description, run.Summary)
+	}
+}
+
+func TestLiveKimiIdeaAsyncResult(t *testing.T) {
+	if testing.Short() || os.Getenv("SOLO_TEST_KIMI_ACP") != "1" {
+		t.Skip("requires local Kimi Code login")
+	}
+	dir := t.TempDir()
+	run := runIdeaFixture(t, kimi.NewClient("", runnerTestLogger), dir, `Local test. Only use Bash, no network or file access.
+Start "sleep 8 && echo ASYNC_DONE" using Bash with run_in_background true.
+Immediately reply with only STARTED, do not wait or call additional tools.
+Once notified of completion, include the command output in SOLO_RESULT and describe the operation in SOLO_RUN.`)
+	// The final report may describe the earlier STARTED acknowledgement.
+	if run.Description == "" || !strings.Contains(run.Summary, "ASYNC_DONE") || strings.HasPrefix(strings.TrimSpace(run.Output), "STARTED") {
+		t.Fatalf("expected the notification result, got %q / %q", run.Description, run.Summary)
+	}
+}
+
 func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string, configure ...func(*protocol.IdeaPlan)) protocol.IdeaRun {
 	t.Helper()
 	storeDir := t.TempDir()
@@ -253,6 +285,13 @@ func runIdeaFixture(t *testing.T, client agent.AgentClient, dir, prompt string, 
 				if ag == nil || ag.Cwd != dir || ag.ToSnapshot().Title == nil || *ag.ToSnapshot().Title != i.Title {
 					t.Fatal("run must link to a retained, named Agent in the chosen project")
 				}
+				// Idle can precede the final snapshot. Close the retained test
+				// agent before TempDir cleanup races with its storage writes.
+				t.Cleanup(func() {
+					if err := mgr.DeleteAgent(ag.ID); err != nil {
+						t.Errorf("close test agent: %v", err)
+					}
+				})
 				if err := mgr.SendAgentMessage(ctx, ag.ID, "follow up", nil, nil, "next"); err != nil {
 					t.Fatalf("cannot continue the session: %v", err)
 				}

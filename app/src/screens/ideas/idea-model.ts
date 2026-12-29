@@ -128,6 +128,8 @@ export function planLabel(p: IdeaPlan) {
     timing,
     providerName(p.provider) + (metered(p.provider) ? " > " + p.reserve + "%" : ""),
     p.attempts ? "Verify · up to " + p.attempts + " attempts" : "",
+    p.catchUp ? "Catch up once" : "",
+    p.keepRunning ? "Keep running across restarts" : "",
   ]
     .filter(Boolean)
     .join(" · ");

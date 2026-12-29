@@ -1,7 +1,7 @@
 # Kimi & Cursor-Agent Provider Integration
 
 > Analysis date: 2026-05-21
-> Status update: 2026-12-27
+> Status update: 2026-12-29
 > Scope: daemon (Go) + app-bridge (TS) + app (React Native)
 
 ---
@@ -21,7 +21,11 @@
 
 每个 ACP 进程只接收一次 `session/prompt`。完成 `initialize` 和 `session/new` 后，按模板设置模型、思考强度与权限。未指定模型和思考强度时保留 CLI 默认值。Ideas 使用 `yolo`，普通定时任务保留模板权限，未设置时使用 `default`。仅在 `end_turn` 且有最终文本时报告成功。工具活动更新卡顿检测，思考内容和工具原始返回值不写入运行总结。
 
-常规测试使用临时假 CLI。对已登录的测试主机，从仓库根目录执行 `SOLO_TEST_KIMI_ACP=1 go test ./daemon/internal/server -run '^TestLiveKimiIdeaQueue$' -count=1 -v` 可用真实 Kimi 执行一次文件写入和回读，消耗一次模型任务的额度。测试使用独立临时目录和模拟额度，原任务队列保持不变。
+实测 Kimi Code 2.11.1 在工具调用后可能只回复“已启动”或空文本，随即发出 `end_turn`。如果仍有 `run_in_background` 工具在运行，或调用工具后没有正文，Solo 会保留同一会话接收自动通知，无需重发提示词。仅在明确等待后台操作时暂停静默检测。手动停止、用户指定的总时限和权限检查始终有效。
+
+该版本在原轮次与每次通知结束时发送 `usage_update`。通知没有原工具 ID，Solo 按工具 ID 去重，并根据同会话后续轮次推断待处理通知数。合并回复时，中间轮次可能只有用量增长。等所有通知处理完且最后一轮有助手正文才保存结果。连接提前中断会记录失败。若 CLI 一直保持连接却未发出预期通知，可手动停止并检查项目。
+
+常规测试使用临时假 CLI。已登录的测试主机可从仓库根目录执行 `SOLO_TEST_KIMI_ACP=1 go test ./daemon/internal/server -run '^TestLiveKimiIdea(Queue|BackgroundTask|AsyncResult)$' -count=1 -v`，验证普通写入回读、停止后台任务后的写入回读和后台结果延迟送达。这三项测试消耗真实模型额度，使用独立临时目录和模拟额度检查，原任务队列保持不变。
 
 **实现文件**
 

@@ -35,6 +35,7 @@ function useIdeaConnection(serverId: string) {
   return {
     client,
     agentSessions: Boolean(connected && caps?.ideaAgentSessions),
+    recovery: Boolean(connected && caps?.taskRecovery),
     advanced,
     book,
     connected,
@@ -111,6 +112,7 @@ export function useIdeas(serverId: string, focused: boolean) {
   return {
     serverId,
     agentSessions: connection.agentSessions,
+    recovery: connection.recovery,
     book,
     advanced,
     online: enabled,

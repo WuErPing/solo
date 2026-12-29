@@ -25,6 +25,12 @@ func WithDataPath(path string) StoreOption {
 	}
 }
 
+// WithTaskRecovery enables process-backed execution for hosts that can
+// re-exec the daemon. Embedders can keep their own Runner in-process.
+func WithTaskRecovery() StoreOption {
+	return func(s *Store) { s.recovery = automation.WorkerSupported }
+}
+
 func WithLogger(logger *slog.Logger) StoreOption {
 	return func(s *Store) {
 		s.logger = logger
@@ -32,7 +38,9 @@ func WithLogger(logger *slog.Logger) StoreOption {
 }
 
 type Store struct {
+	recovered []scheduleClaim
 	Ideas     *Ideas
+	recovery  bool
 	mu        sync.RWMutex
 	schedules map[string]*protocol.StoredSchedule
 	dataPath  string
@@ -51,6 +59,14 @@ func NewStore(opts ...StoreOption) *Store {
 		ideasPath = filepath.Join(filepath.Dir(s.dataPath), "ideas.json")
 	}
 	s.Ideas = newIdeas(ideasPath, time.Now)
+	if s.recovery && ideasPath != "" {
+		s.Ideas.recovery = true
+		for _, i := range s.Ideas.records {
+			if i.Task != nil && isScheduled(i.Task) {
+				setRecoveryDefaults(&i.Task.Plan)
+			}
+		}
+	}
 	if s.dataPath != "" {
 		if err := s.load(); err != nil && s.logger != nil {
 			s.logger.Warn("failed to load schedules", "error", err)
@@ -118,20 +134,27 @@ func (st *Store) load() error {
 	return nil
 }
 
-// fixupNextRunAt recomputes nextRunAt for active schedules on load.
-// This self-heals stale values from a previous buggy NextRunAt computation.
+// Preserve the original due time. Recomputing on each launch skips overdue
+// cron jobs and postpones interval schedules indefinitely on frequent restarts.
 func (st *Store) fixupNextRunAt() {
 	dirty := false
 	for _, s := range st.schedules {
-		if n := len(s.Runs); n > 0 && s.Runs[n-1].Status == "running" {
+		if running(s) {
+			last := &s.Runs[len(s.Runs)-1]
+			if automation.ValidToken(last.WorkerID) {
+				release, ok := st.Projects().Try(last.WorkerCwd)
+				if ok {
+					st.recovered = append(st.recovered, scheduleClaim{job: *scheduleSnapshot(s), token: last.WorkerID, release: release})
+					continue
+				}
+				// Keep the claim intact if the workspace aliases another active one.
+				st.recovered = append(st.recovered, scheduleClaim{job: *scheduleSnapshot(s), token: last.WorkerID})
+				continue
+			}
 			now, reason := nowISO(), "Host restarted during execution. Review changes before running again."
-			last := &s.Runs[n-1]
-			last.Status = "failed"
-			last.Error = &reason
-			last.EndedAt = &now
+			last.Status, last.Error, last.EndedAt = "failed", &reason, &now
 			s.LastRunAt = &last.StartedAt
-			if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
-				s.Status = "completed"
+			if s.NextRunAt != nil && *s.NextRunAt == last.ScheduledFor {
 				s.NextRunAt = nil
 			}
 			dirty = true
@@ -139,14 +162,17 @@ func (st *Store) fixupNextRunAt() {
 		if s.Status != "active" {
 			continue
 		}
-		next := computeNextRun(s.Cadence)
-		if next == nil && s.NextRunAt == nil {
+		if limitsReached(s, time.Now()) {
+			s.Status, s.NextRunAt = "completed", nil
+			dirty = true
 			continue
 		}
-		if next != nil && s.NextRunAt != nil && *next == *s.NextRunAt {
-			continue
+		if s.NextRunAt != nil {
+			if _, err := time.Parse(time.RFC3339, *s.NextRunAt); err == nil {
+				continue
+			}
 		}
-		s.NextRunAt = next
+		s.NextRunAt = computeNextRun(s.Cadence)
 		dirty = true
 	}
 	if dirty {
@@ -358,6 +384,10 @@ func (st *Store) Delete(id string) error {
 	if _, ok := st.schedules[id]; !ok {
 		st.mu.Unlock()
 		return fmt.Errorf("schedule not found")
+	}
+	if running(st.schedules[id]) {
+		st.mu.Unlock()
+		return fmt.Errorf("wait for the current schedule run to finish before deleting it")
 	}
 	delete(st.schedules, id)
 	err := st.saveLocked()

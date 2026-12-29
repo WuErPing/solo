@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/WuErPing/solo/protocol"
 )
 
@@ -44,6 +46,7 @@ func availableProvider(plan protocol.IdeaPlan, usage []protocol.UsageQuotaSnapsh
 }
 
 func advance(t *protocol.IdeaTask, now time.Time, status string) {
+	t.WorkerID = ""
 	t.Status = status
 	t.NextAt = ""
 	t.CheckAt = ""
@@ -61,50 +64,61 @@ func advance(t *protocol.IdeaTask, now time.Time, status string) {
 	t.NextAt = stamp(next)
 }
 
-// If the host slept through several days, consider only the latest slot.
-// In particular, do not discard an open overnight slot on wake.
+// latestSlot finds the last occurrence at or before now without enumerating
+// every missed minute. The persisted first slot is always a lower bound.
+func latestSlot(first, now time.Time, next func(time.Time) (time.Time, error)) time.Time {
+	lo, hi := first, now
+	for lo.Before(hi) {
+		mid := lo.Add(hi.Sub(lo) / 2)
+		at, err := next(mid)
+		if err != nil || at.After(now) {
+			hi = mid
+		} else {
+			lo = at
+		}
+		if hi.Sub(lo) < time.Minute {
+			at, err = next(lo)
+			if err == nil && !at.After(now) {
+				return at
+			}
+			break
+		}
+	}
+	return lo
+}
+
+func withinWindow(now, end time.Time) bool { return end.IsZero() || now.Before(end) }
+
 func currentSlot(t protocol.IdeaTask, now time.Time) (time.Time, time.Time, error) {
 	at, err := time.Parse(time.RFC3339, t.NextAt)
 	if err != nil {
 		return at, time.Time{}, err
 	}
-	switch t.Plan.Repeat {
+	p := t.Plan
+	switch p.Repeat {
 	case "now", "once":
+		if enabled(p.CatchUp) {
+			return at, time.Time{}, nil
+		}
 	case "interval":
-		step := time.Duration(t.Plan.IntervalMinutes) * time.Minute
+		step := time.Duration(p.IntervalMinutes) * time.Minute
 		if step <= 0 {
 			return at, at, fmt.Errorf("invalid task interval")
 		}
 		if now.After(at) {
 			at = at.Add((now.Sub(at) / step) * step)
 		}
-	case "cron":
-		// Only the last hour can contain an open window. Never catch up in bulk.
-		cursor := now.Add(-time.Hour)
-		for {
-			latest, err := nextIdeaStart(t.Plan, cursor)
-			if err != nil || latest.After(now) {
-				break
-			}
-			if latest.After(at) {
-				at = latest
-			}
-			cursor = latest
-		}
 	default:
-		cursor := now.Add(-48 * time.Hour)
-		for {
-			latest, err := nextIdeaStart(t.Plan, cursor)
-			if err != nil || latest.After(now) {
-				break
-			}
-			if latest.After(at) {
-				at = latest
-			}
-			cursor = latest
+		next := func(after time.Time) (time.Time, error) { return nextIdeaStart(p, after) }
+		if first, err := next(at); err == nil && !first.After(now) {
+			at = latestSlot(first, now, next)
 		}
 	}
-	end, err := ideaEnd(t.Plan, at)
+	if enabled(p.CatchUp) {
+		end, err := nextIdeaStart(p, at)
+		return at, end, err
+	}
+	end, err := ideaEnd(p, at)
 	return at, end, err
 }
 
@@ -117,13 +131,18 @@ func due(t *protocol.IdeaTask, now time.Time) bool {
 	return err == nil && !at.After(now) && !check.After(now)
 }
 
-func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
-	s.worker.Lock()
-	defer s.worker.Unlock()
+// Bound concurrent provider work on a host, even across unrelated projects.
+const maxConcurrentIdeas = 2
+
+// The executor owns a single admission loop. Workers retain the project lock
+// and publish their own result, then wake the loop to fill the freed slot.
+func (s *Ideas) dispatch(ctx context.Context, r Runner, source QuotaSource, launch func(func() error)) error {
+	s.resumeWorkers(ctx, launch)
 	s.mu.Lock()
 	saveErr := s.flushPendingLocked()
+	slots := maxConcurrentIdeas - len(s.active)
 	s.mu.Unlock()
-	if saveErr != nil {
+	if saveErr != nil || slots <= 0 {
 		return saveErr
 	}
 	list, err := s.Apply(protocol.IdeasRequest{Action: "list"})
@@ -137,7 +156,7 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 	fresh := false
 	var interactive bool
 	for _, i := range list {
-		if ctx.Err() != nil {
+		if slots == 0 || ctx.Err() != nil {
 			return nil
 		}
 		at, end, err := currentSlot(*i.Task, s.now())
@@ -145,7 +164,7 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 			return err
 		}
 		// Kimi's interactive and scheduled transports can use different CLIs.
-		if s.now().Before(end) && (!fresh || interactive != i.Task.Plan.AgentSession) && metered(i.Task.Plan.Provider) {
+		if withinWindow(s.now(), end) && (!fresh || interactive != i.Task.Plan.AgentSession) && metered(i.Task.Plan.Provider) {
 			interactive = i.Task.Plan.AgentSession
 			usage = source(ctx, interactive)
 			fresh = true
@@ -165,11 +184,16 @@ func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
 			}
 			continue
 		}
-		result := s.execute(ctx, i, *job, end, r, source)
-		release()
-		if err := s.finish(i.ID, result); err != nil {
-			return err
-		}
+		slots--
+		launch(func() error {
+			defer s.notify()
+			defer release()
+			if enabled(i.Task.Plan.KeepRunning) {
+				return s.startWorker(ctx, i.ID, *job, end)
+			}
+			result := s.execute(ctx, i, *job, end, r, source)
+			return s.finish(i.ID, result)
+		})
 		fresh = false // never reuse a pre-run quota measurement after spending
 	}
 	return nil
@@ -182,13 +206,19 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	defer s.mu.Unlock()
 	now := s.now()
 	current := s.records[i.ID]
-	if current.Task != i.Task || i.Version != current.Version || !due(i.Task, now) || now.Before(at) {
+	if len(s.active) >= maxConcurrentIdeas || current.Task != i.Task || i.Version != current.Version || !due(i.Task, now) || now.Before(at) {
 		return nil, nil
 	}
 	t := *i.Task
 	i.Task = &t
 	t.NextAt = stamp(at)
-	if !now.Before(end) {
+	if !withinWindow(now, end) {
+		if enabled(t.Plan.CatchUp) {
+			// The quota check spanned the next start. Re-evaluate the new
+			// slot instead of advancing past it or spending on yesterday.
+			s.notify()
+			return nil, nil
+		}
 		advance(&t, now, "expired")
 		t.Reason = "Missed the start window"
 		return nil, s.putLocked(i, false)
@@ -197,7 +227,7 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 		t.Status = "waiting"
 		t.Reason = fmt.Sprintf("No available CLI with reported quota above %d%%", t.Plan.Reserve)
 		check := now.Add(5 * time.Minute)
-		if check.After(end) {
+		if !end.IsZero() && check.After(end) {
 			check = end
 		}
 		t.CheckAt = stamp(check)
@@ -209,6 +239,9 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 		return nil, s.putLocked(i, false)
 	}
 	t.Status = "running"
+	if enabled(t.Plan.KeepRunning) {
+		t.WorkerID = uuid.NewString()
+	}
 	t.Reason = ""
 	t.CheckAt = ""
 	run := protocol.IdeaRun{
@@ -219,6 +252,7 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	if err := s.putLocked(i, false); err != nil {
 		return nil, err
 	}
+	s.active[i.ID] = &ideaExecution{}
 	return &protocol.StoredSchedule{ID: "idea-" + i.ID, Name: &i.Title, Prompt: i.Prompt, Cwd: &t.Plan.Cwd,
 		Target: protocol.ScheduleTarget{Type: "provider", ProviderID: provider}}, nil
 }
@@ -235,35 +269,58 @@ func boundedText(v *string) string {
 }
 
 func (s *Ideas) finish(id string, result RunResult) error {
+	return s.finishAt(id, result, s.now(), false)
+}
+
+func (s *Ideas) finishAt(id string, result RunResult, finished time.Time, interrupted bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
+	execution := s.active[id]
+	if execution == nil || execution.pending != nil {
+		return fmt.Errorf("idea %s has no unfinished run", id)
+	}
 	i := s.records[id]
 	t := *i.Task
 	i.Task = &t
 	i.Runs = slices.Clone(i.Runs)
 	run := &i.Runs[0]
+	if result.Attempts != nil {
+		run.Attempts = result.Attempts
+	}
 	completeIdeaRun(run, result)
-	if s.stopRequested || result.Stopped {
+	if interrupted {
+		run.Status = "interrupted"
+	}
+	if execution.stopRequested || result.Stopped {
 		run.Status = "stopped"
 		run.Error = "Stopped by user. Check the project for partial changes."
 		run.Summary = run.Error
 	}
-	s.cancel = nil
-	s.stopRequested = false
-	run.FinishedAt = stamp(now)
-	advance(&t, now, run.Status)
-	s.pending = &i
+	execution.cancel = nil
+	run.FinishedAt = stamp(finished)
+	if n := len(run.Attempts); n > 0 && run.Attempts[n-1].FinishedAt == "" {
+		run.Attempts = slices.Clone(run.Attempts)
+		run.Attempts[n-1].Status = run.Status
+		run.Attempts[n-1].FinishedAt = run.FinishedAt
+	}
+	advance(&t, finished, run.Status)
+	execution.pending = &i
 	return s.flushPendingLocked()
 }
 
 func (s *Ideas) flushPendingLocked() error {
-	if s.pending == nil {
-		return nil
+	for id, execution := range s.active {
+		if execution.pending == nil {
+			continue
+		}
+		token := s.records[id].Task.WorkerID
+		if err := s.putLocked(*execution.pending, false); err != nil {
+			return err
+		}
+		delete(s.active, id)
+		if token != "" {
+			s.cleanupWorker(token)
+		}
 	}
-	if err := s.putLocked(*s.pending, false); err != nil {
-		return err
-	}
-	s.pending = nil
 	return nil
 }

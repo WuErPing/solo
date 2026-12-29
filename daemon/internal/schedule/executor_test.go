@@ -250,3 +250,7 @@ func TestRunningScheduleKeepsNewPlan(t *testing.T) {
 		t.Fatalf("wrong run attribution: %+v", got)
 	}
 }
+
+func (e *Executor) tick(ctx context.Context) {
+	e.dispatchSchedules(ctx, e.runSchedule)
+}

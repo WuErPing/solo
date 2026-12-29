@@ -8,6 +8,7 @@ import { type IdeaPlan, providerName, repeatName, metered } from "./idea-model";
 
 export function PlanFields({
   advanced,
+  recovery,
   runOnce,
   entries,
   serverId,
@@ -15,6 +16,7 @@ export function PlanFields({
   change,
 }: {
   advanced: boolean;
+  recovery: boolean;
   runOnce: boolean;
   entries?: ProviderSnapshotEntry[];
   serverId: string;
@@ -103,6 +105,7 @@ export function PlanFields({
           <Settings plan={plan} change={change} entries={entries} />
         </>
       )}
+      {!runOnce && <RecoveryOptions supported={recovery} plan={plan} change={change} />}
       {!runOnce && ["auto", "kimi"].includes(plan.provider) && !plan.modeId && (
         <Text style={styles.meta}>
           Kimi Code uses Ask When Needed (yolo) for unattended work. Routine edits and commands can run
@@ -114,6 +117,59 @@ export function PlanFields({
 }
 
 type Options = { plan: IdeaPlan; change: (patch: Partial<IdeaPlan>) => void };
+
+function RecoveryOptions({ plan, change, supported }: Options & { supported: boolean }) {
+  if (!supported) {
+    if (!plan.catchUp && !plan.keepRunning) return null;
+    return (
+      <View style={styles.stack}>
+        <Text style={styles.meta}>Reconnect or update Solo on this host to keep recovery options.</Text>
+        <Button
+          variant="secondary"
+          onPress={() => change({ catchUp: undefined, keepRunning: undefined })}
+        >
+          Remove recovery options
+        </Button>
+      </View>
+    );
+  }
+  return (
+    <>
+      <View style={styles.stack}>
+        <Text style={styles.label}>If the start window is missed</Text>
+        <Choices
+          name="catch-up"
+          values={["skip", "latest"]}
+          active={plan.catchUp === false ? "skip" : "latest"}
+          label={(v) => (v === "latest" ? "Catch up once" : "Skip")}
+          onChange={(v) => change({ catchUp: v === "latest" })}
+        />
+        {plan.catchUp !== false && (
+          <Text style={styles.meta}>
+            Only the latest missed run can start after the window closes. Quota checks still apply.
+          </Text>
+        )}
+      </View>
+      <View style={styles.stack}>
+        <Text style={styles.label}>When the Solo service restarts</Text>
+        <Choices
+          name="restart"
+          values={["interrupt", "continue"]}
+          active={plan.keepRunning === false ? "interrupt" : "continue"}
+          label={(v) => (v === "continue" ? "Keep running" : "Interrupt")}
+          onChange={(v) => change({ keepRunning: v === "continue" })}
+        />
+        {plan.keepRunning !== false && (
+          <Text style={styles.meta}>
+            A separate process continues even if Solo closes. Use Stop run to cancel. Shutting down
+            the computer interrupts the process.
+          </Text>
+        )}
+      </View>
+    </>
+  );
+}
+
 function Timing({ plan, change, advanced }: Options & { advanced: boolean }) {
   return (
     <>
@@ -139,7 +195,7 @@ function Timing({ plan, change, advanced }: Options & { advanced: boolean }) {
       </View>
       {plan.repeat === "now" ? (
         <Text style={styles.meta}>
-          Starts as soon as the project and agent are available. Waits up to one hour.
+          Starts as soon as the project and agent are available. The initial window lasts one hour.
         </Text>
       ) : plan.repeat === "cron" ? (
         <Field
@@ -200,16 +256,14 @@ function Timing({ plan, change, advanced }: Options & { advanced: boolean }) {
               </View>
             </View>
             <Text style={styles.meta}>
-              {plan.end < plan.start ? "Ends the next day. " : ""}Starts once in this window. Work may finish
-              later. Keep this host awake.
+              {plan.end < plan.start ? "Ends the next day. " : ""}Work may finish after the window closes.
             </Text>
           </View>
         </>
       )}
       {["cron", "interval"].includes(plan.repeat) && (
         <Text style={styles.meta}>
-          Waits for quota until the next occurrence or one hour, whichever comes first. Missed runs are
-          skipped.
+          The initial window ends at the next occurrence or after one hour, whichever comes first.
         </Text>
       )}
     </>
@@ -288,6 +342,28 @@ function Verification({ plan, change }: Options) {
     </View>
   );
 }
+
+function TimeoutOptions({ plan, change }: Options) {
+  return (
+    <>
+      <Text style={styles.label}>{plan.agentSession ? "First turn timeout" : "Total timeout"}</Text>
+      <Choices
+        name="timeout"
+        values={plan.agentSession ? ["", "5", "15", "30"] : ["", "5", "15", "30", "60", "120"]}
+        active={String(plan.timeoutMinutes || "")}
+        label={(v) => (v ? v + " min" : plan.agentSession ? "Agent default" : "Host default")}
+        onChange={(v) => change({ timeoutMinutes: v ? Number(v) : undefined })}
+      />
+      {!plan.agentSession && !plan.timeoutMinutes && (
+        <Text style={styles.meta}>
+          Tasks run in the background until the agent finishes or you stop the run. Older hosts may
+          apply a five-minute limit.
+        </Text>
+      )}
+    </>
+  );
+}
+
 function Settings({ plan, change, entries }: Options & { entries?: ProviderSnapshotEntry[] }) {
   const options =
     plan.provider === "kimi" && !plan.agentSession
@@ -305,14 +381,7 @@ function Settings({ plan, change, entries }: Options & { entries?: ProviderSnaps
       </Button>
       {more && (
         <>
-          <Text style={styles.label}>{plan.agentSession ? "First turn timeout" : "Total timeout"}</Text>
-          <Choices
-            name="timeout"
-            values={plan.agentSession ? ["", "5", "15", "30"] : ["5", "15", "30", "60", "120"]}
-            active={String(plan.timeoutMinutes ?? (plan.agentSession ? "" : 5))}
-            label={(v) => (v ? v + " min" : "Agent default")}
-            onChange={(v) => change({ timeoutMinutes: v ? Number(v) : undefined })}
-          />
+          <TimeoutOptions plan={plan} change={change} />
           {plan.provider === "auto" ? (
             <Text style={styles.meta}>
               Choose one provider to set its model, thinking level and permissions.

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/agent"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
@@ -46,9 +45,7 @@ func (r *daemonRunner) ProjectDir(sched protocol.StoredSchedule) string {
 }
 
 func (r *daemonRunner) Run(sched protocol.StoredSchedule) schedule.RunResult {
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Minute)
-	defer cancel()
-	return r.run(ctx, sched, false)
+	return r.run(r.ctx, sched, false)
 }
 
 // RunTask propagates the task deadline and Stop signal to the provider.

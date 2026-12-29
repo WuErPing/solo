@@ -12,7 +12,27 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+func enabled(flag *bool) bool { return flag != nil && *flag }
+
+func setRecoveryDefaults(p *protocol.IdeaPlan) {
+	if p.AgentSession {
+		return
+	}
+	if p.KeepRunning == nil {
+		p.KeepRunning = new(true)
+	}
+	if p.CatchUp == nil {
+		p.CatchUp = new(true)
+	}
+}
+
 func validatePlan(p protocol.IdeaPlan) error {
+	if p.AgentSession && (enabled(p.CatchUp) || enabled(p.KeepRunning)) {
+		return errors.New("interactive sessions require an available host")
+	}
+	if enabled(p.KeepRunning) && !WorkerSupported {
+		return errors.New("restart recovery requires macOS or Linux")
+	}
 	if err := validateExecution(p); err != nil {
 		return err
 	}

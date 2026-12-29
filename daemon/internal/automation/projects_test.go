@@ -32,3 +32,22 @@ func TestOneWriterPerCanonicalDirectory(t *testing.T) {
 	}
 	release()
 }
+
+func TestImplicitAndRelativeProjectShareWriter(t *testing.T) {
+	var p Projects
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, ok := p.Try(dir)
+	if !ok {
+		t.Fatal("could not reserve current directory")
+	}
+	defer release()
+	for _, alias := range []string{"", "."} {
+		if unlock, ok := p.Try(alias); ok {
+			unlock()
+			t.Errorf("duplicate writer via %q", alias)
+		}
+	}
+}

@@ -233,7 +233,9 @@ export function IdeaEditor(props: EditorProps) {
       return;
     }
     if (action === "enqueue" || action === "schedule" || action === "run") {
-      const invalid = planError(plan);
+      const invalid = (plan.catchUp || plan.keepRunning) && !state.recovery
+        ? "Update Solo on this host to use recovery options."
+        : planError(plan);
       if (invalid) {
         setWarning(invalid);
         return;
@@ -287,6 +289,7 @@ export function IdeaEditor(props: EditorProps) {
             <PlanFields
               entries={entries}
               advanced={advanced}
+              recovery={state.recovery}
               runOnce={action === "run"}
               serverId={serverId}
               plan={plan}

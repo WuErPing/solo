@@ -270,8 +270,8 @@ func TestTaskLateStopDuringPendingWrite(t *testing.T) {
 	running := saveIdea(t, s, protocol.IdeasRequest{Action: "list"})
 	finished := running
 	finished.Task = &protocol.IdeaTask{Status: "completed", Plan: p}
-	s.pending = &finished
-	if _, err := s.Apply(protocol.IdeasRequest{ID: i.ID, Version: running.Version, Action: "stop"}); err == nil || s.stopRequested {
+	s.active[i.ID].pending = &finished
+	if _, err := s.Apply(protocol.IdeasRequest{ID: i.ID, Version: running.Version, Action: "stop"}); err == nil || s.active[i.ID].stopRequested {
 		t.Fatal("late stop could cancel another task")
 	}
 }

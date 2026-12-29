@@ -21,6 +21,7 @@ import (
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/kimi"
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/opencode"
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/pi"
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/daemon/internal/config"
 	"github.com/WuErPing/solo/daemon/internal/loop"
 	daemonmetrics "github.com/WuErPing/solo/daemon/internal/metrics"
@@ -63,7 +64,6 @@ type Daemon struct {
 	loopStore        *loop.Store
 	loopEngine       *loop.Engine
 	executorCancel   context.CancelFunc
-	loopCancel       context.CancelFunc
 	exitCh           chan ExitRequest
 }
 
@@ -76,16 +76,7 @@ type MemoryRecorder interface {
 	Close() error
 }
 
-// NewDaemon creates and wires up all daemon services.
-func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
-	// Initialize agent storage
-	agentsDir := filepath.Join(cfg.SoloHome, "agents")
-	agentStorage := agent.NewAgentStorage(agentsDir, logger)
-	if err := agentStorage.Initialize(); err != nil {
-		return nil, fmt.Errorf("agent storage init: %w", err)
-	}
-
-	// Initialize provider registry
+func configuredRegistry(cfg *config.Config, logger *slog.Logger) *agent.ProviderRegistry {
 	registry := agent.NewProviderRegistry()
 	registry.Register(claude.NewClient("", logger))
 	registry.Register(opencode.NewClient("", logger))
@@ -103,6 +94,42 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	if len(cfg.ProviderSettings) > 0 {
 		registry.SetProviderSettings(cfg.ProviderSettings)
 	}
+	return registry
+}
+
+// RunTaskWorker uses the same provider settings and turn lifecycle, with
+// isolated temporary storage. It never binds a port or starts a scheduler.
+func RunTaskWorker(cfg *config.Config, logger *slog.Logger) error {
+	return automation.ServeWorker(cfg.SoloHome, func(ctx context.Context, dir string, req automation.WorkerRequest) schedule.RunResult {
+		storage := agent.NewAgentStorage(filepath.Join(dir, "agents"), logger)
+		if err := storage.Initialize(); err != nil {
+			msg := "Cannot initialize worker storage: " + err.Error()
+			return schedule.RunResult{Error: &msg}
+		}
+		registry := configuredRegistry(cfg, logger)
+		mgr := agent.NewAgentManager(storage, registry, logger)
+		if req.Loop != nil {
+			return loop.RunWorker(ctx, cfg.SoloHome, dir, req.Loop, mgr, logger)
+		}
+		runner := newDaemonRunner(mgr, logger)
+		runner.runTurn = mgr.RunScheduledTurn
+		if req.Legacy {
+			return runner.run(ctx, req.Job, false)
+		}
+		return schedule.RunWorkerTask(ctx, dir, req, runner, quotaSource(registry))
+	})
+}
+
+// NewDaemon creates and wires up all daemon services.
+func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
+	// Initialize agent storage
+	agentsDir := filepath.Join(cfg.SoloHome, "agents")
+	agentStorage := agent.NewAgentStorage(agentsDir, logger)
+	if err := agentStorage.Initialize(); err != nil {
+		return nil, fmt.Errorf("agent storage init: %w", err)
+	}
+
+	registry := configuredRegistry(cfg, logger)
 
 	// Initialize agent manager
 	agentMgr := agent.NewAgentManager(agentStorage, registry, logger)
@@ -163,6 +190,7 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 
 	// Create shared schedule store (single instance for all sessions)
 	scheduleStore := schedule.NewStore(
+		schedule.WithTaskRecovery(),
 		schedule.WithDataPath(filepath.Join(cfg.SoloHome, "schedules.json")),
 		schedule.WithLogger(logger),
 	)
@@ -177,6 +205,9 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	// Create shared loop engine (single instance for all sessions)
 	loopEngine := loop.NewEngine(loopStore, agentMgr, logger)
 	loopEngine.Projects = scheduleStore.Projects()
+	if automation.WorkerSupported {
+		loopEngine.WorkerHome = cfg.SoloHome
+	}
 
 	// PlantUML renders on the daemon host; construction never fails and an
 	// unavailable renderer surfaces as an inline error in the preview.
@@ -283,6 +314,18 @@ func (d *Daemon) Start() error {
 		return fmt.Errorf("cannot listen: %w", err)
 	}
 
+	// Reserve surviving workers before exposing admission over HTTP or relay.
+	// Cancel all queues together so a detaching worker cannot unblock new work.
+	execCtx, execCancel := context.WithCancel(context.Background())
+	d.executorCancel = execCancel
+	runner := newDaemonRunner(d.agentMgr, d.logger)
+	runner.ctx = execCtx
+	runner.runTurn = d.agentMgr.RunScheduledTurn
+	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
+	d.loopEngine.Start(execCtx)
+	d.scheduleExecutor.Start(execCtx)
+	d.scheduleExecutor.StartIdeas(execCtx, runner, d.ideaQuotas)
+
 	go func() {
 		if err := d.http.Serve(d.ln); err != nil && err != http.ErrServerClosed {
 			d.logger.Error("HTTP server error", "error", err)
@@ -313,22 +356,6 @@ func (d *Daemon) Start() error {
 	// block the session handler waiting for the server to cold-start.
 	go d.prewarmOpenCodeServer()
 
-	// Start the schedule executor at daemon level so it survives session disconnects.
-	execCtx, execCancel := context.WithCancel(context.Background())
-	runner := newDaemonRunner(d.agentMgr, d.logger)
-	runner.ctx = execCtx
-	runner.runTurn = d.agentMgr.RunScheduledTurn
-	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
-	d.executorCancel = execCancel
-	d.scheduleExecutor.Start(execCtx)
-	d.scheduleExecutor.StartIdeas(execCtx, runner, d.ideaQuotas)
-
-	// Start the loop engine at daemon level so loops survive session disconnects
-	// and only resume unstarted iterations after daemon restart.
-	loopCtx, loopCancel := context.WithCancel(context.Background())
-	d.loopCancel = loopCancel
-	d.loopEngine.Start(loopCtx)
-
 	return nil
 }
 
@@ -339,9 +366,6 @@ func (d *Daemon) Stop(ctx context.Context) error {
 	}
 	if d.scheduleExecutor != nil {
 		d.scheduleExecutor.Wait()
-	}
-	if d.loopCancel != nil {
-		d.loopCancel()
 	}
 	if d.loopEngine != nil {
 		d.loopEngine.Stop()
@@ -754,6 +778,8 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Capabilities: &protocol.ServerCapabilities{
 				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
 				IdeaAgentSessions: s.scheduleStore != nil,
+				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
+				TaskRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},
 					Voice:     protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

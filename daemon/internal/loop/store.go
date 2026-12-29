@@ -254,6 +254,10 @@ func (s *Store) Update(id string, input UpdateInput) (*protocol.LoopRecord, erro
 		return nil, fmt.Errorf("loop not found")
 	}
 
+	if r.WorkerID != "" && (input.Prompt != nil || input.Cwd != nil || input.VerifyChecks != nil || input.MaxIterations != nil || input.AgentTemplate != nil || input.WorkerAgentTemplate != nil || input.VerifierAgentTemplate != nil) {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("wait for this loop to finish before changing execution settings")
+	}
 	hasAnyField := input.Name != nil || input.Archive != nil ||
 		input.Prompt != nil || input.Cwd != nil ||
 		input.VerifyChecks != nil || input.MaxIterations != nil ||
@@ -300,12 +304,12 @@ func (s *Store) Update(id string, input UpdateInput) (*protocol.LoopRecord, erro
 	}
 	r.UpdatedAt = nowISO()
 	err := s.saveLocked()
+	result := copyRecord(r)
 	s.mu.Unlock()
-
 	if err != nil {
 		return nil, err
 	}
-	return copyRecord(r), nil
+	return result, nil
 }
 
 // Delete removes a loop record. Running loops cannot be deleted.
@@ -406,16 +410,23 @@ func (s *Store) Stop(id string) (*protocol.LoopRecord, error) {
 	}
 
 	now := nowISO()
+	if r.WorkerID != "" {
+		if err := automation.StopWorker(filepath.Dir(s.dataPath), r.WorkerID); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+	} else {
+		r.Status = string(StatusStopped)
+	}
 	r.StopRequestedAt = &now
-	r.Status = string(StatusStopped)
 	r.UpdatedAt = now
 	err := s.saveLocked()
+	result := copyRecord(r)
 	s.mu.Unlock()
-
 	if err != nil {
 		return nil, err
 	}
-	return copyRecord(r), nil
+	return result, nil
 }
 
 // Running returns all records with status "running".
@@ -632,12 +643,12 @@ func (s *Store) SetStatus(id string, status Status, failureReason *string) (*pro
 		r.NextLogSeq++
 	}
 	err := s.saveLocked()
+	result := copyRecord(r)
 	s.mu.Unlock()
-
 	if err != nil {
 		return nil, err
 	}
-	return copyRecord(r), nil
+	return result, nil
 }
 
 // Save persists the store to disk.

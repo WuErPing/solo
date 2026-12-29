@@ -35,24 +35,40 @@ type agentManager interface {
 	Subscribe(handler agent.AgentEventFunc) func()
 }
 
+// Scheduled loops use the non-interactive provider transport for both the
+// worker and the verifier. A turn error cannot trigger a hidden prompt replay.
+type scheduledAgents struct{ *agent.AgentManager }
+
+func (a scheduledAgents) CreateAgent(ctx context.Context, cfg *protocol.AgentSessionConfig, labels map[string]string) (*agent.ManagedAgent, error) {
+	return a.CreateScheduledAgent(ctx, cfg, labels)
+}
+
+func (a scheduledAgents) SendAgentMessage(ctx context.Context, id, text string, _ []protocol.ImageAttachment, _ []protocol.AgentAttachment, _ string) error {
+	_, err := a.RunScheduledTurn(ctx, id, text)
+	return err
+}
+
 // Engine executes loop records.
 type Engine struct {
+	WorkerHome    string
 	Projects      *automation.Projects
 	store         *Store
 	agentMgr      agentManager
 	logger        *slog.Logger
 	verifyTimeout time.Duration
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	admission sync.Mutex
+	closed    bool
+	wg        sync.WaitGroup
 }
 
 // NewEngine creates a new loop engine.
 func NewEngine(store *Store, agentMgr *agent.AgentManager, logger *slog.Logger) *Engine {
 	return &Engine{
 		store:         store,
-		agentMgr:      agentMgr,
+		agentMgr:      scheduledAgents{agentMgr},
 		logger:        logger.With("component", "loop-engine"),
 		verifyTimeout: defaultVerifyCheckTimeout,
 	}
@@ -78,6 +94,9 @@ func (e *Engine) Start(ctx context.Context) {
 
 // Stop cancels the engine context and waits for all in-flight loops to finish.
 func (e *Engine) Stop() {
+	e.admission.Lock()
+	e.closed = true
+	e.admission.Unlock()
 	if e.cancel != nil {
 		e.cancel()
 	}
@@ -86,9 +105,19 @@ func (e *Engine) Stop() {
 
 // Run starts executing a loop in a tracked goroutine.
 func (e *Engine) Run(id string) {
+	e.admission.Lock()
+	if e.closed {
+		e.admission.Unlock()
+		return
+	}
 	e.wg.Add(1)
+	e.admission.Unlock()
 	go func() {
 		defer e.wg.Done()
+		if e.WorkerHome != "" {
+			e.startWorker(e.ctx, id)
+			return
+		}
 		e.run(e.ctx, id)
 	}()
 }
@@ -99,6 +128,14 @@ func (e *Engine) resumeAll() {
 		e.logger.Info("resuming loops after restart", "count", len(running))
 	}
 	for _, rec := range running {
+		if rec.WorkerID != "" && e.WorkerHome != "" {
+			e.resumeWorker(rec)
+		}
+	}
+	for _, rec := range running {
+		if rec.WorkerID != "" {
+			continue
+		}
 		if len(rec.Iterations) > 0 {
 			e.finish(rec.ID, StatusFailed, "Interrupted during execution. Review project changes before retrying.")
 			continue

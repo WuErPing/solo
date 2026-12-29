@@ -124,7 +124,16 @@ Choose **Edit schedule** to change the project, cadence or execution settings. *
 
 For **Verify & retry**, Solo runs a command in Bash as the host user, outside the agent sandbox. Only enter commands you trust. Diagnostics from a failed check go to the next worker. A separate agent review uses another turn on the selected provider. A reviewer is instructed to avoid edits. That instruction is not a filesystem restriction. Only an explicit failed check or negative verdict triggers another attempt. Open **Show details** for each attempt and its verification result.
 
-The window controls when a run can **start**. Solo saves the time zone shown in the form. Keep the host awake and its daemon running. The phone and browser can disconnect. Each host runs one queued Idea at a time. The default timeout is five minutes for all attempts combined. In **Advanced options**, choose a timeout up to 120 minutes. Kimi and Codex recheck the start window and quota before each additional agent call.
+The window controls when a run can **start**. Solo saves the time zone shown in the form. The host must be awake and its daemon running to start work. The phone and browser can disconnect. Each host can run two Ideas concurrently in separate working directories. Solo keeps the Kimi session open for declared background work and saves the final reply after the notifications arrive. Use **Stop run** to cancel just that run.
+
+On macOS and Linux hosts advertising `taskRecovery`, unattended tasks default to both options below. An explicit `false` overrides the default.
+
+- **Catch up once** (`catchUp`) keeps only the latest missed daily, weekday, weekly, cron or interval occurrence eligible until the next scheduled start. Unstarted one-time and immediate tasks wait until admitted or canceled. To enforce the original start window, choose **Skip**. Quota and project checks still apply.
+- **Keep running** (`keepRunning`) lets a separate process complete the task, including verification and authorized retries, while the service is down. Restarting Solo restores the same run or collects its saved report. Choose **Interrupt** to tie the run to the service lifetime.
+
+Legacy cron and interval schedules retain a pending trigger across restarts. Missed triggers coalesce into one run. Expiration, pause and maximum runs still apply. New-agent and provider targets and Loop instances continue in independent processes. Interactive sessions and schedules targeting an existing agent depend on the original session. If the service loses that session or a computer shutdown kills the worker, review any partial changes before retrying. The scheduler never resends an interrupted invocation automatically.
+
+Scheduled tasks have no total time limit by default on updated hosts. In **Advanced options → Total timeout**, choose a limit of up to 120 minutes across all attempts or select **Host default** to clear it. Older hosts may apply a five-minute limit. Each verification command has a separate 30-minute limit. Kimi and Codex recheck the start window and quota before each additional agent call.
 
 Existing schedules and loops appear in **Tasks** with their original identifiers, targets and history. Schedules created with **Describe schedule** use the classic scheduler. Its UTC cron expressions and provider settings stay intact. Use **New** or **Ideas → Schedule** for quota checks and verification. Avoid creating a second schedule for the same work.
 

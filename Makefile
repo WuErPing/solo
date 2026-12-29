@@ -114,11 +114,11 @@ restart: darwin
 	@printf '%s\n' "solo-$(VERSION)" > $(HOME)/.solo/versions/current
 	-pkill -f "output/darwin/solo-supervisor" 2>/dev/null || true
 	-pkill -f "output/darwin/solo$$" 2>/dev/null || true
-	-pkill -f "$(HOME)/.solo/versions/solo-" 2>/dev/null || true
+	-pkill -f "^$(HOME)/.solo/versions/solo-[^[:space:]]+$$" 2>/dev/null || true
 	@sleep 1
 	-pkill -9 -f "output/darwin/solo-supervisor" 2>/dev/null || true
 	-pkill -9 -f "output/darwin/solo$$" 2>/dev/null || true
-	-pkill -9 -f "$(HOME)/.solo/versions/solo-" 2>/dev/null || true
+	-pkill -9 -f "^$(HOME)/.solo/versions/solo-[^[:space:]]+$$" 2>/dev/null || true
 	@sleep 1
 	@$(OUTPUT)/darwin/solo-supervisor > /tmp/solo-supervisor.log 2>&1 & \
 	echo "Supervisor started (PID: $$!), running solo-$(VERSION); daemon logs at $(HOME)/.solo/logs/daemon.log"

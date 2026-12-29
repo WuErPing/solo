@@ -43,6 +43,7 @@ type LoopIterationRecord struct {
 }
 
 type LoopRecord struct {
+	WorkerID              string                `json:"workerId,omitempty"`
 	ID                    string                `json:"id"`
 	TemplateID            string                `json:"templateID,omitempty"`
 	Name                  *string               `json:"name"`
@@ -354,16 +355,16 @@ type LoopTemplateListRequest struct {
 func (m LoopTemplateListRequest) MsgType() string { return "loop/template/list" }
 
 type LoopTemplateListResponse struct {
-	Type    string                         `json:"type"`
+	Type    string                          `json:"type"`
 	Payload LoopTemplateListResponsePayload `json:"payload"`
 }
 
 func (m LoopTemplateListResponse) MsgType() string { return "loop/template/list/response" }
 
 type LoopTemplateListResponsePayload struct {
-	RequestID string                  `json:"requestId"`
-	Templates []LoopTemplateSummary   `json:"templates"`
-	Error     *string                 `json:"error"`
+	RequestID string                `json:"requestId"`
+	Templates []LoopTemplateSummary `json:"templates"`
+	Error     *string               `json:"error"`
 }
 
 type LoopTemplateGetRequest struct {
@@ -375,18 +376,18 @@ type LoopTemplateGetRequest struct {
 func (m LoopTemplateGetRequest) MsgType() string { return "loop/template/get" }
 
 type LoopTemplateGetResponse struct {
-	Type    string                       `json:"type"`
+	Type    string                         `json:"type"`
 	Payload LoopTemplateGetResponsePayload `json:"payload"`
 }
 
 func (m LoopTemplateGetResponse) MsgType() string { return "loop/template/get/response" }
 
 type LoopTemplateGetResponsePayload struct {
-	RequestID    string                  `json:"requestId"`
-	Template     *LoopTemplateSummary    `json:"template"`
-	Instances    []LoopListItem          `json:"instances"`
-	LatestRecord *LoopRecord             `json:"latestRecord,omitempty"`
-	Error        *string                 `json:"error"`
+	RequestID    string               `json:"requestId"`
+	Template     *LoopTemplateSummary `json:"template"`
+	Instances    []LoopListItem       `json:"instances"`
+	LatestRecord *LoopRecord          `json:"latestRecord,omitempty"`
+	Error        *string              `json:"error"`
 }
 
 type LoopTemplateDeleteRequest struct {
@@ -398,7 +399,7 @@ type LoopTemplateDeleteRequest struct {
 func (m LoopTemplateDeleteRequest) MsgType() string { return "loop/template/delete" }
 
 type LoopTemplateDeleteResponse struct {
-	Type    string                        `json:"type"`
+	Type    string                            `json:"type"`
 	Payload LoopTemplateDeleteResponsePayload `json:"payload"`
 }
 

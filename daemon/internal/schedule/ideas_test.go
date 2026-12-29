@@ -50,6 +50,17 @@ func TestIdeaWindows(t *testing.T) {
 
 type ideaRecorder struct{ jobs []protocol.StoredSchedule }
 
+// Existing single-step tests run each admitted job inline. Executor tests
+// exercise the real worker lifecycle and concurrency.
+func (s *Ideas) tick(ctx context.Context, r Runner, source QuotaSource) error {
+	var runErr error
+	err := s.dispatch(ctx, r, source, func(run func() error) { runErr = run() })
+	if err != nil {
+		return err
+	}
+	return runErr
+}
+
 func (r *ideaRecorder) Run(s protocol.StoredSchedule) RunResult {
 	r.jobs = append(r.jobs, s)
 	out := "finished"

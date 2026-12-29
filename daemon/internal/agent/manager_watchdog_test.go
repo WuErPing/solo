@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WuErPing/solo/protocol"
@@ -162,4 +163,42 @@ func TestSendAgentMessage_WatchdogInterruptsHangingRun(t *testing.T) {
 			t.Fatalf("agent is still running after watchdog should have fired (maxAgentRunDuration=%v)", maxAgentRunDuration.Load())
 		}
 	}
+}
+
+func TestScheduledTurnUsesTaskLifetime(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		storage := NewAgentStorage(dir, slog.Default())
+		if err := storage.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		registry := NewProviderRegistry()
+		client := &watchdogMockClient{}
+		registry.Register(client)
+		m := NewAgentManager(storage, registry, slog.Default())
+		// Isolate the total-duration watchdog from inactivity detection.
+		m.stallMonitor.Stop()
+		ag, err := m.CreateScheduledAgent(t.Context(), &protocol.AgentSessionConfig{Provider: client.Provider(), Cwd: dir}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer close(client.session.events)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := m.RunScheduledTurn(ctx, ag.ID, "run")
+			done <- err
+		}()
+		synctest.Wait()
+		time.Sleep(40 * time.Minute)
+		synctest.Wait()
+		if ag.GetLifecycle() != protocol.AgentRunning {
+			t.Fatal("interactive turn watchdog interrupted a scheduled task")
+		}
+		cancel()
+		if err := <-done; err != context.Canceled {
+			t.Fatalf("stop: %v", err)
+		}
+	})
 }

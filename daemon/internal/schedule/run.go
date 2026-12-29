@@ -4,21 +4,21 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/WuErPing/solo/daemon/internal/automation"
 	"github.com/WuErPing/solo/protocol"
 )
 
-type RunResult struct {
-	Stopped bool
-	AgentID *string
-	Output  *string
-	Error   *string
-}
+type RunResult = automation.RunResult
 
 func (st *Store) RecordRun(scheduleID string, result RunResult) (*protocol.StoredSchedule, error) {
 	return st.recordRun(scheduleID, nil, result)
 }
 
 func (st *Store) recordRun(scheduleID string, slot *string, result RunResult) (*protocol.StoredSchedule, error) {
+	return st.completeRun(scheduleID, slot, result, time.Now().UTC())
+}
+
+func (st *Store) completeRun(scheduleID string, slot *string, result RunResult, now time.Time) (*protocol.StoredSchedule, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
@@ -27,7 +27,7 @@ func (st *Store) recordRun(scheduleID string, slot *string, result RunResult) (*
 		return nil, fmt.Errorf("schedule not found")
 	}
 
-	now := time.Now().UTC()
+	before := scheduleSnapshot(s)
 	nowStr := now.Format(time.RFC3339)
 
 	status := "succeeded"
@@ -75,9 +75,13 @@ func (st *Store) recordRun(scheduleID string, slot *string, result RunResult) (*
 			s.NextRunAt = nil
 		}
 
-		if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
+		if limitsReached(s, now) {
 			s.Status = "completed"
 		}
 	}
-	return st.saveSnapshotLocked(s)
+	saved, err := st.saveSnapshotLocked(s)
+	if err != nil {
+		st.schedules[scheduleID] = before
+	}
+	return saved, err
 }

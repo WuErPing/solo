@@ -15,8 +15,11 @@ type Projects struct {
 }
 
 func (p *Projects) acquire(dir string) (func(), <-chan struct{}) {
-	if p == nil || dir == "" {
+	if p == nil {
 		return func() {}, nil
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
 	}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
