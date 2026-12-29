@@ -29,6 +29,8 @@ type IdeaPlan struct {
 
 // genzod
 type IdeaTask struct {
+	Manual *ManualStart `json:"manual,omitempty"`
+
 	WorkerID string   `json:"workerId,omitempty"`
 	Plan     IdeaPlan `json:"plan"`
 	Status   string   `json:"status"`
@@ -48,6 +50,10 @@ type TaskAttempt struct {
 
 // genzod
 type IdeaRun struct {
+	FailureCode string `json:"failureCode,omitempty"`
+	Unsubmitted bool   `json:"unsubmitted,omitempty"`
+	Model       string `json:"model,omitempty"`
+
 	ID           string        `json:"id,omitempty"`
 	Activity     *TaskActivity `json:"activity,omitempty"`
 	AgentID      string        `json:"agentId,omitempty"`
@@ -79,6 +85,9 @@ type Idea struct {
 
 // genzod
 type IdeasRequest struct {
+	Mode     string `json:"mode,omitempty"`
+	Expected string `json:"expected,omitempty"`
+
 	Source    string    `json:"source,omitempty"`
 	Before    int       `json:"before,omitempty"`
 	Type      string    `json:"type"`
@@ -95,6 +104,12 @@ func (m IdeasRequest) MsgType() string { return "ideas/request" }
 
 // genzod
 type TaskSummary struct {
+	FailureCode string `json:"failureCode,omitempty"`
+	RunNow      bool   `json:"runNow,omitempty"`
+	RetrySafe   bool   `json:"retrySafe,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+	Manual      bool   `json:"manual,omitempty"`
+
 	Activity   *TaskActivity `json:"activity,omitempty"`
 	ID         string        `json:"id"`
 	Source     string        `json:"source"`
@@ -111,6 +126,9 @@ type TaskSummary struct {
 
 // genzod
 type IdeasResponsePayload struct {
+	Scheduler *SchedulerSnapshot `json:"scheduler,omitempty"`
+	Checks    []string           `json:"checks,omitempty"`
+
 	History   []TaskHistoryEntry `json:"history,omitempty"`
 	Tasks     []TaskSummary      `json:"tasks,omitempty"`
 	RequestID string             `json:"requestId"`
@@ -145,6 +163,8 @@ type TaskActivity struct {
 
 // genzod
 type TaskHistoryEntry struct {
+	FailureCode string `json:"failureCode,omitempty"`
+
 	Seq        int           `json:"seq"`
 	ID         string        `json:"id"`
 	Source     string        `json:"source"`
@@ -154,4 +174,49 @@ type TaskHistoryEntry struct {
 	FinishedAt string        `json:"finishedAt"`
 	Summary    string        `json:"summary"`
 	Activity   *TaskActivity `json:"activity,omitempty"`
+}
+
+// genzod
+type ManualStart struct {
+	ID      string `json:"id"`
+	At      string `json:"at"`
+	NextAt  string `json:"nextAt,omitempty"`
+	Status  string `json:"status,omitempty"`
+	CheckAt string `json:"checkAt,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// genzod
+type ProviderUsage struct {
+	Provider    string `json:"provider"`
+	Running     int    `json:"running"`
+	Limit       int    `json:"limit"`
+	Reserved    int    `json:"reserved"`
+	DailyLimit  int    `json:"dailyLimit"`
+	Succeeded   int    `json:"succeeded"`
+	Failed      int    `json:"failed"`
+	Recoveries  int    `json:"recoveries"`
+	RetryAt     string `json:"retryAt,omitempty"`
+	FailureCode string `json:"failureCode,omitempty"`
+}
+
+// genzod
+type WorkflowSummary struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	RunID  string `json:"runId,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// genzod
+type SchedulerSnapshot struct {
+	Mode            string            `json:"mode"`
+	Running         int               `json:"running"`
+	Limit           int               `json:"limit"`
+	Waiting         int               `json:"waiting"`
+	Day             string            `json:"day"`
+	EstimatedMicros int               `json:"estimatedMicros"`
+	Providers       []ProviderUsage   `json:"providers,omitempty"`
+	Workflows       []WorkflowSummary `json:"workflows,omitempty"`
+	Warning         string            `json:"warning,omitempty"`
 }

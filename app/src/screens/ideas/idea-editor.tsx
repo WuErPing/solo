@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { Preflight } from "../tasks/scheduler-panel";
 import { PlanFields } from "./task-options";
 import type { IdeasState } from "./use-ideas";
 import { isLocalReceipt, type IdeaDraft } from "@/stores/idea-library";
@@ -224,6 +225,19 @@ function scheduleError(plan: IdeaPlan, state: IdeasState) {
   return planError(plan);
 }
 
+function planCheck(props: EditorProps, planning: boolean, id: string, plan: IdeaPlan) {
+  if (!planning || !props.state.control) return null;
+  return (
+    <Preflight
+      key={JSON.stringify(plan)}
+      serverId={props.serverId}
+      source="idea"
+      id={props.editor.item?.id ?? id}
+      plan={plan}
+    />
+  );
+}
+
 export function IdeaEditor(props: EditorProps) {
   const { editor, state, serverId, host, close } = props;
   const { action, item } = editor;
@@ -308,6 +322,7 @@ export function IdeaEditor(props: EditorProps) {
               }}
             />
           )}
+          {planCheck(props, planning, draftId, plan)}
           {action === "run" && online && !state.agentSessions && (
             <Text style={styles.error}>Update Solo on this host to start an Agent session.</Text>
           )}

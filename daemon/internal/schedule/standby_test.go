@@ -133,6 +133,8 @@ func TestStandbyRejectsMissingStateAndUnsupportedTasks(t *testing.T) {
 		func(r *automation.WorkerRequest) { r.Plan.Check = "touch unexpected" },
 		func(r *automation.WorkerRequest) { r.Plan.Provider = "kimi" },
 		func(r *automation.WorkerRequest) { r.Plan.DependsOn = []string{"idea:other"} },
+		func(r *automation.WorkerRequest) { r.Job.ID = "idea-another-task" },
+		func(r *automation.WorkerRequest) { r.Verification = &automation.RunVerification{} },
 		func(r *automation.WorkerRequest) { r.Job.Cwd = new("/unbound") },
 		func(r *automation.WorkerRequest) { r.Loop = &protocol.LoopRecord{} },
 	} {

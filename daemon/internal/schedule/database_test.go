@@ -68,3 +68,36 @@ func TestTaskDatabaseAcrossQueues(t *testing.T) {
 		t.Fatal("failed write published")
 	}
 }
+
+func TestLazyScheduleMaxRunsAndHydration(t *testing.T) {
+	home := t.TempDir()
+	db, err := taskdb.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	open := func() *Store { return NewStore(WithDatabase(db), WithDataPath(filepath.Join(home, "schedules.json"))) }
+	st := open()
+	job, err := st.Create(protocol.ScheduleCreateRequest{Prompt: "work", Cadence: protocol.ScheduleCadence{Type: "every", EveryMs: 1000}, Target: protocol.ScheduleTarget{Type: "provider", ProviderID: "pi"}, MaxRuns: new(4)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := st.RecordRun(job.ID, RunResult{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st = open()
+	if len(st.schedules[job.ID].Runs) != 1 {
+		t.Fatal("loaded historical bodies")
+	}
+	if all, ok := st.Get(job.ID); !ok || len(all.Runs) != 3 {
+		t.Fatal("legacy history missing", all)
+	}
+	if _, err := st.RecordRun(job.ID, RunResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if all, ok := open().Get(job.ID); !ok || all.Status != "completed" || len(all.Runs) != 4 {
+		t.Fatal("run count lost", all)
+	}
+}

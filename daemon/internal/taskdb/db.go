@@ -19,7 +19,10 @@ import (
 )
 
 type DB struct {
-	sql *sql.DB
+	sql     *sql.DB
+	release func()
+	policy  retention
+	changes chan struct{}
 }
 
 type Entry = protocol.TaskHistoryEntry
@@ -31,32 +34,58 @@ func Open(home string) (*DB, error) {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
 	}
-	path, err := filepath.Abs(filepath.Join(home, "tasks.db"))
+	policy, err := readPolicy(home)
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	release, err := ownerLock(home, false)
 	if err != nil {
 		return nil, err
 	}
-	if err = file.Close(); err != nil {
-		return nil, err
-	}
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)"}
-	conn, err := driver.Open(uri.String())
+	db, err := connect(filepath.Join(home, "tasks.db"), "rwc")
 	if err != nil {
+		release()
 		return nil, err
 	}
-	conn.SetMaxOpenConns(1)
-	db := &DB{sql: conn}
+	db.policy = policy
+	db.release = release
 	if err = db.migrate(home); err != nil {
-		_ = conn.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("task database migration: %w", err)
 	}
 	return db, nil
 }
 
-func (db *DB) Close() error { return db.sql.Close() }
+func connect(path, mode string) (*DB, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	if mode == "rwc" {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return nil, err
+		}
+		if err = file.Close(); err != nil {
+			return nil, err
+		}
+	}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=" + mode + "&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)"}
+	conn, err := driver.Open(uri.String())
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	return &DB{sql: conn, changes: make(chan struct{}, 1)}, nil
+}
+
+func (db *DB) Close() error {
+	err := db.sql.Close()
+	if db.release != nil {
+		db.release()
+	}
+	return err
+}
 
 // History pages by immutable insertion sequence. A running record keeps its
 // cursor through completion, even if other runs are inserted in between.
@@ -126,36 +155,6 @@ func (db *DB) Loops() (map[string]*protocol.LoopRecord, error) {
 	return read[*protocol.LoopRecord](db, "loop")
 }
 
-// Restore the legacy API's complete chronological run list. Keeping these
-// rows out of the schedule record makes each claim and completion O(1).
-func (db *DB) Schedules() (map[string]*protocol.StoredSchedule, error) {
-	items, err := read[*protocol.StoredSchedule](db, "schedule")
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.sql.Query("SELECT owner,run FROM history WHERE source='schedule' ORDER BY seq")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id string
-		var data []byte
-		var run protocol.ScheduleRun
-		if err = rows.Scan(&id, &data); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(data, &run); err != nil {
-			return nil, err
-		}
-		if items[id] == nil {
-			return nil, errors.New("orphan schedule run")
-		}
-		items[id].Runs = append(items[id].Runs, run)
-	}
-	return items, rows.Err()
-}
-
 func (db *DB) SaveIdeas(records map[string]protocol.Idea, changed ...string) error {
 	return save(db, "idea", records, changed)
 }
@@ -180,16 +179,38 @@ func save[T any](db *DB, source string, records map[string]T, changed []string) 
 		}
 	}
 	for _, id := range changed {
+		var event Event
 		if item, ok := records[id]; ok {
-			err = write(tx, id, item, false)
+			if err := write(tx, id, item, false); err != nil {
+				return err
+			}
+			event = notice(source, id, item)
 		} else {
-			_, err = tx.Exec("DELETE FROM tasks WHERE source=? AND id=?", source, id)
+			event, err = deletedNotice(tx, source, id)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("DELETE FROM tasks WHERE source=? AND id=?", source, id); err != nil {
+				return err
+			}
 		}
-		if err != nil {
+		if err = db.recordEvent(tx, event); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = db.policy.trimEvents(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if len(changed) > 0 {
+		select {
+		case db.changes <- struct{}{}:
+		default:
+		}
+	}
+	return nil
 }
 
 func putRecord(tx *sql.Tx, source, id string, item any) error {
@@ -221,4 +242,22 @@ func putRun(tx *sql.Tx, owner string, entry Entry, run []byte, importing bool) e
 	}
 	_, err = tx.Exec(query, entry.Source, owner, entry.TaskID, entry.ID, data, run)
 	return err
+}
+
+// RunStatus looks up an exact occurrence during workflow reconciliation.
+// Never infer an older result from the owner's most recent run.
+func (db *DB) RunStatus(source, owner, runID string) (string, error) {
+	if db == nil {
+		return "unknown", nil
+	}
+	var status string
+	err := db.sql.QueryRow(`SELECT json_extract(CAST(entry AS TEXT),'$.status') FROM history
+		WHERE source=? AND owner=? AND run_id=?`, source, owner, runID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "unknown", nil
+	}
+	if err != nil {
+		return "unknown", err
+	}
+	return status, nil
 }

@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,17 +29,24 @@ type standbyConfig struct {
 }
 
 type standbyRule struct {
-	Task       string   `json:"task"`
-	Primary    string   `json:"primary"`
-	Backup     string   `json:"backup"`
-	PrimaryCwd string   `json:"primaryCwd"`
-	BackupCwd  string   `json:"backupCwd"`
-	Providers  []string `json:"providers"`
-	Checks     []string `json:"checks,omitempty"`
-	Secret     string   `json:"secret"`
+	Hosted      bool     `json:"hosted,omitempty"`
+	Credentials string   `json:"credentials,omitempty"`
+	Task        string   `json:"task"`
+	Primary     string   `json:"primary"`
+	Backup      string   `json:"backup"`
+	PrimaryCwd  string   `json:"primaryCwd"`
+	BackupCwd   string   `json:"backupCwd"`
+	Providers   []string `json:"providers"`
+	Checks      []string `json:"checks,omitempty"`
+	Secret      string   `json:"secret"`
 }
 
 type standbyBinding struct {
+	pending       *automation.WorkerResult
+	localProvider string
+	gate          sync.Mutex
+	ioBusy        atomic.Bool
+	transport     func(func([]byte) ([]byte, error)) error
 	standbyRule
 	store                               *Store
 	spool                               automation.StandbySpool
@@ -47,14 +56,16 @@ type standbyBinding struct {
 	release                             func()
 }
 
-// One durable offer per task. Accepted offers are immutable until the primary
-// has committed the original run to its own history. A missing result never
-// authorizes the other host to steal the claim.
+// One durable offer per task. A claim cannot advance before its result
+// is durable. Hosted receipts remain until the primary acknowledges them.
 type standbyOffer struct {
+	Hosted, Hold                      bool
+	Pending                           []string
 	Revision, Due                     string
 	Seen                              time.Time
 	Request                           automation.WorkerRequest
 	Owner, Token, Provider, Scheduled string
+	Model                             string
 	Started                           time.Time
 	Stop                              bool
 	Outcome                           *automation.WorkerResult
@@ -120,6 +131,9 @@ func (st *Store) ConfigureStandby(home, host string) error {
 }
 
 func (r standbyRule) bind(st *Store, cfg standbyConfig, home, host string) (*standbyBinding, error) {
+	if (r.Hosted || r.Credentials != "") && r.Credentials != "local-cli" {
+		return nil, errors.New("hosted scheduling requires explicit local-cli credentials")
+	}
 	kind, id, ok := strings.Cut(r.Task, ":")
 	secret, err := hex.DecodeString(r.Secret)
 	if !ok || id == "" || (kind != "idea" && kind != "schedule") || err != nil || len(secret) != 32 || len(r.Providers) == 0 {
@@ -141,7 +155,11 @@ func (r standbyRule) bind(st *Store, cfg standbyConfig, home, host string) (*sta
 func (st *Store) StandbyEnabled() bool { return len(st.Ideas.standby) > 0 }
 
 func (b *standbyBinding) update(fn func(*standbyOffer) (bool, error)) error {
-	return b.spool.Update(func(raw []byte) ([]byte, error) {
+	return b.updateContext(context.Background(), fn)
+}
+
+func (b *standbyBinding) updateContext(ctx context.Context, fn func(*standbyOffer) (bool, error)) error {
+	return b.exchange(ctx, b.spool, func(raw []byte) ([]byte, error) {
 		var offer standbyOffer
 		if raw == nil {
 			if _, err := os.Stat(b.receipt + ".bound"); !errors.Is(err, os.ErrNotExist) {
@@ -175,7 +193,7 @@ func (b *standbyBinding) withdraw() error {
 		return errors.New("the standby host cannot edit the primary task")
 	}
 	err := b.update(func(o *standbyOffer) (bool, error) {
-		if o.Token != "" {
+		if o.Token != "" || len(o.Pending) > 0 {
 			return false, errors.New("standby run already claimed; wait for its result before editing")
 		}
 		*o = standbyOffer{Through: o.Through}
@@ -188,6 +206,9 @@ func (b *standbyBinding) withdraw() error {
 }
 
 func (b *standbyBinding) validate(req automation.WorkerRequest) error {
+	if req.Verification != nil {
+		return errors.New("standby verification must be configured locally")
+	}
 	if req.Loop != nil || req.Token != "" || req.Job.Target.Type == "agent" || b.store.Projects().HasDependencies(b.Task) {
 		return errors.New("standby requires independent unattended work")
 	}
@@ -213,7 +234,11 @@ func (b *standbyBinding) validate(req automation.WorkerRequest) error {
 
 func standbyLegacy(s *protocol.StoredSchedule) automation.WorkerRequest {
 	job := *s
+	if s.MaxRuns != nil {
+		job.MaxRuns = new(*s.MaxRuns - len(s.Runs) - s.ArchivedRuns)
+	}
 	job.Runs = nil
+	job.ArchivedRuns = 0
 	if job.Cwd == nil && job.Target.Config != nil {
 		job.Cwd = &job.Target.Config.Cwd
 	}

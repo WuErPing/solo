@@ -45,6 +45,7 @@ func WithLogger(logger *slog.Logger) StoreOption {
 }
 
 type Store struct {
+	preflight sync.Map // task key -> latest local advisory
 	db        *taskdb.DB
 	loadErr   error
 	recovered []scheduleClaim
@@ -119,7 +120,17 @@ func computeNextRun(cadence protocol.ScheduleCadence) *string {
 
 func (st *Store) saveLocked(changed ...string) error {
 	if st.db != nil {
-		return st.db.SaveSchedules(st.schedules, changed...)
+		if err := st.db.SaveSchedules(st.schedules, changed...); err != nil {
+			return err
+		}
+		for _, id := range changed {
+			if item := st.schedules[id]; item != nil && len(item.Runs) > 1 {
+				n := len(item.Runs) - 1
+				item.ArchivedRuns += n
+				item.Runs = []protocol.ScheduleRun{item.Runs[n]}
+			}
+		}
+		return nil
 	}
 	return automation.Save(st.dataPath, st.schedules)
 }
@@ -130,7 +141,7 @@ func (st *Store) load() error {
 	}
 
 	if st.db != nil {
-		records, err := st.db.Schedules()
+		records, err := st.db.ScheduleHeads()
 		if err != nil {
 			return err
 		}
@@ -184,6 +195,8 @@ func (st *Store) fixupNextRunAt() error {
 			}
 			now, reason := nowISO(), "Host restarted during execution. Review changes before running again."
 			last.Status, last.Error, last.EndedAt = "failed", &reason, &now
+			last.FailureCode = "RESULT_UNKNOWN"
+			restoreManual(s)
 			s.LastRunAt = &last.StartedAt
 			if s.NextRunAt != nil && *s.NextRunAt == last.ScheduledFor {
 				s.NextRunAt = nil
@@ -194,7 +207,7 @@ func (st *Store) fixupNextRunAt() error {
 			continue
 		}
 		if limitsReached(s, time.Now()) {
-			s.Status, s.NextRunAt = "completed", nil
+			s.Status, s.NextRunAt, s.Manual = "completed", nil, nil
 			dirty = true
 			continue
 		}
@@ -316,7 +329,8 @@ func (st *Store) List() []protocol.ScheduleSummary {
 	return result
 }
 
-func (st *Store) Get(id string) (*protocol.StoredSchedule, bool) {
+// latestSchedule reads dispatch state without materializing the full log.
+func (st *Store) latestSchedule(id string) (*protocol.StoredSchedule, bool) {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	s, ok := st.schedules[id]
@@ -324,6 +338,28 @@ func (st *Store) Get(id string) (*protocol.StoredSchedule, bool) {
 		return nil, false
 	}
 	return scheduleSnapshot(s), true
+}
+
+func (st *Store) Get(id string) (*protocol.StoredSchedule, bool) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	s, ok := st.schedules[id]
+	if !ok {
+		return nil, false
+	}
+	item := scheduleSnapshot(s)
+	if st.db != nil && item.ArchivedRuns > 0 {
+		runs, err := st.db.ScheduleRuns(id)
+		if err != nil {
+			if st.logger != nil {
+				st.logger.Error("cannot read schedule history", "id", id, "error", err)
+			}
+			return nil, false
+		}
+		item.ArchivedRuns -= len(runs) - len(item.Runs)
+		item.Runs = runs
+	}
+	return item, true
 }
 
 func (st *Store) Pause(id string) (*protocol.StoredSchedule, error) {
@@ -337,10 +373,13 @@ func (st *Store) Pause(id string) (*protocol.StoredSchedule, error) {
 	if s.Status == "paused" {
 		return nil, fmt.Errorf("schedule already paused")
 	}
-	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+	if err := st.Ideas.standby["schedule:"+id].withdrawLocked(&st.mu); err != nil {
 		return nil, err
 	}
 	s = scheduleSnapshot(s)
+	if !running(s) {
+		restoreManual(s)
+	}
 	s.Status = "paused"
 	now := nowISO()
 	s.PausedAt = &now
@@ -359,7 +398,7 @@ func (st *Store) Resume(id string) (*protocol.StoredSchedule, error) {
 	if s.Status == "active" {
 		return nil, fmt.Errorf("schedule already active")
 	}
-	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+	if err := st.Ideas.standby["schedule:"+id].withdrawLocked(&st.mu); err != nil {
 		return nil, err
 	}
 	s = scheduleSnapshot(s)
@@ -399,11 +438,12 @@ func (st *Store) Update(input protocol.ScheduleUpdateRequest) (*protocol.StoredS
 		if err := b.validate(standbyLegacy(&proposed)); err != nil {
 			return nil, err
 		}
-		if err := b.withdraw(); err != nil {
+		if err := b.withdrawLocked(&st.mu); err != nil {
 			return nil, err
 		}
 	}
 	s = scheduleSnapshot(s)
+	s.Manual = nil
 	s.Prompt = input.Prompt
 	s.Cadence = input.Cadence
 	s.Target = input.Target
@@ -459,7 +499,7 @@ func (st *Store) Delete(id string) error {
 		st.mu.Unlock()
 		return fmt.Errorf("wait for the current schedule run to finish before deleting it")
 	}
-	if err := st.Ideas.standby["schedule:"+id].withdraw(); err != nil {
+	if err := st.Ideas.standby["schedule:"+id].withdrawLocked(&st.mu); err != nil {
 		st.mu.Unlock()
 		return err
 	}

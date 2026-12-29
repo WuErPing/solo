@@ -25,6 +25,9 @@ type ScheduleAgentConfig = AgentTemplate
 // --- Schedule Run ---
 
 type ScheduleRun struct {
+	FailureCode string `json:"failureCode,omitempty"`
+	Unsubmitted bool   `json:"unsubmitted,omitempty"`
+
 	WorkerProvider string        `json:"workerProvider,omitempty"`
 	Activity       *TaskActivity `json:"activity,omitempty"`
 	WorkerID       string        `json:"workerId,omitempty"`
@@ -42,6 +45,9 @@ type ScheduleRun struct {
 // --- Stored Schedule ---
 
 type StoredSchedule struct {
+	ArchivedRuns int          `json:"-"`
+	Manual       *ManualStart `json:"manual,omitempty"`
+
 	ID        string          `json:"id"`
 	Name      *string         `json:"name"`
 	Prompt    string          `json:"prompt"`

@@ -79,7 +79,7 @@ func (r *daemonRunner) RunIdeaAgent(ctx context.Context, job protocol.StoredSche
 func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, ideaWorker bool) schedule.RunResult {
 	if err := ctx.Err(); err != nil {
 		msg := err.Error()
-		return schedule.RunResult{Error: &msg}
+		return schedule.RunResult{Unsubmitted: true, Error: &msg}
 	}
 	var agentID string
 
@@ -89,7 +89,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 		ag := r.agentMgr.GetAgent(agentID)
 		if ag == nil {
 			errMsg := fmt.Sprintf("agent %s not found", agentID)
-			return schedule.RunResult{AgentID: &agentID, Error: &errMsg}
+			return schedule.RunResult{Unsubmitted: true, AgentID: &agentID, Error: &errMsg}
 		}
 		if err := r.agentMgr.SendAgentMessage(ctx, agentID, sched.Prompt, nil, nil, ""); err != nil {
 			errMsg := err.Error()
@@ -104,7 +104,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 		config, err := agent.ScheduleTargetToConfig(sched.Target, cwd)
 		if err != nil {
 			errMsg := err.Error()
-			return schedule.RunResult{Error: &errMsg}
+			return schedule.RunResult{Unsubmitted: true, Error: &errMsg}
 		}
 		// Kimi Code's Ask When Needed mode allows routine work on Ideas.
 		// Regular schedules keep their explicit or default permissions.
@@ -121,7 +121,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 		ag, err := automation.RetrySetup(ctx, func() (*agent.ManagedAgent, error) { return r.agentMgr.CreateScheduledAgent(ctx, &config, labels) })
 		if err != nil {
 			errMsg := fmt.Sprintf("create agent: %s", err.Error())
-			return schedule.RunResult{Error: &errMsg}
+			return schedule.RunResult{Unsubmitted: true, Error: &errMsg}
 		}
 		agentID = ag.ID
 		defer r.closeScheduleAgent(agentID)
@@ -145,7 +145,7 @@ func (r *daemonRunner) run(ctx context.Context, sched protocol.StoredSchedule, i
 
 	default:
 		errMsg := fmt.Sprintf("unsupported target type: %s", sched.Target.Type)
-		return schedule.RunResult{Error: &errMsg}
+		return schedule.RunResult{Unsubmitted: true, Error: &errMsg}
 	}
 
 	return r.waitForAgent(ctx, agentID)

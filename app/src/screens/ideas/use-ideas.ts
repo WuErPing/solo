@@ -37,6 +37,7 @@ function useIdeaConnection(serverId: string) {
     client,
     agentSessions: Boolean(active?.ideaAgentSessions),
     scheduler: Boolean(active?.taskScheduler),
+
     recovery: Boolean(active?.taskRecovery),
     advanced,
     book,
@@ -115,6 +116,7 @@ export function useIdeas(serverId: string, focused: boolean) {
     serverId,
     agentSessions: connection.agentSessions,
     scheduler: connection.scheduler,
+    control: enabled && Boolean(client?.getLastServerInfoMessage()?.capabilities?.taskControl),
     recovery: connection.recovery,
     book,
     advanced,

@@ -69,7 +69,7 @@ func scheduleProviders(job protocol.StoredSchedule) []string {
 func (s *Store) standbyIdle(key string) bool {
 	if binding := s.Ideas.standby[key]; binding != nil {
 		o := binding.current.Load()
-		return o != nil && o.Token == ""
+		return o != nil && o.Token == "" && len(o.Pending) == 0
 	}
 	return true
 }

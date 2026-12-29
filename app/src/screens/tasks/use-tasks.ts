@@ -5,15 +5,17 @@ import { useConnectedHostsSnapshot } from "@/hooks/use-connected-hosts";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { getIdeaLibrary } from "@/stores/local-ideas";
 import type { DaemonClient } from "@server/client/daemon-client";
-import type { Idea, TaskSummary } from "@server/server/schedule/ideas-schemas";
+import type { Idea, SchedulerSnapshot, TaskSummary } from "@server/server/schedule/ideas-schemas";
 import { countPending, type Task } from "./task-model";
 
-async function overview(client: DaemonClient): Promise<TaskSummary[]> {
+type Overview = { tasks: TaskSummary[]; scheduler?: SchedulerSnapshot | null };
+
+async function overview(client: DaemonClient): Promise<Overview> {
   const caps = client.getLastServerInfoMessage()?.capabilities;
   if (caps?.tasks) {
     const response = await client.schedules.ideas({ action: "overview" });
     if (response.error) throw new Error(response.error);
-    return response.tasks ?? [];
+    return { tasks: response.tasks ?? [], scheduler: response.scheduler };
   }
   // Older hosts still own these records. Do not copy or re-enqueue them.
   const [jobs, loops, ideas] = await Promise.all([
@@ -23,7 +25,7 @@ async function overview(client: DaemonClient): Promise<TaskSummary[]> {
   ]);
   const issue = jobs.error || loops.error || ideas?.error;
   if (issue) throw new Error(issue);
-  return [...legacyJobs(jobs), ...legacyLoops(loops), ...legacyIdeas(ideas)];
+  return { tasks: [...legacyJobs(jobs), ...legacyLoops(loops), ...legacyIdeas(ideas)] };
 }
 function legacyJobs(jobs: Awaited<ReturnType<DaemonClient["scheduleList"]>>) {
   const result: TaskSummary[] = [];
@@ -91,8 +93,8 @@ export function useTasks(home = false) {
       const client = getHostRuntimeStore().getClient(serverId);
       const book = getIdeaLibrary(serverId);
       return {
-        queryKey: ["tasks", serverId],
-        initialData: () => book?.tasks(),
+        queryKey: ["tasks", serverId, "overview"],
+        initialData: (): Overview | undefined => book ? { tasks: book.tasks() ?? [] } : undefined,
         initialDataUpdatedAt: 0,
         enabled: enabled && !!client && connected.some((h) => h.serverId === serverId),
         staleTime: 5000,
@@ -102,22 +104,25 @@ export function useTasks(home = false) {
         networkMode: "always" as const,
         queryFn: async () => {
           if (!client) throw new Error("Reconnect this host to continue.");
-          const tasks = await overview(client);
-          if (client === getHostRuntimeStore().getClient(serverId)) book?.saveTasks(tasks);
-          return tasks;
+          const data = await overview(client);
+          if (client === getHostRuntimeStore().getClient(serverId)) book?.saveTasks(data.tasks);
+          return data;
         },
       };
     }),
   });
   const rows: Task[] = [];
+  const schedulers: { serverId: string; label: string; snapshot: SchedulerSnapshot }[] = [];
   const issues: string[] = [];
   queries.forEach((q, index) => {
     const host = hosts[index];
     if (q.error) issues.push(host.label + " · " + q.error.message);
-    for (const row of q.data ?? []) rows.push({ ...row, host: host.label, serverId: host.serverId });
+    if (q.data?.scheduler && !q.error && connected.some(h => h.serverId === host.serverId)) schedulers.push({serverId: host.serverId, label: host.label, snapshot: q.data.scheduler});
+    for (const row of q.data?.tasks ?? []) rows.push({ ...row, host: host.label, serverId: host.serverId });
   });
   return {
     hosts,
+    schedulers,
     connected,
     rows,
     count: countPending(rows),

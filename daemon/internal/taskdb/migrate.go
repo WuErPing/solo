@@ -71,9 +71,17 @@ func (db *DB) migrate(home string) error {
 				return err
 			}
 		}
+		fallthrough
 	case 1:
+		if _, err = tx.Exec(schemaV2); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return fmt.Errorf("unsupported tasks.db version %d", version)
+	}
+	if err = db.policy.apply(tx); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err

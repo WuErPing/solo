@@ -1,8 +1,10 @@
 package schedule
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -12,45 +14,80 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
-// Always take the primary store lock before the shared lock, including edits.
-// Do not hold either lock during a quota check or a provider call.
+// Hold only this binding across volume operations. The local store is
+// locked briefly while constructing a snapshot or committing a report.
+func (b *standbyBinding) lockStore() func() {
+	if strings.HasPrefix(b.Task, "idea:") {
+		b.store.Ideas.mu.Lock()
+		return b.store.Ideas.mu.Unlock
+	}
+	b.store.mu.Lock()
+	return b.store.mu.Unlock
+}
+
 func (b *standbyBinding) sync(now time.Time) (standbyOffer, error) {
-	primary := b.host == b.Primary
-	if primary {
-		if strings.HasPrefix(b.Task, "idea:") {
-			b.store.Ideas.mu.Lock()
-			defer b.store.Ideas.mu.Unlock()
-			if b.store.Ideas.loadErr != nil {
-				return standbyOffer{}, b.store.Ideas.loadErr
+	if !b.gate.TryLock() {
+		return standbyOffer{}, errStandbyBusy
+	}
+	defer b.gate.Unlock()
+	var ack string
+	for n := 0; ; n++ {
+		snap, err := b.syncOne(now, ack)
+		if err != nil || b.host != b.Primary {
+			return snap, err
+		}
+		b.current.Store(&snap)
+		if ack != "" {
+			if err = b.exchange(context.Background(), b.reportSpool(ack), func(_ []byte) ([]byte, error) { return []byte{}, nil }); err != nil {
+				slog.Warn("cannot retire acknowledged standby report", "task", b.Task, "error", err)
 			}
-		} else {
-			b.store.mu.Lock()
-			defer b.store.mu.Unlock()
+		}
+		if len(snap.Pending) == 0 || n == 16 {
+			return snap, nil
+		}
+		ack = snap.Pending[0]
+		if err = b.importPending(ack); err != nil {
+			return standbyOffer{}, err
 		}
 	}
+}
+
+// Acknowledge one result only after a successful durable local write. If
+// interrupted before acknowledgement, the same run ID is imported idempotently.
+func (b *standbyBinding) syncOne(now time.Time, ack string) (standbyOffer, error) {
 	var snap standbyOffer
 	var blocked error
 	err := b.update(func(o *standbyOffer) (bool, error) {
-		if primary {
+		if b.host != b.Primary {
+			snap = *o
+			return false, nil
+		}
+		if ack != "" {
+			if len(o.Pending) == 0 || o.Pending[0] != ack {
+				return false, errors.New("standby receipt order changed")
+			}
+			o.Pending = o.Pending[1:]
+		}
+		o.Hold = b.store.Projects().Mode() != "active"
+		if len(o.Pending) > 0 {
+			o.Seen = now.UTC()
+		} else {
+			defer b.lockStore()()
 			if o.Outcome != nil {
 				if err := b.importResult(*o); err != nil {
 					return false, err
 				}
-				*o = standbyOffer{Through: o.Scheduled}
+				*o = standbyOffer{Through: o.Scheduled, Hold: o.Hold}
 			}
 			if o.Token == "" {
 				if blocked = b.publish(o, now); blocked != nil {
-					// Revoke an unaccepted offer when local policy changes.
-					*o = standbyOffer{Through: o.Through}
+					*o = standbyOffer{Through: o.Through, Hold: true}
 				}
 			}
 		}
 		snap = *o
-		return primary && o.Token == "", nil
+		return true, nil
 	})
-	if err == nil && primary {
-		b.current.Store(&snap)
-	}
 	if err == nil {
 		err = blocked
 	}
@@ -85,7 +122,7 @@ func (b *standbyBinding) publish(o *standbyOffer, now time.Time) error {
 	if o.Due != due || o.Revision == "" {
 		o.Revision = uuid.NewString()
 	}
-	o.Seen, o.Due, o.Request = now.UTC(), due, req
+	o.Seen, o.Due, o.Request, o.Hosted = now.UTC(), due, req, b.Hosted
 	return nil
 }
 
@@ -120,7 +157,7 @@ func (b *standbyBinding) visible(i protocol.Idea) protocol.Idea {
 	return i
 }
 func (o standbyOffer) ideaRun() protocol.IdeaRun {
-	return protocol.IdeaRun{ID: o.Token, ScheduledAt: o.Scheduled, StartedAt: stamp(o.Started), Status: "running", Cwd: o.Request.Plan.Cwd, Provider: o.Provider, Instructions: conciseText(o.Request.Job.Prompt, 180)}
+	return protocol.IdeaRun{ID: o.Token, ScheduledAt: o.Scheduled, StartedAt: stamp(o.Started), Status: "running", Cwd: o.Request.Plan.Cwd, Provider: o.Provider, Model: o.Model, Instructions: conciseText(o.Request.Job.Prompt, 180)}
 }
 
 // Import is idempotent across a crash after local persistence but before the
@@ -145,6 +182,7 @@ func (b *standbyBinding) importResult(o standbyOffer) error {
 	completeIdeaRun(&run, out.Result)
 	run.FinishedAt = stamp(out.FinishedAt)
 	run.Attempts, run.Activity = out.Result.Attempts, out.Result.Activity
+	run.FailureCode, run.Unsubmitted = standbyFailure(out)
 	if out.Interrupted {
 		run.Status = "interrupted"
 	}
@@ -162,6 +200,16 @@ func (b *standbyBinding) importResult(o standbyOffer) error {
 	advance(&t, out.FinishedAt, run.Status)
 	i.Task = &t
 	return s.putLocked(i, false)
+}
+
+func standbyFailure(out *automation.WorkerResult) (string, bool) {
+	if out.Result.Stopped {
+		return "", false
+	}
+	if out.Interrupted || out.Result.Interrupted {
+		return "RESULT_UNKNOWN", false
+	}
+	return automation.FailureCode(out.Result), out.Result.Unsubmitted
 }
 
 func (b *standbyBinding) importSchedule(o standbyOffer) error {
@@ -186,6 +234,7 @@ func (b *standbyBinding) importSchedule(o standbyOffer) error {
 	out := o.Outcome
 	end := stamp(out.FinishedAt)
 	run := protocol.ScheduleRun{ID: o.Token, ScheduledFor: o.Scheduled, StartedAt: stamp(o.Started), EndedAt: &end, Status: "succeeded", Output: out.Result.Output, Error: out.Result.Error, Activity: out.Result.Activity}
+	run.FailureCode, run.Unsubmitted = standbyFailure(out)
 	if run.Error != nil || out.Interrupted || out.Result.Stopped {
 		run.Status = "failed"
 	}

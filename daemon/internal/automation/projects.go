@@ -13,6 +13,8 @@ import (
 // jobs and revalidates the record before starting a worker. No queue lock
 // is held while calling a store, starting a process or checking quotas.
 type Projects struct {
+	Flows *Workflows
+	control
 	mu        sync.Mutex
 	busy      map[string]chan struct{}
 	used      map[string]int
@@ -39,7 +41,24 @@ func (p *Projects) HasDependencies(key string) bool {
 	return p != nil && len(p.policy.DependsOn[key]) > 0
 }
 
-func (p *Projects) CheckGraph(plans map[string][]string) error { return p.policy.CheckGraph(plans) }
+func (p *Projects) CheckGraph(plans map[string][]string) error {
+	if err := p.policy.CheckGraph(plans); err != nil {
+		return err
+	}
+	for _, graph := range p.policy.Workflows {
+		combined := make(map[string][]string, len(plans)+len(graph))
+		for k, v := range plans {
+			combined[k] = v
+		}
+		for k, v := range graph {
+			combined[k] = slices.Concat(combined[k], v)
+		}
+		if err := p.policy.CheckGraph(combined); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (p *Projects) Ready(key string, deps []string) bool {
 	if p == nil {
@@ -60,6 +79,7 @@ func (p *Projects) Forget(key string) {
 	if p != nil {
 		p.mu.Lock()
 		delete(p.waiting, key)
+		delete(p.reasons, key)
 		p.mu.Unlock()
 	}
 }
@@ -92,7 +112,7 @@ func (p *Projects) providerLimit(v string) int {
 }
 
 func (p *Projects) capacity(c candidate) bool {
-	if len(p.busy) >= p.hostLimit() || p.busy[c.dir] != nil {
+	if p.blocked(c.providers) != "" || len(p.busy) >= p.hostLimit() || p.busy[c.dir] != nil {
 		return false
 	}
 	for _, v := range c.providers {
@@ -129,16 +149,28 @@ func (p *Projects) Priority(key string, fallback int) int {
 // A priority step buys five minutes, never an unlimited bypass. Give the
 // oldest eligible waiter first refusal when a worker releases its slot.
 func (p *Projects) Admit(key, dir string, providers []string, priority int) (func(), bool) {
+	release, _, ok := p.Reserve(key, dir, providers, priority)
+	return release, ok
+}
+
+// Reserve binds a refund to exactly one admission and one accounting day.
+// The caller may refund only when it failed to acquire the durable claim.
+func (p *Projects) Reserve(key, dir string, providers []string, priority int) (release, refund func(), ok bool) {
 	if p == nil {
-		return func() {}, true
+		return func() {}, func() {}, true
 	}
 	if !p.Ready(key, nil) {
-		return nil, false
+		return nil, nil, false
 	}
 	now := time.Now()
 	c := candidate{dir: canonical(dir), providers: providers, seen: now, rank: now.Add(-time.Duration(p.Priority(key, priority)) * 5 * time.Minute)}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	delete(p.reasons, key)
+	if p.modeLocked() != "active" {
+		delete(p.waiting, key)
+		return nil, nil, false
+	}
 	if p.waiting == nil {
 		p.waiting = make(map[string]candidate)
 	}
@@ -152,14 +184,18 @@ func (p *Projects) Admit(key, dir string, providers []string, priority int) (fun
 			continue
 		}
 		if other.rank.Before(c.rank) && p.capacity(other) && p.competes(c, other) {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	if !p.capacity(c) {
-		return nil, false
+		return nil, nil, false
+	}
+	if !p.debit(providers) {
+		return nil, nil, false
 	}
 	delete(p.waiting, key)
-	return p.reserve(c.dir, providers), true
+	day := p.state.Day
+	return p.reserve(c.dir, providers), sync.OnceFunc(func() { p.refund(providers, day) }), true
 }
 
 func (p *Projects) reserve(dir string, providers []string) func() {
@@ -184,6 +220,7 @@ func (p *Projects) reserve(dir string, providers []string) func() {
 		close(done)
 		wake := p.onRelease
 		pending := len(p.waiting) > 0
+		p.broadcastLocked()
 		p.mu.Unlock()
 		if pending && wake != nil {
 			wake()

@@ -74,3 +74,35 @@ func TestCancelledAdmissionLeavesQueuedLoopUnclaimed(t *testing.T) {
 		t.Fatal("claimed after shutdown")
 	}
 }
+
+func TestInlineLoopWaitsForHostAdmission(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		s := NewStore()
+		job, err := s.Create(protocol.LoopRunRequest{Prompt: "check", Provider: new("pi"), Cwd: dir, MaxIterations: new(1)}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.records[job.ID].TemplateID = "build"
+		p := &automation.Projects{}
+		if err := p.SetMode("paused"); err != nil {
+			t.Fatal(err)
+		}
+		mgr := newFakeLoopAgentManager()
+		e := NewEngineWithManager(s, mgr, testLogger())
+		e.Projects = p
+		e.Start(t.Context())
+		defer e.Stop()
+		synctest.Wait()
+		if len(mgr.sentMessages()) != 0 {
+			t.Fatal("inline loop bypassed pause")
+		}
+		if err := p.SetMode("active"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(mgr.sentMessages()) != 1 {
+			t.Fatal("inline loop did not resume")
+		}
+	})
+}

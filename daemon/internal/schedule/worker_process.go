@@ -54,6 +54,9 @@ func (s *Ideas) resumeWorkers(ctx context.Context, launch func(func() error)) {
 
 func ideaRequest(i protocol.Idea, job protocol.StoredSchedule, end time.Time) (automation.WorkerRequest, error) {
 	p := i.Task.Plan
+	if p.Provider == "auto" && len(i.Runs) > 0 {
+		p.Model = i.Runs[0].Model
+	}
 	req := automation.WorkerRequest{Plan: p, End: end, Token: i.Task.WorkerID, Job: job}
 	if p.TimeoutMinutes > 0 {
 		start, err := time.Parse(time.RFC3339, i.Runs[0].StartedAt)
@@ -83,8 +86,9 @@ func (s *Ideas) startWorker(ctx context.Context, id string, job protocol.StoredS
 	if err != nil {
 		return s.finish(id, taskError("Invalid worker start time"))
 	}
+	s.projects.BindVerification(&req, i.Runs[0].ID)
 	if err := automation.StartWorker(filepath.Dir(s.path), req); err != nil {
-		return s.finish(id, taskError("Cannot start task worker: "+err.Error()))
+		return s.finish(id, RunResult{Unsubmitted: true, Error: new("Cannot start task worker: " + err.Error())})
 	}
 	return s.watchWorker(ctx, id, req.Token)
 }
@@ -122,4 +126,21 @@ func (s *Ideas) watchWorker(ctx context.Context, id, token string) error {
 		return nil
 	}
 	return s.finishAt(id, outcome.Result, outcome.FinishedAt, outcome.Interrupted)
+}
+
+func (e *Executor) runInline(ctx context.Context, job protocol.StoredSchedule) RunResult {
+	req := automation.WorkerRequest{Job: job, Legacy: true}
+	if owner, ok := e.runner.(interface {
+		ProjectDir(protocol.StoredSchedule) string
+	}); ok && job.Target.Type == "agent" {
+		if cwd := owner.ProjectDir(job); cwd != "" {
+			req.Job.Cwd = &cwd
+		}
+	}
+	s, ok := e.store.latestSchedule(job.ID)
+	if !ok || !running(s) {
+		return taskError("Schedule claim is no longer active")
+	}
+	e.store.Projects().BindVerification(&req, s.Runs[len(s.Runs)-1].ID)
+	return automation.RunVerified(ctx, req, func(context.Context) RunResult { return e.runner.Run(job) })
 }

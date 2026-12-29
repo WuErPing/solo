@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,21 +14,31 @@ import (
 // Policy is read once at daemon startup. Task identifiers are namespaced
 // because the three schedulers have independent ID spaces.
 type Policy struct {
-	MaxWorkers  int                 `json:"maxWorkers"`
-	Providers   map[string]int      `json:"providers"`
-	Priority    map[string]int      `json:"priority"`
-	DependsOn   map[string][]string `json:"dependsOn"`
-	Wake        bool                `json:"wake"`
-	Notify      bool                `json:"notify"`
-	IdleMinutes int                 `json:"idleMinutes"`
+	Verification   map[string]Verification        `json:"verification"`
+	DailyRuns      map[string]int                 `json:"dailyRuns"`
+	EstimateMicros map[string]int                 `json:"estimateMicros"`
+	AutoRoutes     map[string][]Route             `json:"autoRoutes"`
+	Workflows      map[string]map[string][]string `json:"workflows"`
+	MaxWorkers     int                            `json:"maxWorkers"`
+	Providers      map[string]int                 `json:"providers"`
+	Priority       map[string]int                 `json:"priority"`
+	DependsOn      map[string][]string            `json:"dependsOn"`
+	Wake           bool                           `json:"wake"`
+	Notify         bool                           `json:"notify"`
+	IdleMinutes    int                            `json:"idleMinutes"`
 }
 
 func ReadPolicy(home string) (Policy, error) {
 	var cfg Policy
-	b, err := os.ReadFile(filepath.Join(home, "scheduler.json"))
+	f, err := os.Open(filepath.Join(home, "scheduler.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
 	}
+	if err != nil {
+		return cfg, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return cfg, err
 	}
@@ -38,6 +49,15 @@ func ReadPolicy(home string) (Policy, error) {
 	}
 	if err = d.Decode(&cfg); err != nil {
 		return cfg, err
+	}
+	if len(cfg.Verification) > 0 {
+		info, err := f.Stat()
+		if err != nil {
+			return cfg, err
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+			return cfg, errors.New("scheduler.json with verification commands must be a regular file writable only by its owner")
+		}
 	}
 	return cfg, cfg.Validate()
 }
@@ -61,7 +81,10 @@ func (cfg Policy) Validate() error {
 			return fmt.Errorf("invalid priority for %q", key)
 		}
 	}
-	return cfg.CheckGraph(nil)
+	if err := cfg.validateVerification(); err != nil {
+		return err
+	}
+	return cfg.validateDispatch()
 }
 
 // CheckGraph includes per-task edges from the app and the host policy.

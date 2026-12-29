@@ -31,7 +31,7 @@ func (st *Store) completeRun(scheduleID string, slot *string, result RunResult, 
 	nowStr := now.Format(time.RFC3339)
 
 	status := "succeeded"
-	if result.Error != nil {
+	if result.Error != nil || result.Interrupted || result.Stopped {
 		status = "failed"
 	}
 
@@ -44,7 +44,8 @@ func (st *Store) completeRun(scheduleID string, slot *string, result RunResult, 
 	}
 
 	run := protocol.ScheduleRun{
-		Activity:     result.Activity,
+		Activity:    result.Activity,
+		FailureCode: automation.FailureCode(result), Unsubmitted: result.Unsubmitted,
 		ID:           generateID(),
 		ScheduledFor: scheduledFor,
 		StartedAt:    nowStr,
@@ -67,7 +68,13 @@ func (st *Store) completeRun(scheduleID string, slot *string, result RunResult, 
 	s.UpdatedAt = nowStr
 
 	// A plan edited while running already has its own next slot.
-	if slot == s.NextRunAt {
+	if s.Manual != nil {
+		restoreManual(s)
+		if limitsReached(s, now) {
+			s.Status = "completed"
+			s.NextRunAt = nil
+		}
+	} else if slot == s.NextRunAt {
 		next := NextRunAt(s.Cadence, now)
 		if next != nil {
 			nextStr := next.Format(time.RFC3339)

@@ -43,6 +43,10 @@ type LoopIterationRecord struct {
 }
 
 type LoopRecord struct {
+	InlineClaimed bool   `json:"inlineClaimed,omitempty"`
+	FailureCode   string `json:"failureCode,omitempty"`
+	Unsubmitted   bool   `json:"unsubmitted,omitempty"`
+
 	Activity              *TaskActivity         `json:"activity,omitempty"`
 	WorkerID              string                `json:"workerId,omitempty"`
 	ID                    string                `json:"id"`

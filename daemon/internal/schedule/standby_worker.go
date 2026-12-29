@@ -16,7 +16,10 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
-type standbyReceipt struct{ Token, Provider string }
+type standbyReceipt struct {
+	Token, Provider string
+	Outcome         *automation.WorkerResult
+}
 
 // Reserve any already accepted local worker before the other dispatchers
 // start, even while the shared volume is unreachable.
@@ -32,13 +35,36 @@ func (b *standbyBinding) restore() error {
 	if json.Unmarshal(raw, &r) != nil || !automation.ValidToken(r.Token) || !slices.Contains(b.Providers, r.Provider) {
 		return errors.New("invalid local standby receipt")
 	}
+	b.local, b.localProvider, b.pending = r.Token, r.Provider, r.Outcome
+	if err := b.collectFinished(); err != nil {
+		return err
+	}
+	if b.pending != nil {
+		return nil
+	}
 	release, ok := b.store.Projects().Restore(b.dir, []string{r.Provider})
 	if !ok {
 		return errors.New("conflicting active standby workers on this host")
 	}
 	b.release = release
-	b.local = r.Token
 	return nil
+}
+
+// A child may finish while its owner is down or cannot reach the shared
+// volume. Reading its atomic terminal result never restarts a worker.
+func (b *standbyBinding) collectFinished() error {
+	if b.local == "" || b.pending != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(automation.WorkerDir(b.home, b.local), "result.json"))
+	if err != nil {
+		return nil // Keep the reservation until normal monitoring can confirm.
+	}
+	var out automation.WorkerResult
+	if json.Unmarshal(raw, &out) != nil || out.FinishedAt.IsZero() {
+		return nil
+	}
+	return b.savePending(out)
 }
 
 func (e *Executor) StartStandby(ctx context.Context, quotas QuotaSource) {
@@ -59,6 +85,9 @@ func (e *Executor) StartStandby(ctx context.Context, quotas QuotaSource) {
 }
 
 func (b *standbyBinding) poll(ctx context.Context, quotas QuotaSource, logger *slog.Logger) error {
+	if err := b.collectFinished(); err != nil {
+		return err
+	}
 	snap, err := b.sync(time.Now())
 	if err != nil {
 		return err
@@ -71,6 +100,9 @@ func (b *standbyBinding) poll(ctx context.Context, quotas QuotaSource, logger *s
 			// The owner died between claiming the slot and recording a local
 			// receipt. There is no authority to redispatch.
 			return b.report(snap.Token, automation.WorkerResult{Interrupted: true, FinishedAt: time.Now().UTC(), Result: taskError("Standby owner lost its local receipt. Review project changes.")})
+		}
+		if b.pending != nil {
+			return b.sendPending()
 		}
 		if err = b.validate(snap.Request); err != nil {
 			return err
@@ -86,7 +118,8 @@ func (b *standbyBinding) poll(ctx context.Context, quotas QuotaSource, logger *s
 		provider = req.Job.Target.Config.Provider
 	}
 	if err = automation.Save(b.receipt, standbyReceipt{Token: req.Token, Provider: provider}); err == nil {
-		b.local = req.Token
+		b.local, b.localProvider = req.Token, provider
+		b.store.Projects().BindVerification(req, req.Token)
 		err = automation.StartWorker(b.home, *req)
 	}
 	if err != nil {
@@ -102,7 +135,7 @@ func (b *standbyBinding) cleanup() {
 		if err := os.Remove(b.receipt); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("cannot remove standby receipt", "error", err)
 		}
-		b.local = ""
+		b.local, b.localProvider, b.pending = "", "", nil
 	}
 	if b.release != nil {
 		b.release()
@@ -135,36 +168,53 @@ func (b *standbyBinding) monitor(ctx context.Context, token string, logger *slog
 	if !ok {
 		return nil
 	}
-	if err := b.report(token, out); err != nil {
+	if err := b.savePending(out); err != nil {
+		return err
+	}
+	return b.sendPending()
+}
+
+// Uploading a result must not hold worker capacity or the project lock. Save
+// delivery state locally first, so a restart retries only the upload.
+func (b *standbyBinding) savePending(out automation.WorkerResult) error {
+	if err := automation.Save(b.receipt, standbyReceipt{Token: b.local, Provider: b.localProvider, Outcome: &out}); err != nil {
+		return err
+	}
+	b.pending = &out
+	if b.release != nil {
+		b.release()
+		b.release = nil
+	}
+	return nil
+}
+
+func (b *standbyBinding) sendPending() error {
+	if err := b.report(b.local, *b.pending); err != nil {
 		return err
 	}
 	b.cleanup()
 	return nil
 }
 
-func (b *standbyBinding) report(token string, out automation.WorkerResult) error {
-	return b.update(func(o *standbyOffer) (bool, error) {
-		if o.Token != token || o.Owner != b.host || o.Outcome != nil {
-			return false, errors.New("standby claim changed before saving result")
-		}
-		o.Outcome = &out
-		return true, nil
-	})
-}
-
 func (b *standbyBinding) eligible(o standbyOffer, now time.Time) bool {
-	if o.Due == "" || o.Token != "" || o.Revision == "" || o.Seen.IsZero() {
+	if o.Hold || (b.host == b.Primary && len(o.Pending) > 0) || o.Due == "" || o.Token != "" || o.Revision == "" || o.Seen.IsZero() {
 		return false
 	}
 	due, err := time.Parse(time.RFC3339, o.Due)
 	if err != nil || now.Before(due) {
 		return false
 	}
-	return b.host == b.Primary || (!now.Before(o.Seen.Add(b.grace)) && !now.Before(due.Add(b.grace)))
+	if b.host == b.Primary {
+		return true
+	}
+	return !now.Before(o.Seen.Add(b.grace)) && (!now.Before(due.Add(b.grace)) || b.shouldContinue(o) && len(o.Pending) > 0)
 }
 
 func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now time.Time, source QuotaSource) (automation.WorkerRequest, string, string, error) {
 	req := offer.Request
+	if offer.Hosted != b.Hosted || b.Hosted && b.Credentials != "local-cli" {
+		return req, "", "", errors.New("both hosts must explicitly authorize hosted execution and local credentials")
+	}
 	if err := b.validate(req); err != nil {
 		return req, "", "", err
 	}
@@ -184,7 +234,7 @@ func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now ti
 			req.Job.Target.Config = &copyCfg
 			provider = cfg.Provider
 		}
-		return req, provider, offer.Due, nil
+		return req, provider, offer.Due, b.store.Projects().Probe(b.dir, []string{provider}, false)
 	}
 	req.Plan.Cwd = b.dir
 	if err := validatePlan(req.Plan); err != nil {
@@ -195,18 +245,12 @@ func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now ti
 		return req, "", "", err
 	}
 	req.End = end
-	var usage []protocol.UsageQuotaSnapshot
-	if metered(req.Plan.Provider) {
-		if source == nil {
-			return req, "", "", errors.New("quota source unavailable")
-		}
-		for _, q := range source(ctx, false) {
-			if slices.Contains(b.Providers, q.Provider) {
-				usage = append(usage, q)
-			}
-		}
+	ideas := b.store.Ideas
+	provider, err := ideas.chooseAllowed(ctx, b.Task, req.Plan, source, b.Providers)
+	if err != nil {
+		return req, "", "", err
 	}
-	provider := availableProvider(req.Plan, usage)
+	req.Plan = ideas.selectedPlan(b.Task, req.Plan, provider)
 	req.Job.Target.ProviderID = provider
 	return req, provider, stamp(at), nil
 }
@@ -219,14 +263,18 @@ func (b *standbyBinding) take(ctx context.Context, offer standbyOffer, now time.
 	}
 	begin := time.Now()
 	req, provider, scheduled, err := b.prepare(ctx, offer, now, source)
-	if err != nil || provider == "" || ctx.Err() != nil {
-		projects.Forget(b.Task)
+	if err != nil {
+		projects.Block(b.Task, err.Error())
 		return nil, err
+	}
+	if provider == "" || ctx.Err() != nil {
+		projects.Forget(b.Task)
+		return nil, nil
 	}
 	if !slices.Contains(b.Providers, provider) {
 		return nil, errors.New("selected provider is not allowed by standby configuration")
 	}
-	release, ok := projects.Admit(b.Task, b.dir, []string{provider}, req.Plan.Priority)
+	release, refund, ok := projects.Reserve(b.Task, b.dir, []string{provider}, req.Plan.Priority)
 	if !ok {
 		return nil, nil
 	}
@@ -235,14 +283,16 @@ func (b *standbyBinding) take(ctx context.Context, offer standbyOffer, now time.
 	var claimed standbyOffer
 	err = b.update(func(o *standbyOffer) (bool, error) {
 		start := now.Add(time.Since(begin)).UTC()
-		if ctx.Err() != nil || o.Revision != offer.Revision || !b.eligible(*o, start) || !withinWindow(start, req.End) || (req.Legacy && limitsReached(&req.Job, start)) {
+		if ctx.Err() != nil || projects.Mode() != "active" || o.Hosted != offer.Hosted || o.Revision != offer.Revision || !b.eligible(*o, start) || !withinWindow(start, req.End) || (req.Legacy && limitsReached(&req.Job, start)) {
 			return false, nil
 		}
 		o.Token, o.Owner, o.Started, o.Provider, o.Scheduled = uuid.NewString(), b.host, start, provider, scheduled
+		o.Model = req.Plan.Model
 		claimed = *o
 		return true, nil
 	})
 	if err != nil || claimed.Token == "" {
+		refund()
 		release()
 		return nil, err
 	}

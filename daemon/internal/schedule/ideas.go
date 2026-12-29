@@ -109,6 +109,7 @@ func (s *Ideas) restore() error {
 		}
 		// The provider may already have accepted the turn. Never replay that slot.
 		i.Runs[0].Status = "interrupted"
+		i.Runs[0].FailureCode = "RESULT_UNKNOWN"
 		attempts := i.Runs[0].Attempts
 		if n := len(attempts); n > 0 && attempts[n-1].FinishedAt == "" {
 			attempts[n-1].Status = "interrupted"
@@ -325,6 +326,9 @@ func changeScheduled(i *protocol.Idea, action string) error {
 	case action == "cancel":
 		i.Task = nil
 	case action == "pause" && t.Status != "paused":
+		if t.Manual != nil {
+			advance(t, time.Now(), t.Manual.Status)
+		}
 		t.Status = "paused"
 		t.Reason = ""
 		t.CheckAt = ""
@@ -346,7 +350,7 @@ func (s *Ideas) applyLocked(req protocol.IdeasRequest) error {
 		if i.Task == nil || i.Version != req.Version {
 			return errors.New("task changed before stop")
 		}
-		return binding.stop()
+		return binding.outside(&s.mu, binding.stop)
 	}
 	if req.Action == "stop" {
 		if current == nil {
@@ -362,7 +366,7 @@ func (s *Ideas) applyLocked(req protocol.IdeasRequest) error {
 			return err
 		}
 		if binding != nil && req.Action != "stop" {
-			if err := binding.edit(i, req.Plan != nil); err != nil {
+			if err := binding.outside(&s.mu, func() error { return binding.edit(i, req.Plan != nil) }); err != nil {
 				return err
 			}
 		}

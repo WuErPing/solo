@@ -19,16 +19,17 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 		if err != nil {
 			payload.Error = strPtr(err.Error())
 		}
-	} else if m.Action == "overview" {
-		tasks, err := taskOverview(s.scheduleStore, s.loopStore)
-		payload.Tasks = tasks
-		if err != nil {
+	} else if slices.Contains([]string{"overview", "dispatch", "runNow", "retrySafe", "preflight", "workflow"}, m.Action) {
+		if err := s.taskAction(m, &payload); err != nil {
 			payload.Error = strPtr(err.Error())
 		}
 	} else if ideas, err := s.scheduleStore.Ideas.Apply(*m); err != nil {
 		payload.Error = strPtr(err.Error())
 	} else {
 		payload.Ideas = ideas
+		if m.Plan != nil {
+			payload.Checks, _ = s.inspectTask(m)
+		}
 		// The Agent route resolves its workspace by cwd. A typed project
 		// path may never have been opened in Projects on this host.
 		if m.Action == "plan" && m.Plan != nil && m.Plan.AgentSession {
@@ -58,6 +59,9 @@ func quotaSource(registry *agent.ProviderRegistry) schedule.QuotaSource {
 			resolve = registry.Get
 		}
 		result := usageQuotas.fetchProviders(ctx, func(name string) bool {
+			if requested := schedule.QuotaProvider(ctx); requested != "" && requested != "auto" && requested != name {
+				return false
+			}
 			if name != "kimi" && name != "codex" {
 				return false
 			}

@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -208,6 +210,20 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	if err := loopStore.LoadError(); err != nil {
 		return nil, fmt.Errorf("load loops: %w", err)
 	}
+	scheduleStore.Projects().SetProbe(func(provider string, interactive bool) error {
+		if !registry.Enabled(provider) {
+			return errors.New("provider disabled on this host")
+		}
+		resolve := registry.GetScheduled
+		if interactive {
+			resolve = registry.Get
+		}
+		cli, err := resolve(provider)
+		if err != nil {
+			return err
+		}
+		return cli.IsAvailable(context.Background())
+	})
 	if err := configureTasks(scheduleStore, loopStore, policy, cfg.SoloHome, cfg.ServerID); err != nil {
 		return nil, err
 	}
@@ -238,6 +254,21 @@ func NewDaemon(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	loopEngine.Projects = scheduleStore.Projects()
 	if automation.WorkerSupported {
 		loopEngine.WorkerHome = cfg.SoloHome
+	}
+
+	flows, err := automation.OpenWorkflows(cfg.SoloHome, policy, func(key, revision, id string) error {
+		return launchManual(scheduleStore, loopEngine, key, revision, id, false)
+	}, func(key, id string) string {
+		if template, ok := strings.CutPrefix(key, "loop:"); ok {
+			return loopStore.RunStatus(template, id)
+		}
+		return scheduleStore.RunStatus(key, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(policy.Workflows) > 0 {
+		scheduleStore.Projects().Flows = flows
 	}
 
 	// PlantUML renders on the daemon host; construction never fails and an
@@ -824,6 +855,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 				IdeaAgentSessions: s.scheduleStore != nil,
 				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				TaskScheduler:     s.scheduleStore != nil,
+				TaskControl:       s.scheduleStore != nil,
 				TaskRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				Voice: &protocol.VoiceCapabilities{
 					Dictation: protocol.VoiceFeatureStatus{Enabled: false, Reason: "not_implemented"},

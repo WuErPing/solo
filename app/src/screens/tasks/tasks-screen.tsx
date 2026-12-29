@@ -19,10 +19,20 @@ import { Choices, styles } from "../ideas/idea-ui";
 import { formatAt, providerName } from "../ideas/idea-model";
 import { useTasks } from "./use-tasks";
 import { TaskTimeline } from "./task-timeline";
+import { SchedulerPanel } from "./scheduler-panel";
 import { TaskDetails } from "./task-details";
 import { tabs, visibleTasks, type Tab, type Task } from "./task-model";
 
 const key = (t: Task) => JSON.stringify([t.serverId, t.source, t.id]);
+function RunNotice({ task }: { task: Task }) {
+  return (
+    <>
+      {task.manual && <Text style={styles.active}>Additional run</Text>}
+      {task.failureCode && <Text style={styles.error}>{task.failureCode}</Text>}
+    </>
+  );
+}
+
 function TaskRow({ item: t, history, open }: { item: Task; history: boolean; open: () => void }) {
   const { theme } = useUnistyles();
   const status = (history && t.lastStatus) || t.status;
@@ -72,6 +82,7 @@ function TaskRow({ item: t, history, open }: { item: Task; history: boolean; ope
           {label} · {formatAt(when)}
         </Text>
       ) : null}
+      <RunNotice task={t} />
       {!history && t.detail ? (
         <Text style={styles.meta} numberOfLines={3}>
           {t.detail}
@@ -110,7 +121,7 @@ export function TasksScreen() {
   const params = useLocalSearchParams<{ serverId?: string; taskId?: string }>();
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
-  const { hosts, connected, rows, issues, loading, refresh, refreshing } = useTasks();
+  const { hosts, schedulers, connected, rows, issues, loading, refresh, refreshing } = useTasks();
   const [filter, setFilter] = useState(params.serverId ?? "");
   const [tab, setTab] = useState<Tab>("all");
   const [search, setSearch] = useState("");
@@ -197,6 +208,9 @@ export function TasksScreen() {
                 }}
               />
             ) : null}
+            {schedulers.filter((h) => !filter || h.serverId === filter).map((host) => (
+              <SchedulerPanel key={host.serverId} {...host} />
+            ))}
             <View style={styles.tabs}>
               {tabs.map((v) => (
                 <Pressable

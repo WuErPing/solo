@@ -11,11 +11,25 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+func validateIdea(id string, r protocol.Idea) error {
+	if id == "" || r.ID != id || r.Version < 1 || r.Runs == nil || (r.Task != nil && r.Task.Status == "running" && len(r.Runs) == 0) {
+		return errors.New("invalid idea record")
+	}
+	return nil
+}
+
+func validateLoop(id string, r *protocol.LoopRecord) error {
+	if id == "" || filepath.Base(id) != id || r == nil || r.ID != id {
+		return errors.New("invalid loop record")
+	}
+	return nil
+}
+
 func write(tx *sql.Tx, id string, item any, importing bool) error {
 	switch r := item.(type) {
 	case protocol.Idea:
-		if id == "" || r.ID != id || r.Version < 1 || r.Runs == nil || (r.Task != nil && r.Task.Status == "running" && len(r.Runs) == 0) {
-			return errors.New("invalid idea record")
+		if err := validateIdea(id, r); err != nil {
+			return err
 		}
 		return writeIdea(tx, r, importing)
 	case *protocol.StoredSchedule:
@@ -24,17 +38,31 @@ func write(tx *sql.Tx, id string, item any, importing bool) error {
 		}
 		return writeSchedule(tx, *r, importing)
 	case *protocol.LoopRecord:
-		if id == "" || filepath.Base(id) != id || r == nil || r.ID != id {
-			return errors.New("invalid loop record")
-		}
-		if err := putRecord(tx, "loop", id, r); err != nil {
+		if err := validateLoop(id, r); err != nil {
 			return err
 		}
-		return putRun(tx, id, Entry{Source: "loop", TaskID: r.TemplateID, ID: id, Status: r.Status,
-			StartedAt: r.StartedAt, FinishedAt: value(r.CompletedAt), Activity: r.Activity}, nil, importing)
+		return writeLoop(tx, r, importing)
 	default:
 		return errors.New("unsupported task type")
 	}
+}
+
+func writeLoop(tx *sql.Tx, r *protocol.LoopRecord, importing bool) error {
+	// A loop instance is independently editable after its history row has
+	// expired. Re-inserting that row would evict a more recent occurrence.
+	var pruned bool
+	if !importing && r.Status != "running" {
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE source='loop' AND id=?1)
+			AND NOT EXISTS(SELECT 1 FROM history WHERE source='loop' AND owner=?1)`, r.ID).Scan(&pruned)
+		if err != nil {
+			return err
+		}
+	}
+	if err := putRecord(tx, "loop", r.ID, r); err != nil || pruned {
+		return err
+	}
+	return putRun(tx, r.ID, Entry{Source: "loop", TaskID: r.TemplateID, ID: r.ID, Status: r.Status,
+		StartedAt: r.StartedAt, FinishedAt: value(r.CompletedAt), Activity: r.Activity, FailureCode: r.FailureCode}, nil, importing)
 }
 
 func writeIdea(tx *sql.Tx, r protocol.Idea, importing bool) error {
@@ -57,7 +85,7 @@ func writeIdea(tx *sql.Tx, r protocol.Idea, importing bool) error {
 	for i := len(runs) - 1; i >= 0; i-- {
 		run := runs[i]
 		entry := Entry{Source: "idea", TaskID: r.ID, ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
-			Summary: run.Summary, Activity: run.Activity}
+			Summary: run.Summary, Activity: run.Activity, FailureCode: run.FailureCode}
 		if err := putRun(tx, r.ID, entry, nil, importing); err != nil {
 			return err
 		}
@@ -83,7 +111,7 @@ func writeSchedule(tx *sql.Tx, s protocol.StoredSchedule, importing bool) error 
 			return err
 		}
 		entry := Entry{Source: "schedule", TaskID: s.ID, ID: run.ID, Status: run.Status, StartedAt: run.StartedAt, FinishedAt: value(run.EndedAt),
-			Summary: value(run.Output), Activity: run.Activity}
+			Summary: value(run.Output), Activity: run.Activity, FailureCode: run.FailureCode}
 		if run.Error != nil {
 			entry.Summary = *run.Error
 		}

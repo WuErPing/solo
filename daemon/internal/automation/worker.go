@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,25 +21,29 @@ import (
 )
 
 type RunResult struct {
-	Activity *protocol.TaskActivity
-	Attempts []protocol.TaskAttempt
-	Loop     *protocol.LoopRecord
-	Stopped  bool
-	AgentID  *string
-	Output   *string
-	Error    *string
+	Unsubmitted bool
+	Interrupted bool
+	Activity    *protocol.TaskActivity
+	Attempts    []protocol.TaskAttempt
+	Loop        *protocol.LoopRecord
+	Stopped     bool
+	AgentID     *string
+	Output      *string
+	Error       *string
 }
 
 // WorkerRequest describes one claimed unit of work. The application owns the
 // queue, while the child owns the entire execution, including verification.
 type WorkerRequest struct {
-	Token    string
-	Plan     protocol.IdeaPlan
-	End      time.Time
-	Legacy   bool
-	Loop     *protocol.LoopRecord
-	Job      protocol.StoredSchedule
-	Deadline time.Time
+	detached     bool             // set only by ServeWorker after verifying the inherited lock
+	Verification *RunVerification `json:"verification,omitempty"`
+	Token        string
+	Plan         protocol.IdeaPlan
+	End          time.Time
+	Legacy       bool
+	Loop         *protocol.LoopRecord
+	Job          protocol.StoredSchedule
+	Deadline     time.Time
 }
 
 type WorkerResult struct {
@@ -72,6 +77,16 @@ func StartWorker(home string, req WorkerRequest) error {
 
 var errWorkerBusy = errors.New("worker is already running")
 
+// The lease is authoritative. Child exit is just a low-latency wakeup for
+// local watchers. A restarted daemon can observe the same lease without it.
+var localWorkers sync.Map // worker directory -> chan struct{}
+
+func workerExit(dir string) <-chan struct{} {
+	v, _ := localWorkers.Load(dir)
+	done, _ := v.(chan struct{})
+	return done
+}
+
 // Reacquire the original lock before inspecting a restart ticket. Only a
 // matching persisted claim may call this, never a directory scan.
 func launchWorker(dir, token string, restart bool) error {
@@ -91,19 +106,38 @@ func launchWorker(dir, token string, restart bool) error {
 		}
 		return err
 	}
-	data, err := launchTicket(dir, token, restart)
+	ticket, err := launchTicket(dir, token, restart)
 	if err != nil {
 		return err
 	}
-	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stdin = bytes.NewReader(ticket.data)
+	if ticket.verification != nil {
+		cmd.Env = ticket.verification.environment()
+	}
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	done := make(chan struct{})
+	localWorkers.Store(dir, done)
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+		localWorkers.CompareAndDelete(dir, done)
+	}()
 	return nil
 }
 
-func launchTicket(dir, token string, restart bool) ([]byte, error) {
+type workerTicket struct {
+	data         []byte
+	verification *RunVerification
+}
+
+func launchTicket(dir, token string, restart bool) (*workerTicket, error) {
+	if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
+		return nil, context.Canceled
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	c, err := readCheckpoint(dir, token)
 	if err != nil {
 		return nil, err
@@ -113,11 +147,6 @@ func launchTicket(dir, token string, restart bool) ([]byte, error) {
 	}
 	if _, err = os.Stat(filepath.Join(dir, "result.json")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("worker result exists or cannot be read")
-	}
-	if _, err = os.Stat(filepath.Join(dir, "stop")); err == nil {
-		return nil, context.Canceled
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	data, req, err := c.ticket()
 	if err != nil {
@@ -131,7 +160,7 @@ func launchTicket(dir, token string, restart bool) ([]byte, error) {
 	if err = c.commit(); err != nil {
 		return nil, err
 	}
-	return data, nil
+	return &workerTicket{data: data, verification: req.Verification}, nil
 }
 
 func (req WorkerRequest) validateStart(now time.Time, unstarted bool) error {
@@ -184,9 +213,10 @@ func ServeWorker(home string, turn WorkerTurn) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
+	req.detached = true
 	result := RunWorkerTurn(dir, req, turn)
 	result.Activity = ReadActivity(dir)
-	outcome := WorkerResult{Result: result, FinishedAt: time.Now().UTC()}
+	outcome := WorkerResult{Interrupted: result.Interrupted, Result: result, FinishedAt: time.Now().UTC()}
 	for {
 		err = Save(filepath.Join(dir, "result.json"), outcome)
 		if err == nil {
@@ -245,18 +275,11 @@ func RunWorkerTurn(dir string, req WorkerRequest, turn WorkerTurn) RunResult {
 			}
 		}
 	}()
-	var result RunResult
-	if req.Loop == nil && (req.Legacy || req.Plan.Attempts == 0) {
-		result, err = Step(ctx, "executing", func() RunResult { return turn(ctx, dir, req) })
-		if err != nil {
-			result = RunResult{Error: new(err.Error())}
-		}
-	} else {
-		// Verified tasks and loops checkpoint each provider call and check.
-		result = turn(ctx, dir, req)
-	}
+	result := RunVerified(ctx, req, func(ctx context.Context) RunResult { return turn(ctx, dir, req) })
 	if stopped() {
 		result.Stopped = true
+		result.Interrupted = false
+		result.Unsubmitted = false
 	} else if ctx.Err() != nil {
 		msg := ctx.Err().Error()
 		result.Error = &msg
@@ -279,9 +302,14 @@ func WaitWorker(ctx context.Context, home, token string, progress func(string)) 
 			report.Result.Activity = ReadActivity(dir)
 		}
 	}()
-	ticker := time.NewTicker(500 * time.Millisecond)
+	interval := 2 * time.Second
+	if progress != nil {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		exit := workerExit(dir)
 		alive, err := workerAlive(filepath.Join(dir, "lock"))
 		// A process can exit after its last checkpoint but before writing
 		// the final result. Collect even that last progress snapshot.
@@ -299,7 +327,7 @@ func WaitWorker(ctx context.Context, home, token string, progress func(string)) 
 				if result, done := recoverWorker(dir, token); done {
 					return result, true
 				}
-
+				exit = workerExit(dir)
 			case readErr == nil:
 				if json.Unmarshal(b, &outcome) != nil || outcome.FinishedAt.IsZero() {
 					return interrupted("Invalid worker result. Check for partial changes before retrying."), true
@@ -312,6 +340,7 @@ func WaitWorker(ctx context.Context, home, token string, progress func(string)) 
 		case <-ctx.Done():
 			return WorkerResult{}, false
 		case <-ticker.C:
+		case <-exit:
 		}
 	}
 }
@@ -335,5 +364,5 @@ func recoverWorker(dir, token string) (WorkerResult, bool) {
 }
 
 func interrupted(reason string) WorkerResult {
-	return WorkerResult{Interrupted: true, Result: RunResult{Error: &reason}, FinishedAt: time.Now().UTC()}
+	return WorkerResult{Interrupted: true, Result: RunResult{Interrupted: true, Error: &reason}, FinishedAt: time.Now().UTC()}
 }

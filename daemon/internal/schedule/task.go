@@ -162,6 +162,7 @@ func (s *Ideas) execute(parent context.Context, i protocol.Idea, job protocol.St
 	}
 	defer cancel()
 	s.mu.Lock()
+	runID := s.records[i.ID].Runs[0].ID
 	run := s.active[i.ID]
 	run.cancel = cancel
 	if run.stopRequested {
@@ -175,8 +176,12 @@ func (s *Ideas) execute(parent context.Context, i protocol.Idea, job protocol.St
 		job.Target = taskTarget(p, job.Target.ProviderID)
 		return s.runInAgent(ctx, i.ID, job, r)
 	}
-	return s.runAttempts(ctx, job, p, end, r, source, func(index int, a protocol.TaskAttempt) error {
-		return s.progress(i.ID, index, a)
+	req := automation.WorkerRequest{Plan: p, Job: job, End: end}
+	s.projects.BindVerification(&req, runID)
+	return automation.RunVerified(ctx, req, func(ctx context.Context) RunResult {
+		return s.runAttempts(ctx, job, p, end, r, source, func(index int, a protocol.TaskAttempt) error {
+			return s.progress(i.ID, index, a)
+		})
 	})
 }
 
@@ -187,7 +192,7 @@ func RunWorkerTask(ctx context.Context, dir string, req automation.WorkerRequest
 		plan := req.Plan
 		plan.Provider = req.Job.Target.ProviderID
 		if err := (&Ideas{now: time.Now}).checkTurn(ctx, plan, req.End, source); err != nil {
-			return taskError(err.Error())
+			return RunResult{Unsubmitted: true, Error: new(err.Error())}
 		}
 	}
 	var attempts, prior []protocol.TaskAttempt
@@ -236,9 +241,12 @@ func (s *Ideas) runAttempts(ctx context.Context, job protocol.StoredSchedule, p 
 		if err := progress(index, a); err != nil {
 			return taskError(err.Error())
 		}
-		result, err := automation.Step(ctx, "executing", func() RunResult { return runTask(ctx, r, job, false) })
+		result, err := automation.ProviderResult(ctx, func() RunResult { return runTask(ctx, r, job, false) })
 		if err != nil {
 			return taskError(err.Error())
+		}
+		if index > 0 {
+			result.Unsubmitted = false
 		}
 		var report protocol.IdeaRun
 		completeIdeaRun(&report, result)
@@ -359,7 +367,7 @@ func (s *Ideas) checkTurn(ctx context.Context, p protocol.IdeaPlan, end time.Tim
 	if !withinWindow(s.now(), end) {
 		return errors.New("start window closed before next turn")
 	}
-	if metered(p.Provider) && availableProvider(p, source(ctx, p.AgentSession)) == "" {
+	if metered(p.Provider) && availableProvider(p, source(context.WithValue(ctx, quotaKey{}, p.Provider), p.AgentSession)) == "" {
 		return errors.New("insufficient verified quota for next turn")
 	}
 	if !withinWindow(s.now(), end) {

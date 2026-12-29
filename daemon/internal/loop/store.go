@@ -271,7 +271,7 @@ func (s *Store) Update(id string, input UpdateInput) (*protocol.LoopRecord, erro
 		return nil, fmt.Errorf("loop not found")
 	}
 
-	if r.WorkerID != "" && (input.Prompt != nil || input.Cwd != nil || input.VerifyChecks != nil || input.MaxIterations != nil || input.AgentTemplate != nil || input.WorkerAgentTemplate != nil || input.VerifierAgentTemplate != nil) {
+	if (r.InlineClaimed || r.WorkerID != "") && (input.Prompt != nil || input.Cwd != nil || input.VerifyChecks != nil || input.MaxIterations != nil || input.AgentTemplate != nil || input.WorkerAgentTemplate != nil || input.VerifierAgentTemplate != nil) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("wait for this loop to finish before changing execution settings")
 	}
@@ -445,6 +445,7 @@ func (s *Store) Stop(id string) (*protocol.LoopRecord, error) {
 		}
 	} else {
 		r.Status = string(StatusStopped)
+		r.InlineClaimed = false
 	}
 	r.StopRequestedAt = &now
 	r.UpdatedAt = now
@@ -660,6 +661,7 @@ func (s *Store) SetStatus(id string, status Status, failureReason *string) (*pro
 	r.UpdatedAt = now
 	if status == StatusSucceeded || status == StatusFailed || status == StatusStopped {
 		r.CompletedAt = &now
+		r.InlineClaimed = false
 		r.ActiveIteration = nil
 		r.ActiveWorkerAgentID = nil
 		r.ActiveVerifierAgentID = nil

@@ -48,6 +48,10 @@ func (s *Store) Overview(templates []protocol.LoopTemplateSummary) ([]protocol.T
 				}
 			}
 		}
+		ideaActions(&row, i, s.Ideas.now())
+		if s.Ideas.standby["idea:"+i.ID] != nil {
+			row.RunNow, row.RetrySafe = false, false
+		}
 		rows = append(rows, row)
 	}
 	rows = s.appendSchedules(rows)
@@ -107,8 +111,10 @@ func (s *Store) appendSchedules(rows []protocol.TaskSummary) []protocol.TaskSumm
 			runningIDs[len(rows)] = job.Runs[len(job.Runs)-1].WorkerID
 		}
 		rows = append(rows, scheduledOverview(job))
+		scheduleActions(&rows[len(rows)-1], job, s.Ideas.now())
 		if b := s.Ideas.standby["schedule:"+job.ID]; b != nil {
 			b.decorate(&rows[len(rows)-1])
+			rows[len(rows)-1].RunNow, rows[len(rows)-1].RetrySafe = false, false
 		}
 	}
 	s.mu.RUnlock()

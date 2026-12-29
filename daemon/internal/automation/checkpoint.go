@@ -19,12 +19,14 @@ import (
 // invoking a provider or shell command. A missing reply is ambiguous and can
 // never authorize a second call. Keep large replies out of the journal head.
 type checkpoint struct {
-	Version    int
-	Token      string
-	Starts     int
-	Count      int
-	Recovering bool
-	RequestCRC uint32
+	Version      int
+	Token        string
+	Starts       int
+	Count        int
+	Recovering   bool
+	RequestCRC   uint32
+	PendingPhase string `json:"PendingPhase,omitempty"`
+	missing      bool
 
 	dir    string
 	cursor int
@@ -141,10 +143,26 @@ func readCheckpoint(dir, token string) (*checkpoint, error) {
 	}
 	if c.Count > 0 {
 		if _, err := c.reply(c.Count); err != nil {
-			return nil, err
+			if !errors.Is(err, errUnknownOutcome) || !c.canInspectMissing() {
+				return nil, err
+			}
+			c.missing = true
 		}
 	}
 	return c, nil
+}
+
+// A recovery observer can inspect a missing provider receipt only. Never
+// assume a corrupt receipt or an interrupted verification command is safe.
+func (c *checkpoint) canInspectMissing() bool {
+	if c.PendingPhase != "executing" {
+		return false
+	}
+	if _, err := os.Stat(c.stepPath(c.Count)); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, req, err := c.ticket()
+	return err == nil && req.Verification != nil && req.Verification.RecoveryCheck != ""
 }
 
 func withCheckpoint(ctx context.Context, dir, token string) (context.Context, error) {
@@ -162,7 +180,7 @@ func Recovering(ctx context.Context) bool {
 	return c != nil && c.Recovering
 }
 
-// Replaying reports whether the next operation has a saved reply.
+// Replaying means the next operation is already reserved. Never submit it again.
 func Replaying(ctx context.Context) bool {
 	c, _ := ctx.Value(checkpointKey{}).(*checkpoint)
 	return c != nil && c.cursor < c.Count
@@ -172,6 +190,10 @@ func Replaying(ctx context.Context) bool {
 // in order until execution reaches the first unstarted operation. Callers
 // must never issue an external action outside the callback or nest steps.
 func Step[T any](ctx context.Context, phase string, call func() T) (T, error) {
+	return guardedStep(ctx, phase, call, nil)
+}
+
+func guardedStep[T any](ctx context.Context, phase string, call, inspect func() T) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -181,6 +203,12 @@ func Step[T any](ctx context.Context, phase string, call func() T) (T, error) {
 		return call(), nil
 	}
 	c.cursor++
+	if c.missing && c.cursor == c.Count {
+		if inspect == nil || phase != c.PendingPhase {
+			return zero, errUnknownOutcome
+		}
+		return saveStep(ctx, c, phase, inspect())
+	}
 	if c.cursor <= c.Count {
 		saved, err := c.reply(c.cursor)
 		if err != nil {
@@ -201,6 +229,7 @@ func Step[T any](ctx context.Context, phase string, call func() T) (T, error) {
 		return zero, err
 	}
 	c.Count = c.cursor
+	c.PendingPhase = phase
 	if err := c.commit(); err != nil {
 		return zero, err
 	}
@@ -208,7 +237,11 @@ func Step[T any](ctx context.Context, phase string, call func() T) (T, error) {
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	value := call()
+	return saveStep(ctx, c, phase, call())
+}
+
+func saveStep[T any](ctx context.Context, c *checkpoint, phase string, value T) (T, error) {
+	var zero T
 	data, err := json.Marshal(value)
 	if err != nil {
 		return zero, err
@@ -217,6 +250,7 @@ func Step[T any](ctx context.Context, phase string, call func() T) (T, error) {
 	if err := c.saveReply(ctx, saved); err != nil {
 		return zero, err
 	}
+	c.missing = false
 	return value, nil
 }
 

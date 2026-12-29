@@ -26,11 +26,11 @@ func (s *Store) Activity(token, started string) *protocol.TaskActivity {
 	return a
 }
 func (s *Store) waitingReason(key string, deps []string) string {
-	if !s.Projects().Ready(key, deps) {
-		return "Waiting for successful prerequisites"
+	if why := s.Projects().Reason(key, deps); why != "" {
+		return why
 	}
-	if s.Projects().Waiting(key) {
-		return "Waiting for project or worker capacity"
+	if hint, ok := s.preflight.Load(key); ok {
+		return hint.(string)
 	}
 	return ""
 }

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { formatAt } from "../ideas/idea-model";
 import { styles } from "../ideas/idea-ui";
+import { TaskActions } from "./scheduler-panel";
 import type { Task } from "./task-model";
 
 const clock = (at: string) => new Date(at).toLocaleTimeString();
@@ -28,6 +29,7 @@ function HistoryRow({ run }: { run: TaskHistoryEntry }) {
   return (
     <View style={styles.inset}>
       <Text style={styles.label}>{formatAt(run.startedAt)} · {run.status}</Text>
+      {run.failureCode && <Text style={styles.error}>{run.failureCode}</Text>}
       {run.summary ? <Text selectable style={styles.body}>{run.summary}</Text> : null}
       {run.activity && (
         <>
@@ -77,6 +79,7 @@ export function TaskTimeline({ task }: { task: Task }) {
         <>
           <Text selectable style={styles.meta}>{source + ":" + id}</Text>
           {activity && <Timeline activity={activity} />}
+          <TaskActions task={task} />
           {history.data?.pages[0]?.length === 0 && (
             <Text style={styles.meta}>No recorded runs yet.</Text>
           )}

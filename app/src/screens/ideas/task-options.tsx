@@ -82,7 +82,7 @@ export function PlanFields({
           }}
         />
         <Text style={styles.meta}>
-          {plan.provider === "auto" ? "Auto picks Kimi or Codex with the most quota left. " : ""}
+          {plan.provider === "auto" ? "Auto selects an eligible provider on this host. The default choices are Kimi and Codex. " : ""}
           Uses the host’s CLI account and permissions. Make sure Usage tracks the same account.
         </Text>
       </View>

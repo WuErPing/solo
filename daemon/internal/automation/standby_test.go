@@ -52,3 +52,21 @@ func TestStandbySpoolIsAuthenticatedAndFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStandbyLockScopesOneBinding(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".solo-standby"), []byte("pair"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := StandbySpool{Dir: dir, Cluster: "pair", ID: "idea:a", Secret: strings.Repeat("ab", 32)}
+	b := a
+	b.ID = "idea:b"
+	if err := a.Update(func(_ []byte) ([]byte, error) {
+		if err := b.Update(func(_ []byte) ([]byte, error) { return []byte("two"), nil }); err != nil {
+			t.Fatal("one task locked the entire volume", err)
+		}
+		return []byte("one"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

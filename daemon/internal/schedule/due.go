@@ -9,7 +9,7 @@ import (
 )
 
 func limitsReached(s *protocol.StoredSchedule, now time.Time) bool {
-	if s.MaxRuns != nil && len(s.Runs) >= *s.MaxRuns {
+	if s.MaxRuns != nil && s.ArchivedRuns+len(s.Runs) >= *s.MaxRuns {
 		return true
 	}
 	if s.ExpiresAt == nil || *s.ExpiresAt == "" {
@@ -61,12 +61,17 @@ func (st *Store) claimSchedule(job protocol.StoredSchedule, token, dir string) (
 	}
 	now := nowISO()
 	run := protocol.ScheduleRun{ID: generateID(), ScheduledFor: *job.NextRunAt, StartedAt: now, Status: "running"}
+	if s.Manual != nil {
+		run.ID = s.Manual.ID
+	}
 	if token != "" {
 		run.WorkerID, run.WorkerCwd = token, dir
 		run.WorkerProvider = scheduleProviders(job)[0]
 		if st.dataPath != "" {
 			job.Runs = nil
-			if err := automation.StageWorker(filepath.Dir(st.dataPath), automation.WorkerRequest{Token: token, Legacy: true, Job: job}); err != nil {
+			req := automation.WorkerRequest{Token: token, Legacy: true, Job: job}
+			st.Projects().BindVerification(&req, run.ID)
+			if err := automation.StageWorker(filepath.Dir(st.dataPath), req); err != nil {
 				return false, err
 			}
 		}

@@ -136,7 +136,8 @@ func (e *Engine) resumeAll() {
 		if rec.WorkerID != "" {
 			continue
 		}
-		if len(rec.Iterations) > 0 {
+		if rec.InlineClaimed || len(rec.Iterations) > 0 {
+			e.noteFailure(rec.ID, automation.RunResult{Interrupted: true})
 			e.finish(rec.ID, StatusFailed, "Interrupted during execution. Review project changes before retrying.")
 			continue
 		}
@@ -144,7 +145,7 @@ func (e *Engine) resumeAll() {
 	}
 }
 
-func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grandfathered CC=25
+func (e *Engine) run(ctx context.Context, id string) {
 	defer func() {
 		if r := recover(); r != nil {
 			e.logger.Error("loop panic recovered", "loopId", id, "panic", r)
@@ -166,12 +167,32 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 		return
 	}
 
-	release, err := e.Projects.Wait(ctx, record.Cwd)
-	if err != nil {
-		e.finish(id, StatusStopped, "stopped before execution")
-		return
+	if e.Projects != nil && record.WorkerID == "" {
+		var release func()
+		record, release = e.acquireExecution(ctx, id, true)
+		if record == nil {
+			return
+		}
+		defer release()
+		defer e.observeInline(record, time.Now())
 	}
-	defer release()
+	if record.WorkerID == "" {
+		req := loopRequest(record)
+		e.Projects.BindVerification(&req, id)
+		if req.Verification != nil {
+			e.runInlineVerified(ctx, req)
+			return
+		}
+	}
+	if e.runIterations(ctx, record) {
+		e.finish(id, StatusSucceeded, "")
+	}
+}
+
+// Publish success only after any host-level post-check has passed.
+func (e *Engine) runIterations(ctx context.Context, record *protocol.LoopRecord) (succeeded bool) { //nolint:gocyclo // grandfathered iteration state machine
+	id := record.ID
+	var ok bool
 	maxIterations := 10
 	if record.MaxIterations != nil {
 		maxIterations = *record.MaxIterations
@@ -283,8 +304,7 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 		if passed {
 			iter.Status = string(StatusSucceeded)
 			_ = e.store.UpdateIteration(id, iter)
-			e.finish(id, StatusSucceeded, "")
-			return
+			return true
 		}
 
 		if i == maxIterations-1 {
@@ -310,6 +330,7 @@ func (e *Engine) run(ctx context.Context, id string) { //nolint:gocyclo // grand
 	}
 
 	e.finish(id, StatusFailed, "max iterations reached")
+	return false
 }
 
 func (e *Engine) runWorker(ctx context.Context, record *protocol.LoopRecord, iter *protocol.LoopIterationRecord, prompt string) (*string, string, string) {

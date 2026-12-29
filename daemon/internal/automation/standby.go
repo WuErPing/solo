@@ -14,13 +14,20 @@ import (
 )
 
 // StandbySpool serializes one primary/backup pair on a trusted, synchronous
-// shared filesystem. The mount marker doubles as the transaction lock. Never
+// shared filesystem. The shared marker excludes older writers. Never
 // create the directory or marker here: an unmounted volume must fail closed.
 type StandbySpool struct {
 	Dir, Cluster, ID, Secret string
+	receipt                  string
 }
 
 const maxStandbyBytes = 32 << 20
+
+// Receipt uses a separate authenticated payload under the same task lock.
+func (s StandbySpool) Receipt(token string) StandbySpool {
+	s.receipt = fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+	return s
+}
 
 // Update executes a short compare-and-swap with both peers excluded. Returning
 // nil bytes leaves the prior value unchanged. Only launch after a nil error.
@@ -35,7 +42,7 @@ func (s StandbySpool) Update(change func([]byte) ([]byte, error)) error {
 		return err
 	}
 	defer func() { _ = marker.Close() }()
-	if err = lockStandby(marker); err != nil {
+	if err = lockStandbyVolume(marker); err != nil {
 		return err
 	}
 	cluster, err := io.ReadAll(io.LimitReader(marker, 256))
@@ -46,7 +53,19 @@ func (s StandbySpool) Update(change func([]byte) ([]byte, error)) error {
 	if err != nil || len(key) != 32 {
 		return errors.New("invalid standby key")
 	}
-	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(s.ID)))
+	base := fmt.Sprintf("%x", sha256.Sum256([]byte(s.ID)))
+	lock, err := root.OpenFile(base+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err = lockStandby(lock); err != nil {
+		return err
+	}
+	name := base + ".json"
+	if s.receipt != "" {
+		name = base + "-" + s.receipt + ".receipt"
+	}
 	prev, err := s.read(root, name, key)
 	if err != nil {
 		return err
@@ -54,6 +73,11 @@ func (s StandbySpool) Update(change func([]byte) ([]byte, error)) error {
 	next, err := change(prev)
 	if err != nil || next == nil {
 		return err
+	}
+	// An explicit empty slice retires an acknowledged receipt only. Never
+	// remove the durable control record or the binding lock.
+	if s.receipt != "" && len(next) == 0 {
+		return root.Remove(name)
 	}
 	if len(next) > maxStandbyBytes {
 		return errors.New("standby item too large")
@@ -64,6 +88,9 @@ func (s StandbySpool) Update(change func([]byte) ([]byte, error)) error {
 func (s StandbySpool) sign(key, payload []byte) []byte {
 	mac := hmac.New(sha256.New, key)
 	_, _ = fmt.Fprintf(mac, "solo-standby-v1\x00%s\x00%s\x00", s.Cluster, s.ID)
+	if s.receipt != "" {
+		_, _ = fmt.Fprintf(mac, "receipt\x00%s\x00", s.receipt)
+	}
 	_, _ = mac.Write(payload)
 	return mac.Sum(nil)
 }

@@ -33,6 +33,9 @@ func configureTasks(st *schedule.Store, ls *loop.Store, policy automation.Policy
 	if err != nil {
 		return fmt.Errorf("scheduler policy: %w", err)
 	}
+	if err := st.Projects().OpenControl(home); err != nil {
+		return err
+	}
 	return st.ConfigureStandby(home, host)
 }
 
@@ -41,6 +44,7 @@ func taskOverview(st *schedule.Store, ls *loop.Store) ([]protocol.TaskSummary, e
 		return st.Overview(nil)
 	}
 	rows, err := st.Overview(ls.ListTemplates())
+	ls.Decorate(rows)
 	workers := ls.Running()
 	for i, r := range rows {
 		if r.Source != "loop" {
@@ -50,8 +54,20 @@ func taskOverview(st *schedule.Store, ls *loop.Store) ([]protocol.TaskSummary, e
 			if worker.TemplateID != r.ID {
 				continue
 			}
+			if worker.InlineClaimed {
+				rows[i].Status = "running"
+				rows[i].LastAt = worker.StartedAt
+				break
+			}
 			if worker.WorkerID == "" {
-				rows[i].Detail = "Waiting for prerequisites or worker capacity"
+				rows[i].Detail = st.Projects().Reason("loop:"+worker.TemplateID, nil)
+				if rows[i].Detail == "" {
+					rows[i].Detail = st.Projects().Reason("loop:"+worker.ID, nil)
+				}
+				if rows[i].Detail == "" {
+					rows[i].Detail = "Waiting for a worker"
+				}
+				rows[i].Status = "waiting"
 				continue
 			}
 			rows[i].Activity = st.Activity(worker.WorkerID, worker.StartedAt)
@@ -130,12 +146,17 @@ func (d *Daemon) startTaskMonitor(ctx context.Context) {
 			_ = json.Unmarshal(data, &seen)
 		}
 		for ctx.Err() == nil {
+			changes := d.scheduleStore.Projects().Changed()
 			rows, err := taskOverview(d.scheduleStore, d.loopStore)
 			if err != nil {
 				d.logger.Warn("cannot inspect scheduled tasks", "error", err)
 			} else {
 				if d.taskPolicy.Wake {
-					if err := timer.Reconcile(ctx, automation.WakeAt(rows, time.Now())); err != nil {
+					var at time.Time
+					if d.scheduleStore.Projects().Mode() == "active" {
+						at = automation.WakeAt(rows, time.Now())
+					}
+					if err := timer.Reconcile(ctx, at); err != nil {
 						d.logger.Warn("cannot schedule system wake", "error", err)
 					}
 				}
@@ -147,6 +168,7 @@ func (d *Daemon) startTaskMonitor(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+			case <-changes:
 			}
 		}
 	}()

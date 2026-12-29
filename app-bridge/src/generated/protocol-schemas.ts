@@ -111,6 +111,9 @@ export const TaskAttemptSchema = z.object({
 export type TaskAttempt = z.infer<typeof TaskAttemptSchema>;
 
 export const IdeaRunSchema = z.object({
+  failureCode: z.string().optional(),
+  unsubmitted: z.boolean().optional(),
+  model: z.string().optional(),
   id: z.string().optional(),
   activity: TaskActivitySchema.nullable().optional(),
   agentId: z.string().optional(),
@@ -155,7 +158,18 @@ export const IdeaPlanSchema = z.object({
 });
 export type IdeaPlan = z.infer<typeof IdeaPlanSchema>;
 
+export const ManualStartSchema = z.object({
+  id: z.string(),
+  at: z.string(),
+  nextAt: z.string().optional(),
+  status: z.string().optional(),
+  checkAt: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type ManualStart = z.infer<typeof ManualStartSchema>;
+
 export const IdeaTaskSchema = z.object({
+  manual: ManualStartSchema.nullable().optional(),
   workerId: z.string().optional(),
   plan: IdeaPlanSchema,
   status: z.string(),
@@ -178,6 +192,8 @@ export const IdeaSchema = z.object({
 export type Idea = z.infer<typeof IdeaSchema>;
 
 export const IdeasRequestSchema = z.object({
+  mode: z.string().optional(),
+  expected: z.string().optional(),
   source: z.string().optional(),
   before: z.number().optional(),
   type: z.string(),
@@ -191,7 +207,43 @@ export const IdeasRequestSchema = z.object({
 });
 export type IdeasRequest = z.infer<typeof IdeasRequestSchema>;
 
+export const ProviderUsageSchema = z.object({
+  provider: z.string(),
+  running: z.number(),
+  limit: z.number(),
+  reserved: z.number(),
+  dailyLimit: z.number(),
+  succeeded: z.number(),
+  failed: z.number(),
+  recoveries: z.number(),
+  retryAt: z.string().optional(),
+  failureCode: z.string().optional(),
+});
+export type ProviderUsage = z.infer<typeof ProviderUsageSchema>;
+
+export const WorkflowSummarySchema = z.object({
+  name: z.string(),
+  status: z.string(),
+  runId: z.string().optional(),
+  detail: z.string().optional(),
+});
+export type WorkflowSummary = z.infer<typeof WorkflowSummarySchema>;
+
+export const SchedulerSnapshotSchema = z.object({
+  mode: z.string(),
+  running: z.number(),
+  limit: z.number(),
+  waiting: z.number(),
+  day: z.string(),
+  estimatedMicros: z.number(),
+  providers: z.array(ProviderUsageSchema).optional(),
+  workflows: z.array(WorkflowSummarySchema).optional(),
+  warning: z.string().optional(),
+});
+export type SchedulerSnapshot = z.infer<typeof SchedulerSnapshotSchema>;
+
 export const TaskHistoryEntrySchema = z.object({
+  failureCode: z.string().optional(),
   seq: z.number(),
   id: z.string(),
   source: z.string(),
@@ -205,6 +257,11 @@ export const TaskHistoryEntrySchema = z.object({
 export type TaskHistoryEntry = z.infer<typeof TaskHistoryEntrySchema>;
 
 export const TaskSummarySchema = z.object({
+  failureCode: z.string().optional(),
+  runNow: z.boolean().optional(),
+  retrySafe: z.boolean().optional(),
+  revision: z.string().optional(),
+  manual: z.boolean().optional(),
   activity: TaskActivitySchema.nullable().optional(),
   id: z.string(),
   source: z.string(),
@@ -221,6 +278,8 @@ export const TaskSummarySchema = z.object({
 export type TaskSummary = z.infer<typeof TaskSummarySchema>;
 
 export const IdeasResponsePayloadSchema = z.object({
+  scheduler: SchedulerSnapshotSchema.nullable().optional(),
+  checks: z.array(z.string()).optional(),
   history: z.array(TaskHistoryEntrySchema).optional(),
   tasks: z.array(TaskSummarySchema).optional(),
   requestId: z.string(),
