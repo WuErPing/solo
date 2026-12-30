@@ -1,6 +1,7 @@
 import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useState } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
+import { useNowMs } from "@/hooks/use-now";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -28,6 +29,7 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
     serverId,
   });
 
+  const now = useNowMs(30_000, snapshots.length > 0);
   const [isManualRefresh, setIsManualRefresh] = useState(false);
 
   const handleRefresh = useCallback(() => {
@@ -107,7 +109,7 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
           }
         >
           {snapshots.map((snapshot) => (
-            <UsageProviderCard key={snapshot.provider} snapshot={snapshot} />
+            <UsageProviderCard key={snapshot.provider} snapshot={snapshot} now={now} />
           ))}
           {Object.entries(errors)
             .filter(([provider]) => !snapshots.some((s) => s.provider === provider))

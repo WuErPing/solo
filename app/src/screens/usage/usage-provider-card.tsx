@@ -4,6 +4,8 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AlertTriangle, Gauge, Server } from "lucide-react-native";
 import type { UsageQuota, UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { formatTimeAgo } from "@/utils/time";
+import { QuotaProgress, usagePercentages } from "./quota-progress";
+import { KimiQuotas } from "./kimi-quotas";
 
 function capitalize(value: string): string {
   if (value.length === 0) {
@@ -27,20 +29,7 @@ function formatUpdatedAt(fetchedAt: string): string {
   return formatTimeAgo(date);
 }
 
-function computeWindowElapsedPct(quota: UsageQuota): number | null {
-  if (!quota.windowStart || !quota.resetAt) {
-    return null;
-  }
-  const start = new Date(quota.windowStart).getTime();
-  const end = new Date(quota.resetAt).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) {
-    return null;
-  }
-  const pct = ((Date.now() - start) / (end - start)) * 100;
-  return Math.min(100, Math.max(0, pct));
-}
-
-function QuotaRow({ quota }: { quota: UsageQuota }) {
+function QuotaRow({ quota, now }: { quota: UsageQuota; now: number }) {
   const { theme } = useUnistyles();
 
   const barColor = useMemo(() => {
@@ -57,65 +46,32 @@ function QuotaRow({ quota }: { quota: UsageQuota }) {
     return theme.colors.palette.green[400];
   }, [quota.usedPct, theme]);
 
-  const pct = quota.usedPct === null ? null : Math.min(100, Math.max(0, quota.usedPct));
-  const elapsedPct = computeWindowElapsedPct(quota);
-  const markerColor = useMemo(() => {
-    if (elapsedPct === null || quota.usedPct === null) {
-      return theme.colors.foregroundMuted;
-    }
-    const drift = Math.abs(quota.usedPct - elapsedPct);
-    if (drift > 25) {
-      return theme.colors.palette.red[500];
-    }
-    if (drift > 10) {
-      return theme.colors.palette.amber[500];
-    }
-    return theme.colors.palette.green[400];
-  }, [elapsedPct, quota.usedPct, theme]);
-  const usageText =
-    quota.used === null && quota.limit === null && pct !== null
-      ? `${formatQuotaValue(pct)}% used · ${formatQuotaValue(100 - pct)}% left`
-      : `${formatQuotaValue(quota.used)}/${formatQuotaValue(quota.limit)}${quota.unit ? ` ${quota.unit}` : ""}`;
-  const resetParts: string[] = [];
-  if (elapsedPct !== null) {
-    resetParts.push(`${Math.round(elapsedPct)}% elapsed`);
-  }
-  if (quota.resetIn) {
-    resetParts.push(`Resets in ${quota.resetIn}`);
-  }
+  const percentages = quota.usedPct === null ? null : usagePercentages(quota.usedPct);
+  const hasAmounts = quota.used !== null || quota.limit !== null;
+  const unit = quota.unit ? ` ${quota.unit}` : "";
+  const value = quota.used !== null && quota.limit === null
+    ? `${formatQuotaValue(quota.used)}${unit}`
+    : `${formatQuotaValue(quota.used)}/${formatQuotaValue(quota.limit)}${unit}`;
 
   return (
     <View style={styles.quotaRow}>
       <View style={styles.quotaHeader}>
-        <Text style={styles.quotaLabel} numberOfLines={1}>
-          {quota.label}
-        </Text>
-        <Text style={styles.quotaValue}>{usageText}</Text>
+        <Text style={styles.quotaLabel}>{quota.label}</Text>
+        <Text style={styles.quotaValue}>{hasAmounts ? value : percentages ?? "Unavailable"}</Text>
       </View>
-      <View style={styles.progressTrack}>
-        {pct !== null ? (
-          <View
-            style={[styles.progressFill, { width: `${pct}%`, backgroundColor: barColor }]}
-          />
-        ) : null}
-        {elapsedPct !== null ? (
-          <View
-            style={[styles.windowMarker, { left: `${elapsedPct}%`, backgroundColor: markerColor }]}
-          />
-        ) : null}
-      </View>
-      {resetParts.length > 0 ? (
-        <Text style={styles.resetText}>{resetParts.join(" · ")}</Text>
-      ) : null}
+      {hasAmounts && percentages ? <Text style={styles.quotaValue}>{percentages}</Text> : null}
+      <QuotaProgress quota={quota} now={now} color={barColor} />
     </View>
   );
 }
 
 export function UsageProviderCard({
   snapshot,
+  now,
   hostLabel,
 }: {
   snapshot: UsageQuotaSnapshot;
+  now: number;
   hostLabel?: string;
 }) {
   const { theme } = useUnistyles();
@@ -150,9 +106,11 @@ export function UsageProviderCard({
       ) : null}
 
       <View style={styles.quotas}>
-        {snapshot.quotas.map((quota) => (
-          <QuotaRow key={quota.name} quota={quota} />
-        ))}
+        {snapshot.provider === "kimi" ? (
+          <KimiQuotas quotas={snapshot.quotas} now={now} />
+        ) : (
+          snapshot.quotas.map((quota) => <QuotaRow key={quota.name} quota={quota} now={now} />)
+        )}
       </View>
 
       <Text style={styles.footerText}>Updated {formatUpdatedAt(snapshot.fetchedAt)}</Text>
@@ -262,38 +220,17 @@ const styles = StyleSheet.create((theme) => ({
   },
   quotaHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
   quotaLabel: {
-    flex: 1,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foreground,
   },
   quotaValue: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-  },
-  progressTrack: {
-    position: "relative",
-    height: 6,
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.surface2,
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: 6,
-    borderRadius: theme.borderRadius.full,
-  },
-  windowMarker: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    width: 2,
-  },
-  resetText: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
   },

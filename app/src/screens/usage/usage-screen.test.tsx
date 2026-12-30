@@ -18,8 +18,8 @@ const { usageResult } = vi.hoisted(() => ({
 vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
-  View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("div", nativeDomProps(props), children),
+  View: ({ children, testID, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("div", { ...nativeDomProps(props), "data-testid": testID }, children),
   Text: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("span", nativeDomProps(props), children),
   Pressable: ({ children, onPress, ...props }: React.PropsWithChildren<{ onPress?: () => void } & Record<string, unknown>>) =>
@@ -217,6 +217,155 @@ describe("UsageScreen", () => {
     expect(container?.textContent).not.toContain("—/—");
   });
 
+  function kimiWindow(name: string, label: string, usedPct: number | null, resetAt: string | null = null) {
+    return { name, label, usedPct, resetAt, used: null, limit: null, windowStart: null };
+  }
+
+  async function renderKimi(quotas: UsageQuotaSnapshot["quotas"]) {
+    usageResult.current = makeUsageResult({
+      snapshots: [makeUsageQuotaSnapshot({ provider: "kimi", plan: null, quotas })],
+    });
+    await act(async () => {
+      root?.render(<UsageScreen serverId="server-1" />);
+    });
+  }
+
+  function markers() {
+    return Array.from(container!.querySelectorAll<HTMLElement>('[data-testid="usage-window-marker"]'));
+  }
+
+  it("restores the rolling and shared monthly markers and advances them without a refetch", async () => {
+    vi.useFakeTimers();
+    try {
+      // A March 31 renewal needs a February 28 start, not March 3.
+      vi.setSystemTime(new Date("2027-03-15T12:00:00Z"));
+      const monthly = "2027-03-31T00:00:00Z";
+      await renderKimi([
+        kimiWindow("5h_limit", "5h Rolling", 40, "2027-03-15T15:00:00Z"),
+        kimiWindow("limit_month_total", "Monthly Total", 90, monthly),
+        kimiWindow("limit_month_code", "Monthly Code", 90, monthly),
+      ]);
+      expect(markers().map(node => node.style.left)).toEqual(["40%", "50%"]);
+      expect(container?.textContent).toContain("40% elapsed");
+      expect(container?.textContent).toContain("≈50% elapsed");
+      act(() => vi.advanceTimersByTime(3 * 60_000));
+      expect(container?.textContent).toContain("41% elapsed");
+      expect(markers()[0]?.style.left).toBe("41%");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prefers host windows and keeps the marker red even when the fill ends at the same position", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-10T00:00:00Z"));
+      const row = {
+        ...kimiWindow("limit_month_total", "Plan", 25, "2026-12-13T00:00:00Z"),
+        windowStart: "2026-12-09T00:00:00Z",
+      };
+      usageResult.current = makeUsageResult({
+        snapshots: ["kimi", "codex", "xiaomimimo"].map(provider =>
+          makeUsageQuotaSnapshot({provider, quotas: [row]})),
+      });
+      await act(async () => root?.render(<UsageScreen serverId="server-1" />));
+      expect(markers()).toHaveLength(3);
+      for (const marker of markers()) {
+        expect(marker.style.left).toBe("25%");
+        expect(marker.style.backgroundColor).toBe("rgb(239, 68, 68)");
+      }
+      expect(container?.textContent).not.toContain("≈");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows credit percentages but never invents a window for a balance or an invalid reset", async () => {
+    usageResult.current = makeUsageResult({
+      snapshots: [
+        makeUsageQuotaSnapshot({provider:"qoder", quotas:[{
+          ...kimiWindow("plan_credits", "Plan", 0.25), used:5, limit:2000, unit:"credits",
+        }]}),
+        makeUsageQuotaSnapshot({provider:"kimi", quotas:[
+          kimiWindow("limit_month_code", "Monthly", 25, "invalid"),
+          {...kimiWindow("parallel", "Parallel", null), limit:3},
+        ]}),
+        makeUsageQuotaSnapshot({provider:"deepseek", quotas:[
+          {...kimiWindow("balance", "Balance", null), used:18, unit:"CNY"},
+        ]}),
+      ],
+    });
+    await act(async () => root?.render(<UsageScreen serverId="server-1" />));
+    expect(container?.textContent).toContain("5/2000 credits");
+    expect(container?.textContent).toContain("0.25% used · 99.75% left");
+    expect(container?.textContent).not.toContain("elapsed");
+    expect(markers()).toHaveLength(0);
+  });
+
+  it("shows Kimi's precise rolling and shared percentages with a live reset clock", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date(2026, 11, 29, 17, 42);
+      vi.setSystemTime(now);
+      const reset = new Date(2027, 0, 19, 14, 15).toISOString();
+      const burst = new Date(now.getTime() + 33 * 60_000).toISOString();
+      await renderKimi([
+        { ...kimiWindow("5h_limit", "5h Rolling", 12.87, burst), resetIn: "stale" },
+        kimiWindow("limit_month_total", "Monthly Total", 34.29, reset),
+        kimiWindow("limit_month_code", "Monthly Code", 34.29, reset),
+      ]);
+      const text = container?.textContent ?? "";
+      expect(text).toContain("12.87% used · 87.13% left");
+      expect(text).toContain("Monthly Total & Code");
+      expect(text.match(/34.29% used/g)).toHaveLength(1);
+      expect(text).toContain("65.71% left");
+      expect(text).toContain("18:15");
+      expect(text).toContain("14:15");
+      expect(text).toContain("in 33m");
+      expect(text).not.toContain("stale");
+      expect(text).not.toContain("Weekly");
+      act(() => vi.advanceTimersByTime(60_000));
+      expect(container?.textContent).toContain("in 32m");
+      act(() => vi.advanceTimersByTime(32 * 60_000));
+      expect(container?.textContent).toContain("Refresh to update");
+      expect(container?.textContent).not.toContain("in 0m");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps different Kimi code windows, warns at both thresholds and isolates paid credit", async () => {
+    const reset = new Date(Date.now() + 86_400_000).toISOString();
+    await renderKimi([
+      kimiWindow("5h_limit", "5h Rolling", 79.99, reset),
+      kimiWindow("limit_month_total", "Monthly Total", 80, reset),
+      kimiWindow("limit_month_code", "Monthly Code", 95, reset),
+      { ...kimiWindow("extra_usage_balance", "Extra Usage balance", null), used: 9.9, unit: "CNY" },
+    ]);
+    const text = container?.textContent ?? "";
+    expect(text).toContain("Monthly Code");
+    expect(text.match(/Low quota/g)).toHaveLength(1);
+    expect(text.match(/Critical/g)).toHaveLength(1);
+    expect(text).toContain("Extra Usage balance");
+    expect(text).toContain("9.90 CNY");
+    expect(text).not.toContain("/—");
+    expect(text).not.toContain("9.9%");
+  });
+
+  it("does not collapse different reset dates or imply missing Kimi values are available", async () => {
+    const later = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    await renderKimi([
+      kimiWindow("5h_limit", "5h Rolling", null),
+      kimiWindow("limit_month_total", "Monthly Total", 0, later(10)),
+      kimiWindow("limit_month_code", "Monthly Code", 0, later(12)),
+    ]);
+    const text = container?.textContent ?? "";
+    expect(text).toContain("Unavailable");
+    expect(text).toContain("Monthly Code");
+    expect(text.match(/100% left/g)).toHaveLength(2);
+    expect(text).not.toContain("—/—");
+  });
+
   it("shows the elapsed window percentage when the quota has a reset window", async () => {
     const now = Date.now();
     usageResult.current = makeUsageResult({
@@ -231,8 +380,8 @@ describe("UsageScreen", () => {
               usedPct: 62,
               unit: "requests",
               windowStart: new Date(now - 3 * 60 * 60 * 1000).toISOString(),
-              resetAt: new Date(now + 3 * 60 * 60 * 1000).toISOString(),
-              resetIn: "2h 59m",
+              resetAt: new Date(now + 179 * 60_000).toISOString(),
+              resetIn: "stale",
             },
           ],
         }),
@@ -244,6 +393,30 @@ describe("UsageScreen", () => {
     });
 
     expect(container?.textContent).toContain("50% elapsed · Resets in 2h 59m");
+  });
+
+  it("keeps both ends of the time marker visible and expires stale countdowns", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = "2026-12-30T04:00:00Z";
+      vi.setSystemTime(new Date(start));
+      usageResult.current = makeUsageResult({
+        snapshots: [makeUsageQuotaSnapshot({ provider: "codex", quotas: [{
+          ...kimiWindow("codex_primary", "5h", 100, "2026-12-30T09:00:00Z"),
+          windowStart: start, resetIn: "old snapshot",
+        }] })],
+      });
+      await act(async () => root?.render(<UsageScreen serverId="server-1" />));
+      expect(markers()[0]?.style.left).toBe("0%");
+      expect(container?.textContent).toContain("0% elapsed · Resets in 5h 0m");
+      vi.setSystemTime(new Date("2026-12-30T08:59:30Z"));
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(markers()[0]?.style.left).toBe("100%");
+      expect(container?.textContent).toContain("100% elapsed · Reset time passed");
+      expect(container?.textContent).not.toContain("old snapshot");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the first read failure actionable without suggesting provider setup", async () => {

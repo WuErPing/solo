@@ -3,6 +3,7 @@ import { useCallback, useEffect } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { useNowMs } from "@/hooks/use-now";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { Gauge, LayoutDashboard, RefreshCw } from "lucide-react-native";
 import { BackHeader } from "@/components/headers/back-header";
@@ -37,6 +38,7 @@ export function UsageDashboardScreen() {
 
   const recovering = configuredHosts.some((host) => !host.isConnected && host.availability !== "offline");
   const hasSnapshots = groups.some((group) => group.snapshots.length > 0);
+  const now = useNowMs(30_000, isFocused && hasSnapshots);
   const hasProviderErrors = groups.some((group) => Object.keys(group.errors).length > 0);
 
   return (
@@ -118,6 +120,7 @@ export function UsageDashboardScreen() {
                 <UsageProviderCard
                   key={`${group.serverId}:${snapshot.provider}`}
                   snapshot={snapshot}
+                  now={now}
                   hostLabel={group.serverLabel}
                 />
               ));
