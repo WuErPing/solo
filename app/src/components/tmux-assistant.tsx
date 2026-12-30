@@ -120,14 +120,40 @@ export function Options(props: ModelOptions) {
 
 type PreviewProps = { job: NonNullable<TmuxAssistant["job"]>; source: TmuxAssistant["source"] };
 
-function PlanPreview({ job, source }: PreviewProps) {
+function singleDeliveryHere({ job, source }: TmuxAssistant) {
+  const dest = job?.destination;
+  return job?.index === 0 && dest?.paneId === source.paneId &&
+    dest.panePid === source.panePid && dest.sessionName === source.sessionName;
+}
+
+function isMessagePreview(ai: TmuxAssistant) {
+  const actions = ai.job?.actions;
+  return ai.review && singleDeliveryHere(ai) && actions?.length === 1 &&
+    actions[0].kind === "send_text" && !actions[0].includeOutput;
+}
+
+function submitLabel(ai: TmuxAssistant, zh: boolean) {
+  if (isMessagePreview(ai)) return zh ? "发送并回车" : "Send & Enter";
+  if (ai.status === "confirm") return zh ? "再次确认" : "Confirm again";
+  return zh ? "确认" : "Confirm";
+}
+
+function previewDetail(job: PreviewProps["job"], zh: boolean) {
+  if (job.status === "review" && job.actions?.[job.index]?.kind === "send_text" &&
+    job.detail === "Submit this prompt to the foreground agent.") return "";
+  if (zh && job.status === "confirm" &&
+    job.detail === "This message may ask the agent to change data. Check the message and recipient before sending.") {
+    return "这条消息可能让助手更改数据，请核对内容和接收方。";
+  }
+  return job.detail;
+}
+
+function PlanPreview({ job, source, zh }: PreviewProps & { zh: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  const [zh] = useState(() => Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh"));
+  const detail = previewDetail(job, zh);
   const disclosure = zh ? (expanded ? "收起详情" : "查看详情") : (expanded ? "Hide details" : "Show details");
   const destination = previewTarget(job, source, zh);
   const canExpand = !!job.destination || !!job.actions?.length;
-  const redundant = job.status === "review" && job.actions?.[job.index]?.kind === "send_text" &&
-    job.detail === "Submit this prompt to the foreground agent.";
   return <>
     {(canExpand || !!job.model) && <View style={styles.header}>
       <Text style={[styles.hint, styles.grow]}>{job.model}</Text>
@@ -140,7 +166,7 @@ function PlanPreview({ job, source }: PreviewProps) {
       <Text style={styles.title}>{destination.label}</Text>
       {expanded && <Text selectable style={styles.hint}>{destination.details}</Text>}
     </View>}
-    {!redundant && <Text selectable style={[styles.body, ["failed", "unknown", "confirm"].includes(job.status) && styles.alert]}>{job.detail}</Text>}
+    {!!detail && <Text selectable style={[styles.body, ["failed", "unknown", "confirm"].includes(job.status) && styles.alert]}>{detail}</Text>}
     {job.actions?.map((action, index) => {
       const { label, details } = previewTarget(job, source, zh, index);
       return <View key={index} style={[styles.action, index === job.index && styles.currentAction]}>
@@ -153,7 +179,9 @@ function PlanPreview({ job, source }: PreviewProps) {
   </>;
 }
 
-function Step({ ai }: { ai: TmuxAssistant }) {
+type PanelProps = { ai: TmuxAssistant; zh: boolean };
+
+function Step({ ai, zh }: PanelProps) {
   const { job, status, review, busy } = ai;
   const [edit, setEdit] = useState<string | null>(null);
   if (!job) return null;
@@ -161,19 +189,21 @@ function Step({ ai }: { ai: TmuxAssistant }) {
 
   const editable = review && ["run_command", "send_text"].includes(action?.kind ?? "");
   return (
-    <View style={styles.stack}>
-      <PlanPreview job={job} source={ai.source} />
+    <>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.stack} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+        <PlanPreview job={job} source={ai.source} zh={zh} />
+      </ScrollView>
       {editable && edit !== null && <TextInput accessibilityLabel="Edit proposed input" value={edit} onChangeText={setEdit}
         style={styles.edit} autoCapitalize="none" autoCorrect={false} />}
       <View style={styles.row}>
         {ai.openPane && <Choice label="Open pane" run={ai.openPane} disabled={!ai.enabled} />}
-        {review && edit === null && <Choice label={status === "confirm" ? "Confirm again" : "Confirm"} selected
+        {review && edit === null && <Choice label={submitLabel(ai, zh)} selected
           danger={status === "confirm"} run={() => void ai.confirm()} disabled={busy || !ai.enabled} />}
-        {editable && (edit === null ? <Choice label="Edit" run={() => setEdit(action?.value ?? "")} /> :
-          <Choice label="Review edit" disabled={busy || !edit.trim()} run={() => void ai.edit(edit)} />)}
-        {ai.active && <Choice label={review ? "Cancel" : "Take over"} run={() => void ai.cancel()} disabled={ai.pending} />}
+        {editable && (edit === null ? <Choice label={zh ? "编辑" : "Edit"} run={() => setEdit(action?.value ?? "")} /> :
+          <Choice label={zh ? "预览修改" : "Review edit"} disabled={busy || !edit.trim()} run={() => void ai.edit(edit)} />)}
+        {ai.active && <Choice label={review ? (zh ? "取消" : "Cancel") : "Take over"} run={() => void ai.cancel()} disabled={ai.pending} />}
       </View>
-    </View>
+    </>
   );
 }
 
@@ -189,7 +219,7 @@ function LocalUnavailable({ ai }: { ai: TmuxAssistant }) {
   </View>;
 }
 
-function PanelBody({ ai }: { ai: TmuxAssistant }) {
+function PanelOptions({ ai }: { ai: TmuxAssistant }) {
   const { job, data, panel } = ai;
   const picker = { serverId: ai.serverId, models: data ? data.models ?? [] : undefined, refresh: ai.retry, inline: true };
   if (panel === "none" && ai.status === "model_unavailable") return <LocalUnavailable ai={ai} />;
@@ -206,8 +236,7 @@ function PanelBody({ ai }: { ai: TmuxAssistant }) {
     </View>;
   }
   if (panel === "options") return <Options {...picker} />;
-  if (panel === "history") return <AssistantHistory ai={ai} />;
-  return <Step ai={ai} key={String(job?.id) + "-" + job?.revision} />;
+  return panel === "history" ? <AssistantHistory ai={ai} /> : null;
 }
 
 function AssistantHistory({ ai }: { ai: TmuxAssistant }) {
@@ -219,16 +248,17 @@ function AssistantHistory({ ai }: { ai: TmuxAssistant }) {
   </View>;
 }
 
-function PanelHeader({ ai }: { ai: TmuxAssistant }) {
+function PanelHeader({ ai, zh }: PanelProps) {
   const { panel, setPanel } = ai;
   const setup = panel === "none" && ai.needsModel;
-  const status = ai.status === "model_unavailable" ? "Offline" : ai.status;
+  const status = isMessagePreview(ai) ? (zh ? "发送预览" : "Message preview") :
+    ai.status === "model_unavailable" ? "Offline" : ai.status;
   const title = panel === "none" ? (setup ? "Choose model" : status || "Assistant") :
     { options: "Settings", history: "History", selected: "Model saved" }[panel];
   return <View style={styles.header}>
     <Text numberOfLines={1} style={[styles.title, styles.grow]} accessibilityLiveRegion="polite">✦ {title}</Text>
-    {!setup && panel !== "history" && <Choice label="History" run={() => setPanel("history")} />}
-    {panel !== "options" && <Choice label="Settings" run={() => setPanel("options")} />}
+    {!setup && panel !== "history" && <Choice label={zh ? "历史" : "History"} run={() => setPanel("history")} />}
+    {panel !== "options" && <Choice label={zh ? "设置" : "Settings"} run={() => setPanel("options")} />}
     {(panel !== "none" || !ai.active) && <Choice label="Close" run={() => {
       if (panel === "none") ai.dismiss(ai.job?.id ?? "");
       setPanel("none");
@@ -237,22 +267,27 @@ function PanelHeader({ ai }: { ai: TmuxAssistant }) {
 }
 
 export function AssistantPanel({ ai }: { ai: TmuxAssistant }) {
+  const [zh] = useState(() => Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh"));
   if (ai.hidden) return null;
   const { panel } = ai;
-  if (panel === "none" && !ai.visible && !ai.error) {
+  // The delivery toast and history suffice for a single write to this pane.
+  const deliveredHere = !ai.needsModel && ai.status === "delivered" && singleDeliveryHere(ai);
+  if (panel === "none" && (!ai.visible || deliveredHere) && !ai.error) {
     if (!ai.suggestion) return null;
     return <View style={styles.row}><Choice label={"✦ " + ai.suggestion} disabled={ai.busy || !ai.enabled}
       run={() => void ai.start(ai.suggestion)} /></View>;
   }
   return (
     <View style={styles.panel} testID="tmux-ai-panel">
-      <PanelHeader ai={ai} />
-      <ScrollView key={panel} style={styles.scroll} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-        {ai.error && <View style={styles.stack}>
-          <Text style={styles.alert}>{ai.error}</Text><Choice label="Check status" run={() => void ai.retry()} />
-        </View>}
-        <PanelBody ai={ai} />
-      </ScrollView>
+      <PanelHeader ai={ai} zh={zh} />
+      {ai.error && <View style={styles.stack}>
+        <Text style={styles.alert}>{ai.error}</Text><Choice label="Check status" run={() => void ai.retry()} />
+      </View>}
+      {panel === "none" && !ai.needsModel && ai.status !== "model_unavailable" ?
+        <Step ai={ai} zh={zh} key={String(ai.job?.id) + "-" + ai.job?.revision} /> :
+        <ScrollView key={panel} style={styles.scroll} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          <PanelOptions ai={ai} />
+        </ScrollView>}
     </View>
   );
 }

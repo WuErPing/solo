@@ -266,3 +266,96 @@ func TestOnlyOneWriterPerDestination(t *testing.T) {
 		t.Fatal("interrupted a different job on the destination")
 	}
 }
+
+func TestPromptApprovalSubmitsOnce(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plan := `{"actions":[{"kind":"send_text","value":"检查部署配置","pane":"%1"},{"kind":"send_key","value":"Enter"}]}`
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, plan)
+	}))
+	defer api.Close()
+	term := &fakeTerminal{frame: Frame{Program: "node", Agent: "codex", Identity: "one", Screen: "Idle"}}
+	s, err := New(t.Context(), &memory{}, term, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetProviders([]config.LLMProviderConfig{{ID: "test", BaseURL: api.URL, APIKey: "test", Models: []config.LLMModelConfig{{ID: "test"}}}}, nil)
+	model := s.Handle(Request{Op: "models"}).Models[0]
+	req := Request{Op: "start", Mode: "auto", Message: "检查环境", Model: model.ID, Target: source, MaxSteps: 1}
+	if r := s.Handle(req); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	j := waitState(t, s, "confirm")
+	if len(term.sent) != 0 || len(j.Actions) != 1 || j.Actions[0].Kind != "send_text" || !strings.Contains(j.Detail, "may") {
+		t.Fatal("expected one explicit warned review", j)
+	}
+	review(t, s, j, "confirm", "")
+	waitState(t, s, "delivered")
+	if r := s.Handle(Request{Op: "confirm", Target: source, RunID: j.ID, Revision: j.Revision}); r.Error == "" {
+		t.Fatal("replayed an old approval")
+	}
+	if len(term.sent) != 1 || term.sent[0] != "检查部署配置" {
+		t.Fatal(term.sent)
+	}
+}
+
+func TestEditAgentMessageReassessesWarning(t *testing.T) {
+	term := &fakeTerminal{frame: Frame{Program: "codex", Agent: "codex", Identity: "one", Screen: "Idle"}}
+	s, err := New(t.Context(), &memory{}, term, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.Handle(Request{Op: "start", Mode: "assist", Target: source, Message: "continue"})
+	j := waitState(t, s, "review")
+	edited := review(t, s, j, "edit", "请确认部署范围")
+	if edited.Status != "confirm" || len(term.sent) > 0 {
+		t.Fatal("warn before sending the edited prompt", edited)
+	}
+	revised := review(t, s, edited, "edit", "summarize the platform changes")
+	if revised.Status != "review" || len(term.sent) > 0 {
+		t.Fatal("unexpected warning", revised)
+	}
+	review(t, s, revised, "confirm", "")
+	waitState(t, s, "delivered")
+	if len(term.sent) != 1 || term.sent[0] != "summarize the platform changes" {
+		t.Fatal(term.sent)
+	}
+}
+
+func TestFoldSubmitKeysOnlyForTheSameMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first Action
+		next  Action
+		want  int
+	}{
+		{"current", Action{Kind: "send_text", Pane: "%1"}, Action{Kind: "send_key", Value: "Enter"}, 1},
+		{"explicit", Action{Kind: "send_text"}, Action{Kind: "send_key", Pane: "%1", Value: "Enter"}, 1},
+		{"other", Action{Kind: "send_text", Pane: "%2"}, Action{Kind: "send_key", Pane: "%2", Value: "Enter"}, 1},
+		{"different pane", Action{Kind: "send_text", Pane: "%2"}, Action{Kind: "send_key", Value: "Enter"}, 2},
+		{"permission", Action{Kind: "select_option"}, Action{Kind: "send_key", Value: "Enter"}, 2},
+		{"other key", Action{Kind: "send_text"}, Action{Kind: "send_key", Value: "Tab"}, 2},
+		{"invalid field", Action{Kind: "send_text"}, Action{Kind: "send_key", Value: "Enter", OnFailure: true}, 2},
+	} {
+		got := foldSubmitKeys([]Action{tc.first, tc.next}, source.PaneID)
+		if len(got) != tc.want || got[0] != tc.first || tc.want == 2 && got[1] != tc.next {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestPromptStampAcrossContextSizes(t *testing.T) {
+	// A short capture can start on blank lines or an indented terminal banner.
+	short := Frame{Identity: "server/window/1", Program: "codex", Agent: "codex",
+		Screen: "\n\n  Codex\n" + strings.Repeat("line\n", 8) + "› ready"}
+	long := short
+	long.Screen = "earlier output\n" + short.Screen
+	if stamp(short) != stamp(long) {
+		t.Fatal("identical prompt should survive a longer verification capture")
+	}
+	long.Screen = strings.Replace(long.Screen, "Codex", "Changed", 1)
+	if stamp(short) == stamp(long) {
+		t.Fatal("changed prompt must invalidate approval")
+	}
+}

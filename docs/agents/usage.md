@@ -156,11 +156,13 @@ To set a host default for the terminal assistant, add the following block under 
 
 Use a literal loopback IP for the local HTTP endpoint. The backup uses the host’s Pi login. If the local request fails to connect or complete, **Use … once** lets you send the current draft and pane context to the backup for one request. The next request uses the local model again. To omit the backup, leave out both `piBackup` fields.
 
-For example, ask “运行测试，如果失败，把错误发给 Codex 帮我修复”. Review the proposed command and its destination. Commands run in a separate `sh` process in the current directory, so directory and environment changes do not persist in the interactive shell. If the command fails, review the filtered output and target agent before sending. **Edit** creates a new preview. Permission choices, unrecognized shell commands, output forwarding and other high-risk actions require a second confirmation. Approvals expire after five minutes.
+For a single message to the current agent, check the recipient and text, then tap **Send & Enter** once. Any risk warning appears on that same preview. **Edit** creates a new preview. Once tmux accepts the message, the preview closes automatically. A short notification confirms delivery and **History** keeps the event.
+
+For example, ask “运行测试，如果失败，把错误发给 Codex 帮我修复”. Review the proposed command and its destination. Commands run in a separate `sh` process in the current directory, so directory and environment changes do not persist in the interactive shell. If the command fails, review the filtered output and target agent before sending. Permission choices, unrecognized shell commands, output forwarding and other high-risk steps in a workflow require a second confirmation. Approvals expire after five minutes.
 
 The preview names the verified recipient of the current step and shows the exact message or command separately. Use **Show details** to check the tmux session, pane ID and process ID before confirming. Opening details never sends input. Later steps show the known destination until Solo verifies the foreground program.
 
-**Take over** stops the remaining automation. It does not interrupt a command already running. Use the terminal controls to interrupt the process if needed. **Delivered** confirms that tmux accepted the input. **Succeeded** confirms an observed exit code of zero or a matched output condition. If the result is unknown, inspect the pane before retrying. Reopen the same pane to recover a pending review or result. Under **History**, use **Clear history** once the job has stopped.
+**Take over** stops the remaining automation. It does not interrupt a command already running. Use the terminal controls to interrupt the process if needed. **Delivered** confirms that tmux accepted the input. **Succeeded** confirms an observed exit code of zero or a matched output condition. If the result is unknown, inspect the pane before retrying. Reopen the same pane to resume a pending review or inspect a result that needs attention. Under **History**, use **Clear history** once the job has stopped.
 
 ## Automation
 

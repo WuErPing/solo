@@ -10,7 +10,11 @@ import (
 )
 
 func stamp(f Frame) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(f.Identity+"\n"+f.Program+"\n"+f.Agent+"\n"+tail(f.Screen, 12))))
+	// Compare the same raw lines at planning and approval, even when the
+	// shorter capture starts with blank lines or an indented prompt.
+	lines := strings.Split(f.Screen, "\n")
+	prompt := strings.Join(lines[max(0, len(lines)-12):], "\n")
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(f.Identity+"\n"+f.Program+"\n"+f.Agent+"\n"+prompt)))
 }
 func eligible(f Frame, a Action) bool {
 	if f.protected() || f.Identity == "" {
@@ -78,7 +82,19 @@ func (s *Service) prepare(ctx context.Context, r record, auto bool) {
 		}
 		return
 	}
-	s.update(ctx, &r, "review", detail)
+	status, detail := r.reviewPrompt(detail)
+	s.update(ctx, &r, status, detail)
+}
+
+// For a single prompt to the current agent, show the warning up front.
+// Commands, permission decisions and handoffs keep their separate checks.
+func (r *record) reviewPrompt(detail string) (string, string) {
+	a := r.Job.Actions[r.Job.Index]
+	if len(r.Job.Actions) == 1 && a.Kind == "send_text" && r.Job.Destination != nil &&
+		*r.Job.Destination == r.Source && !a.IncludeOutput && risky(a) {
+		return "confirm", "This message may ask the agent to change data. Check the message and recipient before sending."
+	}
+	return "review", detail
 }
 
 func previewDetail(f Frame, a Action) string {

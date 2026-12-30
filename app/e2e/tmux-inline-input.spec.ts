@@ -62,7 +62,7 @@ process.stdin.on("data", (data) => fs.appendFileSync(process.argv[2], data));
   }
 });
 
-test("preview names the recipient and discloses the tmux target without sending", async ({ page }) => {
+test("preview shows the recipient and one tap submits a bracketed prompt with one Enter", async ({ page }) => {
   const dir = await mkdtemp(path.join(tmpdir(), "solo-preview-"));
   const session = "solo-preview-" + Date.now() + "-" + process.pid;
   const file = path.join(dir, "input");
@@ -70,7 +70,7 @@ test("preview names the recipient and discloses the tmux target without sending"
   await writeFile(file, "");
   await writeFile(program, `
 process.stdin.setRawMode(true);
-process.stdout.write("Preview fixture ready");
+process.stdout.write("\\x1b[?2004hPreview fixture ready");
 process.stdin.on("data", data => require("node:fs").appendFileSync(process.argv[2], data));
 `);
   const tm = (...args: string[]) => execFileSync("tmux", args, { timeout: 5000, encoding: "utf8" });
@@ -93,6 +93,11 @@ process.stdin.on("data", data => require("node:fs").appendFileSync(process.argv[
     await panel.getByRole("button", { name: "Cancel" }).click();
     await expect(panel.getByText(/Automation stopped/)).toBeVisible();
     expect(await readFile(file, "utf8")).toBe("");
+    await page.getByRole("button", { name: "AI terminal assistant" }).click();
+    await panel.getByRole("button", { name: "Send & Enter" }).click();
+    await expect.poll(() => readFile(file, "utf8")).toBe("\x1b[200~continue\x1b[201~\r");
+    await expect(panel).toHaveCount(0);
+    expect(await readFile(file, "utf8")).toBe("\x1b[200~continue\x1b[201~\r");
   } finally {
     try { tm("kill-session", "-t", "=" + session); } finally { await rm(dir, { recursive: true, force: true }); }
   }

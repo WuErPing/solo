@@ -130,7 +130,12 @@ func (assistantTerminal) Write(ctx context.Context, f tmuxassist.Frame, a tmuxas
 		return paneCommand(ctx, m, "select-window -t "+parts[1]+" ; select-pane -t "+t.PaneID, guard)
 	case "send_key", "select_option":
 		m.Mode = "key"
-	case "send_text", "run_command":
+	case "send_text":
+		// Agent TUIs can interpret a rapid sequence ending in CR as a
+		// multiline paste. End the paste before issuing the submit key.
+		m.Mode = "paste"
+		m.SendEnter = true
+	case "run_command":
 		m.Mode = "text"
 		m.SendEnter = true
 	default:

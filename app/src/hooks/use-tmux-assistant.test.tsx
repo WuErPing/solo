@@ -66,6 +66,14 @@ describe("tmux assistant", () => {
     expect(show).not.toHaveBeenCalled();
     handler({ payload: { paneIds: ["%4"], assistantStatus: "review", detail: "private" } });
     expect(show).toHaveBeenCalledWith("Work · tmux %4 · Ready for review");
+    const chinese = new Intl.DateTimeFormat("zh-CN");
+    const locale = vi.spyOn(Intl, "DateTimeFormat").mockReturnValue(chinese);
+    try {
+      handler({ payload: { paneIds: ["%4"], assistantStatus: "delivered", detail: "private" } });
+      expect(show).toHaveBeenLastCalledWith("已送达终端 · Work · 窗格 4");
+    } finally {
+      locale.mockRestore();
+    }
     unmount();
     expect(dispose).toHaveBeenCalledOnce();
   });
@@ -110,6 +118,8 @@ describe("tmux assistant", () => {
       assistant.rpc.mockResolvedValue({ job });
       await act(async () => { render(<Composer />); });
       expect(screen.getByText("1. 发送消息给 Codex（当前会话）")).toBeDefined();
+      expect(screen.getByText(/发送预览/)).toBeDefined();
+      expect(screen.getByText("发送并回车")).toBeDefined();
       expect(screen.getByText("请检查这份改动")).toBeDefined();
       expect(screen.queryByText(/%0|1234|send text/i)).toBeNull();
       fireEvent.click(screen.getByText("查看详情"));
@@ -121,6 +131,35 @@ describe("tmux assistant", () => {
     } finally {
       locale.mockRestore();
     }
+  });
+
+  it("shows a single warned send for a current-agent message and submits only the reviewed revision", async () => {
+    const job = { id: "prompt", revision: 2, status: "confirm", index: 0, program: "codex",
+      destination: { paneId: "%0", panePid: 1234, sessionName: "dev" },
+      detail: "This message may ask the agent to change data. Check the message and recipient before sending.",
+      actions: [{ kind: "send_text", value: "检查部署配置" }] };
+    assistant.rpc.mockResolvedValueOnce({ job }).mockResolvedValueOnce({ job: {
+      ...job, revision: 3, status: "delivered", detail: "Input delivered", actions: undefined,
+    } });
+    await act(async () => { render(<Composer />); });
+    expect(screen.getByText(job.detail)).toBeDefined();
+    expect(screen.queryByText("Confirm again")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByText("Send & Enter")); });
+    expect(screen.queryByTestId("tmux-ai-panel")).toBeNull();
+    expect(assistant.rpc).toHaveBeenCalledTimes(2);
+    expect(assistant.rpc).toHaveBeenLastCalledWith(expect.objectContaining({ op: "confirm", revision: 2, runId: "prompt" }));
+    expect(mockSendKeys).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["delivered", "%1", 0], ["delivered", "%0", 1], ["unknown", "%0", 0], ["failed", "%0", 0],
+  ] as const)("retains the %s result for pane %s at index %i when it needs attention", async (status, paneId, index) => {
+    const job = { id: "result", revision: 5, status, index, detail: "Inspect the destination",
+      destination: { paneId, panePid: 1234, sessionName: "dev" } };
+    assistant.rpc.mockResolvedValue({ job });
+    await act(async () => { render(<Composer />); });
+    expect(screen.getByText(job.detail)).toBeDefined();
+    if (paneId === "%1") expect(screen.getByText("Open pane")).toBeDefined();
   });
 
   it("distinguishes each destination, preserves exact inputs and keeps cross-pane warnings visible", async () => {
@@ -215,11 +254,13 @@ describe("tmux assistant", () => {
     expect(assistant.rpc.mock.calls.map(([req]) => req.op)).toEqual(["status", "status"]);
   });
 
-  it("replaces a removed model explicitly and never redirects to another model or the shell", async () => {
-    const job = { status: "" };
+  it.each([
+    { status: "" },
+    { status: "delivered", id: "previous", index: 0, destination: { paneId: "%0", panePid: 1234, sessionName: "dev" } },
+  ])("prompts to replace a removed model after '$status' without redirecting input", async (job) => {
     assistant.rpc.mockResolvedValueOnce({ job, models: [{ id: "one", label: "original" }] })
       .mockResolvedValue({ job, error: "Model changed. Review assistant settings.", models: [{ id: "two", label: "replacement" }] });
-    await act(async () => { render(<Composer serverId="changed" />); });
+    await act(async () => { render(<Composer serverId={"changed-" + job.status} />); });
     fireEvent.click(screen.getByTestId("tmux-ai"));
     fireEvent.click(screen.getByText("original"));
     fireEvent.click(screen.getByText("Close"));

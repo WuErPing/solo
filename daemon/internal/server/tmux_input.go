@@ -73,7 +73,9 @@ func paneCommand(parent context.Context, m *protocol.TmuxSendInputRequest, comma
 // Use a private, short-lived tmux buffer. -p asks tmux to emit bracketed
 // paste delimiters only when the foreground application requested them.
 func pasteText(ctx context.Context, m *protocol.TmuxSendInputRequest, guard string) error {
-	if m.ExpectedProgram == "" || strings.ContainsAny(m.Keys, "\x00\x1b") || len(m.Keys) > 65536 {
+	// Drafts supply an expected program. The assistant already constructed
+	// a stricter guard that also checks the server and window identities.
+	if guard == "" || strings.ContainsAny(m.Keys, "\x00\x1b") || len(m.Keys) > 65536 {
 		return errors.New("invalid terminal paste")
 	}
 	var id [12]byte

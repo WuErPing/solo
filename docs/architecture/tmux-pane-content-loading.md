@@ -607,6 +607,8 @@ Both terminal views share `useTmuxAssistant`. The `tmuxAssistant` capability gat
 
 The SQLite journal keeps at most 32 pane records with 20 recent event labels each. Active plans include their proposed input and any filtered handoff excerpt. Completion removes the plan and retains the most recent result or answer. Raw screen snapshots and model credentials are excluded. Clearing an inactive history also removes its displayed result. Model-free suggestions use only the already displayed output on the device.
 
+For a single `send_text` to the current agent, the preview includes any risk warning and one explicit approval submits the message. Editing re-evaluates the warning. Before validation, the host folds redundant trailing `Enter` actions for that same pane into the message. Under the same live target guard, tmux pastes the body with bracketed paste when supported, then sends one separate `Enter` so the agent can distinguish submission from pasted text. No retry injects another key.
+
 ## 14. Protocol Message Definitions
 
 ### 11.1 Go (protocol/message_tmux.go; `tmux/pane_changed` in protocol/message_tmux_notify.go)

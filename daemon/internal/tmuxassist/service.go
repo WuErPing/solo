@@ -406,7 +406,8 @@ func (s *Service) approve(req Request, current record) string {
 		if err := validate(current.Job.Actions, 8, current.Targets); err != nil {
 			return err.Error()
 		}
-		s.save(&current, "review", "Edited. Check this input and its destination.")
+		status, detail := current.reviewPrompt("Edited. Check this input and its destination.")
+		s.save(&current, status, detail)
 		return ""
 	}
 	if current.Job.Status == "review" && risky(a) {
@@ -455,6 +456,7 @@ func (s *Service) plan(ctx context.Context, r record, req Request, provider endp
 			}
 		}
 	}
+	actions = foldSubmitKeys(actions, r.Source.PaneID)
 	if err = validate(actions, req.MaxSteps, r.Targets); err != nil {
 		fail(err.Error())
 		return

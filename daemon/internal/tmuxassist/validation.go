@@ -1,10 +1,27 @@
 package tmuxassist
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
 )
+
+// send_text already submits. A model may still spell out the trailing
+// Enter. Never let that second key accept an unrelated follow-up prompt.
+func foldSubmitKeys(actions []Action, source string) []Action {
+	out := actions[:0]
+	for _, a := range actions {
+		if len(out) > 0 && a.Kind == "send_key" && a.Value == "Enter" && !a.OnFailure && !a.IncludeOutput {
+			prev := out[len(out)-1]
+			if prev.Kind == "send_text" && cmp.Or(prev.Pane, source) == cmp.Or(a.Pane, source) {
+				continue
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
 
 // Validate model output and bind a wait to the same pane as its predecessor.
 func validate(actions []Action, maxSteps int, targets map[string]Target) error {

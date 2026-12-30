@@ -114,3 +114,64 @@ func TestTmuxAssistantPrivateServer(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAgentPromptBracketsBodyAndSubmitsExactlyOnce(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("requires tmux")
+	}
+	root, err := os.MkdirTemp("/tmp", "solo-submit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("TMUX", "")
+	file := filepath.Join(root, "input")
+	out, err := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-s", "submit",
+		`stty raw -echo && printf '\033[?2004h' && exec cat >`+file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	defer exec.Command("tmux", "kill-server").Run()
+	for i := 0; i < 100; i++ {
+		if _, err = os.Stat(file); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ctx := t.Context()
+	term := assistantTerminal{}
+	list := term.List(ctx)
+	if len(list) != 1 || list[0].SessionName != "submit" {
+		t.Fatal(list)
+	}
+	frame, err := term.Read(ctx, list[0].Target, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := tmuxassist.Action{Kind: "send_text", Value: "test-message 请检查部署配置；保留 Enter #{}"}
+	stale := frame
+	stale.Identity = "0/@99999/1"
+	if err := term.Write(ctx, stale, a, a.Value); err == nil {
+		t.Fatal("stale target accepted")
+	}
+	if err := term.Write(ctx, frame, a, a.Value); err != nil {
+		t.Fatal(err)
+	}
+	want := "\x1b[200~" + a.Value + "\x1b[201~\r"
+	var got []byte
+	for i := 0; i < 100; i++ {
+		got, _ = os.ReadFile(file)
+		if len(got) >= len(want) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if string(got) != want {
+		t.Fatalf("want %q, got %q", want, got)
+	}
+	buffers, err := exec.Command("tmux", "list-buffers", "-F", "#{buffer_name}").Output()
+	if err != nil || len(buffers) > 0 {
+		t.Fatalf("leaked buffers %q %v", buffers, err)
+	}
+}
