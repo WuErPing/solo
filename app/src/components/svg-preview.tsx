@@ -1,3 +1,4 @@
+import { PreviewGestureBoundary } from "./preview-gesture-boundary";
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { WebView } from "react-native-webview";
@@ -26,20 +27,22 @@ export function SvgPreview({ source, isDark = false }: SvgPreviewProps) {
 
   return (
     <View style={styles.container} testID="svg-preview">
-      <WebView
-        originWhitelist={["*"]}
-        source={{ html }}
-        style={styles.webview}
-        scrollEnabled={true}
-        scalesPageToFit={true}
-        pinchGestureEnabled={true}
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator={false}
-        javaScriptEnabled={true}
-        domStorageEnabled={true}
-        androidLayerType="hardware"
-        testID="svg-preview-webview"
-      />
+      <PreviewGestureBoundary>
+        <WebView
+          originWhitelist={["*"]}
+          source={{ html }}
+          style={styles.webview}
+          scrollEnabled={true}
+          scalesPageToFit={true}
+          pinchGestureEnabled={true}
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          androidLayerType="hardware"
+          testID="svg-preview-webview"
+        />
+      </PreviewGestureBoundary>
     </View>
   );
 }

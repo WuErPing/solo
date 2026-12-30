@@ -164,10 +164,6 @@ vi.mock("@/contexts/sidebar-animation-context", () => ({
 }));
 
 // --- Other Contexts ---
-vi.mock("@/contexts/horizontal-scroll-context", () => ({
-  HorizontalScrollProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  useHorizontalScrollOptional: () => null,
-}));
 vi.mock("@/contexts/session-context", () => ({
   SessionProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));

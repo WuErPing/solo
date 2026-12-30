@@ -163,3 +163,7 @@ export function useSidebarAnimation() {
   }
   return context;
 }
+
+export function useSidebarAnimationOptional() {
+  return useContext(SidebarAnimationContext);
+}

@@ -143,6 +143,39 @@ describe("WorkspaceRpc", () => {
     await cleanup();
   });
 
+  it("loads a preview on the existing session with an explicit script policy", async () => {
+    const { client, transport, cleanup } = createConnectedClient();
+    const promise = client.workspaces.previewPage({
+      cwd: "/repo", path: "/index.html", port: 5173, scripts: false, revision: "old",
+    }, "req-preview");
+    const sent = findSentMessage(transport, "file_explorer_request");
+    expect(sent?.parsed).toMatchObject({ message: {
+      mode: "preview", port: 5173, scripts: false, revision: "old", path: "/index.html",
+    } });
+    simulateServerResponse(transport, {
+      type: "file_explorer_response",
+      payload: {
+        cwd: "/repo", path: "/index.html", mode: "preview", file: null, directory: null,
+        preview: { html: "<b>", revision: "new", warnings: [], next: "chunk-2" },
+        error: null, requestId: "req-preview",
+      },
+    });
+    const nextMessage = () => transport.sentMessages.find((entry) =>
+      (entry.parsed.message as { cursor?: string })?.cursor === "chunk-2")?.parsed.message;
+    await vi.waitFor(() => expect(nextMessage()).toBeDefined());
+    const id = (nextMessage() as { requestId: string }).requestId;
+    simulateServerResponse(transport, {
+      type: "file_explorer_response",
+      payload: {
+        cwd: "/repo", path: "/index.html", mode: "preview", file: null, directory: null,
+        preview: { html: "OK</b>", revision: "new" },
+        error: null, requestId: id,
+      },
+    });
+    expect((await promise).preview?.html).toBe("<b>OK</b>");
+    await cleanup();
+  });
+
   it("exploreFileSystem sends file_explorer_request", async () => {
     const { client, transport, cleanup } = createConnectedClient();
 

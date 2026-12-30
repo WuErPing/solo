@@ -4,7 +4,7 @@ import { FileText } from "lucide-react-native";
 import invariant from "tiny-invariant";
 import { FilePane } from "@/components/file-pane";
 import { NewTmuxAgentPicker } from "@/components/new-tmux-agent-picker";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import type { PanelRegistration } from "@/panels/panel-registry";
 import { useWorkspaceExecutionAuthority } from "@/stores/session-store-hooks";
@@ -28,6 +28,7 @@ function useFilePanelDescriptor(target: { kind: "file"; path: string }) {
 }
 
 function FilePanel() {
+  const { isInteractive } = usePaneFocus();
   const { serverId, workspaceId, target, openDraftForFile, openFileInWorkspace } = usePaneContext();
   const handleOpenFile = useStableEvent(openFileInWorkspace);
   const workspaceAuthority = useWorkspaceExecutionAuthority(serverId, workspaceId);
@@ -54,6 +55,7 @@ function FilePanel() {
   return (
     <>
       <FilePane
+        active={isInteractive}
         serverId={serverId}
         workspaceRoot={workspaceDirectory}
         filePath={target.path}

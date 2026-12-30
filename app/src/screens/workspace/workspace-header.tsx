@@ -1,4 +1,6 @@
-import { useCallback, type ReactElement } from "react";
+import { Globe } from "lucide-react-native";
+import { DevPreview } from "@/components/preview/html-preview";
+import { useCallback, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { BranchSwitcher } from "@/components/branch-switcher";
 import {
@@ -18,6 +20,7 @@ import {
 import { styles } from "@/screens/workspace/workspace-screen-styles";
 
 interface WorkspaceHeaderMenuProps {
+  onPreview: () => void;
   normalizedWorkspaceId: string;
   currentBranchName: string | null;
   showWorkspaceSetup: boolean;
@@ -49,6 +52,7 @@ function WorkspaceHeaderMenuTriggerIcon({
 }
 
 export function WorkspaceHeaderMenu({
+  onPreview,
   normalizedWorkspaceId,
   currentBranchName,
   showWorkspaceSetup,
@@ -98,6 +102,13 @@ export function WorkspaceHeaderMenu({
           New terminal
         </DropdownMenuItem>
         <DropdownMenuItem
+          testID="workspace-header-preview"
+          leading={<Globe size={16} />}
+          onSelect={onPreview}
+        >
+          Preview local server
+        </DropdownMenuItem>
+        <DropdownMenuItem
           testID="workspace-header-copy-path"
           leading={menuCopyIcon}
           disabled={!isAbsolutePath(normalizedWorkspaceId)}
@@ -132,6 +143,7 @@ export function WorkspaceHeaderMenu({
 }
 
 interface WorkspaceHeaderTitleBarProps {
+  workspaceDirectory?: string | null;
   isLoading: boolean;
   title: string;
   subtitle: string;
@@ -155,6 +167,7 @@ interface WorkspaceHeaderTitleBarProps {
 }
 
 export function WorkspaceHeaderTitleBar({
+  workspaceDirectory,
   isLoading,
   title,
   subtitle,
@@ -176,6 +189,7 @@ export function WorkspaceHeaderTitleBar({
   onCopyBranchName,
   onOpenSetupTab,
 }: WorkspaceHeaderTitleBarProps) {
+  const [preview, setPreview] = useState(false);
   return (
     <View style={styles.headerTitleContainer}>
       {isLoading ? (
@@ -202,7 +216,16 @@ export function WorkspaceHeaderTitleBar({
           ) : null}
         </View>
       )}
+      {preview ? (
+        <DevPreview
+          key={JSON.stringify([normalizedServerId, normalizedWorkspaceId])}
+          serverId={normalizedServerId}
+          cwd={workspaceDirectory || normalizedWorkspaceId}
+          onClose={() => setPreview(false)}
+        />
+      ) : null}
       <WorkspaceHeaderMenu
+        onPreview={() => setPreview(true)}
         normalizedWorkspaceId={normalizedWorkspaceId}
         currentBranchName={currentBranchName}
         showWorkspaceSetup={showWorkspaceSetup}

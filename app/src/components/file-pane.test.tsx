@@ -7,6 +7,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FilePane } from "@/components/file-pane";
 
+vi.mock("./preview/html-preview", () => ({
+  HtmlPreview: ({ source, path }: { source: (path: string) => React.ReactNode; path: string }) => source(path),
+}));
+
+const previewPageMock = vi.hoisted(() => vi.fn());
 const exploreFileSystemMock = vi.hoisted(() => vi.fn());
 
 vi.mock("react-native-unistyles", () => {
@@ -84,7 +89,7 @@ vi.mock("@/stores/session-store", () => ({
     selector({
       sessions: {
         server: {
-          client: { exploreFileSystem: exploreFileSystemMock },
+          client: { exploreFileSystem: exploreFileSystemMock, workspaces: { previewPage: previewPageMock } },
         },
       },
     }),
@@ -226,6 +231,34 @@ describe("FilePane markdown preview", () => {
     await vi.waitFor(() => {
       expect(exploreFileSystemMock).toHaveBeenCalledTimes(2);
     });
+    queryClient.clear();
+  });
+});
+
+describe("FilePane source preview", () => {
+  afterEach(cleanup);
+
+  it("opens large HTML without mounting every line or interpreting the markup", async () => {
+    const content = '<script>window.untrusted = 1</script>\n' + '<p class="row">Hello</p>\n'.repeat(2000) + 'LAST_LINE';
+    previewPageMock.mockResolvedValueOnce({ preview: { html: content, revision: "1" } });
+    const { queryClient } = renderFilePane("report.html");
+    const list = await screen.findByTestId("file-source-list");
+    expect(previewPageMock).toHaveBeenCalledWith({
+      cwd: "/repo", path: "report.html", scripts: false, sourceOnly: true,
+    }, undefined, expect.anything());
+    expect(list.textContent).toContain("<script>window.untrusted");
+    expect(list.textContent).not.toContain("LAST_LINE");
+    expect(list.querySelector("script")).toBeNull();
+    expect(list.querySelectorAll("*").length).toBeLessThan(1000);
+    queryClient.clear();
+  });
+
+  it("explains why a nonempty file without a payload cannot be previewed", async () => {
+    exploreFileSystemMock.mockResolvedValueOnce({
+      file: { kind: "text", path: "big.txt", size: 12 * 1024 * 1024, modifiedAt: "2" },
+    });
+    const { queryClient } = renderFilePane("big.txt");
+    expect(await screen.findByText(/too large to preview/i)).toBeTruthy();
     queryClient.clear();
   });
 });

@@ -18,12 +18,6 @@ vi.mock("react-native-svg", () => ({
 vi.mock("./preview-render", () => ({ useRenderedFigure: geometry }));
 vi.mock("./diagram-lightbox", () => ({ DiagramLightbox: () => <span>Expanded</span> }));
 vi.mock("@/constants/theme", () => ({ Fonts: { mono: "monospace" } }));
-vi.mock("@/contexts/sidebar-animation-context", () => ({ useSidebarAnimation: () => ({ openGestureRef: {} }) }));
-vi.mock("@/contexts/explorer-sidebar-animation-context", () => ({ useExplorerSidebarAnimationOptional: () => null }));
-vi.mock("react-native-gesture-handler", () => ({
-  Gesture: { Native: () => ({ blocksExternalGesture: () => ({}) }) },
-  GestureDetector: ({ children }: React.PropsWithChildren) => children,
-}));
 vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 320, scale: 2 }),
   Pressable: ({ onPress, onLongPress, children }: React.PropsWithChildren<{

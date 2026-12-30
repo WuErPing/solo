@@ -53,6 +53,8 @@ func (s *Session) handleFileExplorer(m *protocol.FileExplorerRequest) {
 			s.handleFileExplorerList(reqPath, &payload)
 		case "file":
 			s.handleFileExplorerFile(reqPath, &payload)
+		case "preview":
+			s.handlePagePreview(m, &payload)
 		default:
 			err := "unsupported mode: " + m.Mode
 			payload.Error = &err

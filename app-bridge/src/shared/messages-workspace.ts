@@ -211,7 +211,12 @@ export const FileExplorerRequestSchema = z.object({
   type: z.literal("file_explorer_request"),
   cwd: z.string(),
   path: z.string().optional(),
-  mode: z.enum(["list", "file"]),
+  mode: z.enum(["list", "file", "preview"]),
+  scripts: z.boolean().optional(),
+  cursor: z.string().optional(),
+  sourceOnly: z.boolean().optional(),
+  port: z.number().int().optional(),
+  revision: z.string().optional(),
   requestId: z.string(),
 });
 
@@ -441,7 +446,13 @@ export const FileExplorerResponseSchema = z.object({
   payload: z.object({
     cwd: z.string(),
     path: z.string(),
-    mode: z.enum(["list", "file"]),
+    mode: z.enum(["list", "file", "preview"]),
+    preview: z.object({
+      next: z.string().optional(),
+      html: z.string(),
+      revision: z.string(),
+      warnings: z.array(z.string()).optional(),
+    }).optional(),
     directory: FileExplorerDirectorySchema.nullable(),
     file: FileExplorerFileSchema.nullable(),
     error: z.string().nullable(),

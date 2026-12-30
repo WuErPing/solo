@@ -171,11 +171,16 @@ func (m *StartWorkspaceScriptResponse) MsgType() string { return "start_workspac
 
 // FileExplorerRequest
 type FileExplorerRequest struct {
-	Type      string  `json:"type"`
-	Cwd       string  `json:"cwd"`
-	Path      *string `json:"path,omitempty"`
-	Mode      string  `json:"mode"` // "list" or "file"
-	RequestID string  `json:"requestId"`
+	SourceOnly bool    `json:"sourceOnly,omitempty"`
+	Cursor     string  `json:"cursor,omitempty"`
+	Type       string  `json:"type"`
+	Cwd        string  `json:"cwd"`
+	Path       *string `json:"path,omitempty"`
+	Mode       string  `json:"mode"` // "list", "file" or "preview"
+	Port       int     `json:"port,omitempty"`
+	Scripts    bool    `json:"scripts,omitempty"`
+	Revision   string  `json:"revision,omitempty"`
+	RequestID  string  `json:"requestId"`
 }
 
 func (m *FileExplorerRequest) MsgType() string { return "file_explorer_request" }
@@ -195,7 +200,15 @@ type FileExplorerResponse struct {
 	Payload FileExplorerResponsePayload `json:"payload"`
 }
 
+type PagePreview struct {
+	Next     string   `json:"next,omitempty"`
+	HTML     string   `json:"html"`
+	Revision string   `json:"revision"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 type FileExplorerResponsePayload struct {
+	Preview   *PagePreview           `json:"preview,omitempty"`
 	Cwd       string                 `json:"cwd"`
 	Path      string                 `json:"path"`
 	Mode      string                 `json:"mode"`

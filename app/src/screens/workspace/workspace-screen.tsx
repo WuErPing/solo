@@ -2122,6 +2122,7 @@ function WorkspaceScreenContent({
                 <>
                   <SidebarMenuToggle />
                   <WorkspaceHeaderTitleBar
+                    workspaceDirectory={workspaceDirectory}
                     isLoading={isWorkspaceHeaderLoading}
                     title={workspaceHeaderTitle}
                     subtitle={workspaceHeaderSubtitle}

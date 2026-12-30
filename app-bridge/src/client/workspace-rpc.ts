@@ -184,6 +184,35 @@ export class WorkspaceRpc {
   // File Explorer
   // ============================================================================
 
+  async previewPage(
+    target: { cwd: string; path: string; port?: number; scripts: boolean; revision?: string; sourceOnly?: boolean },
+    requestId?: string,
+    signal?: AbortSignal,
+  ): Promise<FileExplorerPayload> {
+    const read = (cursor?: string): Promise<FileExplorerPayload> =>
+      this.client.sendCorrelatedSessionRequest({
+        requestId: cursor ? undefined : requestId,
+        message: { ...target, type: "file_explorer_request", mode: "preview", cursor },
+        responseType: "file_explorer_response",
+        timeout: 15_000,
+      });
+    const first = await read();
+    if (!first.preview?.next || first.error) return first;
+    const chunks = [first.preview.html];
+    let cursor: string | undefined = first.preview.next;
+    while (cursor) {
+      if (signal?.aborted) throw new Error("Preview closed");
+      if (chunks.length >= 16) throw new Error("Preview exceeded transfer limit");
+      const next = await read(cursor);
+      if (next.error || !next.preview || next.preview.revision !== first.preview.revision) {
+        throw new Error(next.error || "Page changed during transfer. Reload the preview.");
+      }
+      chunks.push(next.preview.html);
+      cursor = next.preview.next;
+    }
+    return { ...first, preview: { ...first.preview, next: undefined, html: chunks.join("") } };
+  }
+
   async exploreFileSystem(
     cwd: string,
     path: string,

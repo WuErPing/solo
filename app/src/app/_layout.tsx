@@ -38,10 +38,6 @@ import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
 import { getIsElectronRuntime, useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
-import {
-  HorizontalScrollProvider,
-  useHorizontalScrollOptional,
-} from "@/contexts/horizontal-scroll-context";
 import { SessionProvider } from "@/contexts/session-context";
 import {
   SidebarAnimationProvider,
@@ -543,7 +539,6 @@ function MobileGestureWrapper({
 }) {
   const mobileView = usePanelStore((state) => state.mobileView);
   const showMobileAgentList = usePanelStore((state) => state.showMobileAgentList);
-  const horizontalScroll = useHorizontalScrollOptional();
   const {
     translateX,
     backdropOpacity,
@@ -594,11 +589,6 @@ function MobileGestureWrapper({
             return;
           }
 
-          if (horizontalScroll?.isAnyScrolledRight.value) {
-            stateManager.fail();
-            return;
-          }
-
           // Activate only on intentional rightward movement.
           if (deltaX > 15 && absDeltaX > absDeltaY) {
             stateManager.activate();
@@ -641,7 +631,6 @@ function MobileGestureWrapper({
       handleGestureOpen,
       isGesturing,
       openGestureRef,
-      horizontalScroll?.isAnyScrolledRight,
       touchStartX,
       touchStartY,
     ],
@@ -957,12 +946,10 @@ function NavigationActiveWorkspaceObserver() {
 function AppShell() {
   return (
     <SidebarAnimationProvider>
-      <HorizontalScrollProvider>
-        <OpenProjectListener />
-        <AppWithSidebar>
-          <RootStack />
-        </AppWithSidebar>
-      </HorizontalScrollProvider>
+      <OpenProjectListener />
+      <AppWithSidebar>
+        <RootStack />
+      </AppWithSidebar>
     </SidebarAnimationProvider>
   );
 }

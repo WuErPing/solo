@@ -1,12 +1,10 @@
 import { boundedScale } from "./preview-geometry";
 import React, { useMemo, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, Text, ToastAndroid, useWindowDimensions, View } from "react-native";
+import { Alert, Platform, Pressable, Text, ToastAndroid, useWindowDimensions, View } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import { SvgXml } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { useSidebarAnimation } from "@/contexts/sidebar-animation-context";
-import { useExplorerSidebarAnimationOptional } from "@/contexts/explorer-sidebar-animation-context";
+import { PreviewHorizontalScroll } from "./preview-horizontal-scroll";
 import { Fonts } from "@/constants/theme";
 import { DiagramLightbox } from "./diagram-lightbox";
 import { useRenderedFigure } from "./preview-render";
@@ -31,25 +29,6 @@ async function copyTex(tex: string) {
     // Show the TeX when the OS refuses clipboard access.
   }
   Alert.alert("Could not copy LaTeX", tex);
-}
-
-// Give horizontal drag priority over both workspace drawers only within a
-// wide equation. The parent list still handles vertical scrolling.
-function WideEquation({ children }: React.PropsWithChildren) {
-  const left = useSidebarAnimation().openGestureRef;
-  const right = useExplorerSidebarAnimationOptional()?.openGestureRef;
-  const scroll = useMemo(() => {
-    const gesture = Gesture.Native().blocksExternalGesture(left);
-    if (right) gesture.blocksExternalGesture(right);
-    return gesture;
-  }, [left, right]);
-  return (
-    <GestureDetector gesture={scroll}>
-      <ScrollView horizontal nestedScrollEnabled style={{ alignSelf: "stretch" }}>
-        {children}
-      </ScrollView>
-    </GestureDetector>
-  );
 }
 
 export const MathText = React.memo(function MathText({ tex, display = false }: MathTextProps) {
@@ -101,7 +80,7 @@ export const MathText = React.memo(function MathText({ tex, display = false }: M
         <View style={{ marginVertical: 8, alignItems: "center" }}
           onLayout={event => setAvailable(event.nativeEvent.layout.width)}>
           {size.width > (available || maxWidth) ? (
-            <WideEquation>{formula}</WideEquation>
+            <PreviewHorizontalScroll style={{ alignSelf: "stretch" }}>{formula}</PreviewHorizontalScroll>
           ) : formula}
         </View>
       ) : formula}

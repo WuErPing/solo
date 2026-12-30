@@ -22,7 +22,12 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
 import { useWebScrollViewScrollbar } from "@/components/use-web-scrollbar";
 import { useWebScrollbarStyle } from "@/hooks/use-web-scrollbar-style";
-import { highlightCode, darkHighlightColors, lightHighlightColors } from "@getsolo/highlight";
+import { MarkdownHorizontalBlock } from "./markdown-horizontal-block";
+import { PreviewHorizontalScroll } from "./preview-horizontal-scroll";
+import { HtmlPreview } from "./preview/html-preview";
+import { FileSourceList } from "./file-source-list";
+import { highlightSmallSource } from "./source-preview";
+import { darkHighlightColors, lightHighlightColors } from "@getsolo/highlight";
 import { CodeLine } from "@/components/code-line";
 import { lineNumberGutterWidth } from "@/components/code-insets";
 import { isRenderedMarkdownFile } from "@/components/file-pane-render-mode";
@@ -55,6 +60,7 @@ import { persistAttachmentFromBase64 } from "@/attachments/service";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
 
 interface FilePaneProps {
+  active?: boolean;
   filePath: string;
   serverId: string;
   workspaceRoot: string;
@@ -185,9 +191,10 @@ function MarkdownFilePreview({
     () => MarkdownIt({ typographer: true, linkify: true }).use(mathPlugin),
     [],
   );
+  const selectable = useMemo(() => selectMode ? createSelectableMarkdownTextRules() : null, [selectMode]);
   const markdownRules = useMemo(
     () => ({
-      ...(selectMode ? createSelectableMarkdownTextRules() : null),
+      ...selectable,
       link: (node: ASTNode, children: React.ReactNode[]) => (
         <MarkdownFileLink
           key={node.key}
@@ -201,6 +208,19 @@ function MarkdownFilePreview({
           {children}
         </MarkdownFileLink>
       ),
+      table: (node: ASTNode, children: React.ReactNode[], parents: ASTNode[], styles: Record<string, unknown>) => (
+        <MarkdownHorizontalBlock key={node.key} columns={node.children[0]?.children[0]?.children.length}>
+          {renderRules.table!(node, children, parents, styles)}
+        </MarkdownHorizontalBlock>
+      ),
+      code_block: (node: ASTNode, children: React.ReactNode[], parents: ASTNode[], styles: Record<string, unknown>, inherited = {}) => {
+        const rules = selectable ?? renderRules;
+        return (
+          <MarkdownHorizontalBlock key={node.key}>
+            {rules.code_block!(node, children, parents, styles, inherited)}
+          </MarkdownHorizontalBlock>
+        );
+      },
       fence: (
         node: ASTNode,
         children: React.ReactNode[],
@@ -228,9 +248,13 @@ function MarkdownFilePreview({
             </PreviewBoundary>
           );
         }
-        return selectMode
-          ? renderSelectableFence(node, styles, inheritedStyles)
-          : renderRules.fence!(node, children, parentNodes, styles, inheritedStyles);
+        return (
+          <MarkdownHorizontalBlock key={node.key}>
+            {selectMode
+              ? renderSelectableFence(node, styles, inheritedStyles)
+              : renderRules.fence!(node, children, parentNodes, styles, inheritedStyles)}
+          </MarkdownHorizontalBlock>
+        );
       },
       // Mirror the library's default image rule but pass `key` directly to JSX.
       // react-native-markdown-display spreads a props object containing `key`
@@ -290,7 +314,7 @@ function MarkdownFilePreview({
         </PreviewBoundary>
       ),
     }),
-    [isDark, selectMode, serverId, workspaceRoot, filePath, onOpenFile, markdownStyles],
+    [isDark, selectMode, selectable, serverId, workspaceRoot, filePath, onOpenFile, markdownStyles],
   );
 
   const markdownBlocks = useMemo(() => {
@@ -327,6 +351,10 @@ function MarkdownFilePreview({
   );
 }
 
+function missingText(file: ExplorerFile) {
+  return file.kind === "text" && file.content == null && file.size > 0;
+}
+
 function FilePreviewBody({
   preview,
   isLoading,
@@ -347,7 +375,8 @@ function FilePreviewBody({
   const isDark = theme.colorScheme === "dark";
   const colorMap = isDark ? darkHighlightColors : lightHighlightColors;
   const baseColor = isDark ? "#c9d1d9" : "#24292f";
-  const isMarkdownFile = preview?.kind === "text" && isRenderedMarkdownFile(filePath);
+  const isMarkdownFile = isRenderedMarkdownFile(filePath);
+  const text = preview?.content ?? "";
 
   const previewScrollRef = useRef<ScrollViewInstance>(null);
   const webScrollbarStyle = useWebScrollbarStyle();
@@ -356,12 +385,12 @@ function FilePreviewBody({
   });
 
   const highlightedLines = useMemo(() => {
-    if (!preview || preview.kind !== "text" || isMarkdownFile) {
+    if (preview?.kind !== "text" || isMarkdownFile) {
       return null;
     }
 
-    return highlightCode(preview.content ?? "", filePath);
-  }, [isMarkdownFile, preview, filePath]);
+    return highlightSmallSource(text, filePath);
+  }, [isMarkdownFile, preview?.kind, text, filePath]);
 
   const gutterWidth = useMemo(() => {
     if (!highlightedLines) return 0;
@@ -390,11 +419,19 @@ function FilePreviewBody({
     );
   }
 
+  if (missingText(preview)) {
+    return (
+      <View style={styles.centerState}>
+        <Text style={styles.emptyText}>File too large to preview ({formatFileSize(preview)})</Text>
+      </View>
+    );
+  }
+
   if (preview.kind === "text") {
     if (isMarkdownFile) {
       return (
         <MarkdownFilePreview
-          content={preview.content ?? ""}
+          content={text}
           serverId={serverId}
           filePath={filePath}
           workspaceRoot={workspaceRoot}
@@ -408,15 +445,26 @@ function FilePreviewBody({
       );
     }
 
-    if (preview.content && isSvgContent(preview.content)) {
+    if (!/\.html?$/i.test(filePath) && isSvgContent(text)) {
       return (
         <View style={styles.previewScrollContainer}>
-          <SvgPreview source={preview.content} />
+          <SvgPreview source={text} />
         </View>
       );
     }
 
-    const lines = highlightedLines ?? [[{ text: preview.content ?? "", style: null }]];
+    if (!highlightedLines) {
+      return (
+        <FileSourceList
+          key={filePath}
+          source={text}
+          dark={isDark}
+          pagerEnabled={showPagerButtons}
+          desktopScrollbar={showDesktopWebScrollbar}
+        />
+      );
+    }
+    const lines = highlightedLines;
     const keyedLines = lines.map((tokens, index) => ({
       key: `line-${index}`,
       tokens,
@@ -447,15 +495,12 @@ function FilePreviewBody({
         {isMobile ? (
           <View style={styles.previewCodeScrollContent}>{codeLines}</View>
         ) : (
-          <RNScrollView
-            horizontal
-            nestedScrollEnabled
-            showsHorizontalScrollIndicator
+          <PreviewHorizontalScroll
             style={webScrollbarStyle}
             contentContainerStyle={styles.previewCodeScrollContent}
           >
             {codeLines}
-          </RNScrollView>
+          </PreviewHorizontalScroll>
         )}
       </FilePreviewScrollView>
     );
@@ -502,14 +547,33 @@ function FilePreviewBody({
   );
 }
 
-export function FilePane({
+export function FilePane(props: FilePaneProps) {
+  if (/\.html?$/i.test(props.filePath.trim())) {
+    return (
+      <View style={styles.container} testID="workspace-file-pane">
+        <HtmlPreview
+          key={JSON.stringify([props.serverId, props.workspaceRoot, props.filePath])}
+          serverId={props.serverId}
+          cwd={props.workspaceRoot}
+          path={props.filePath}
+          active={props.active ?? true}
+          source={(path) => <FileContents {...props} filePath={path} embedded />}
+        />
+      </View>
+    );
+  }
+  return <FileContents {...props} />;
+}
+
+function FileContents({
+  embedded,
   serverId,
   workspaceRoot,
   filePath,
   onOpenFile,
   onNewAgent,
   onNewTmux,
-}: FilePaneProps) {
+}: FilePaneProps & { embedded?: boolean }) {
   const isMobile = useIsCompactFormFactor();
   const showDesktopWebScrollbar = isWeb && !isMobile;
 
@@ -518,11 +582,21 @@ export function FilePane({
   const normalizedFilePath = useMemo(() => trimNonEmpty(filePath), [filePath]);
 
   const query = useQuery({
-    queryKey: ["workspaceFile", serverId, normalizedWorkspaceRoot, normalizedFilePath],
+    queryKey: [embedded ? "workspaceHtmlSource" : "workspaceFile", serverId, normalizedWorkspaceRoot, normalizedFilePath],
     enabled: Boolean(client && normalizedWorkspaceRoot && normalizedFilePath),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!client || !normalizedWorkspaceRoot || !normalizedFilePath) {
         return { file: null as ExplorerFile | null, error: "Host is not connected" };
+      }
+      if (embedded) {
+        const payload = await client.workspaces.previewPage({
+          cwd: normalizedWorkspaceRoot, path: normalizedFilePath, scripts: false, sourceOnly: true,
+        }, undefined, signal);
+        const file: ExplorerFile | null = payload.preview ? {
+          kind: "text", encoding: "utf-8", path: normalizedFilePath, modifiedAt: payload.preview.revision,
+          content: payload.preview.html, size: payload.preview.html.length,
+        } : null;
+        return { file, error: payload.error ?? null };
       }
       const payload = await client.exploreFileSystem(
         normalizedWorkspaceRoot,
@@ -536,13 +610,14 @@ export function FilePane({
         error: payload.error ?? null,
       };
     },
-    staleTime: 5_000,
+    staleTime: embedded ? 0 : 5_000,
     refetchOnMount: true,
   });
   const imagePreviewUri = useAttachmentPreviewUrl(query.data?.imageAttachment ?? null);
 
   return (
-    <View style={styles.container} testID="workspace-file-pane">
+    <View style={styles.container} testID={embedded ? undefined : "workspace-file-pane"}>
+      {query.error ? <Text style={styles.errorText}>{query.error.message}</Text> : null}
       {query.data?.error ? (
         <View style={styles.centerState}>
           <Text style={styles.errorText}>{query.data.error}</Text>

@@ -40,6 +40,8 @@
 **Notable Components**:
 - `schedule-create-modal.tsx` / `schedule-edit-modal.tsx` — Schedule creation/editing modals
 - `schedule-assistant/` — Schedule Assistant chat panel (message list, proposal card, composer) with `use-schedule-assist` / `use-assistant-thread` / `use-proposal-confirm` hooks
+- `components/preview/` — HTML preview, local development server viewer, script controls and console. Mobile uses a WebView shell and Web uses a sandboxed iframe. Both consume a restricted snapshot assembled by `daemon/internal/preview` via the file explorer RPC. Responses use session-bound, single-use continuation tokens for large snapshots.
+- `file-source-list.tsx` — virtualized source ranges for long lines, large files and dense syntax highlighting.
 - `markdown-list.tsx` — virtualized Markdown cells. Chunking preserves fences and multiline display equations, and counts figures as well as characters.
 - `preview-render.tsx` / `preview-render-host.tsx` — each native Markdown preview starts one offline renderer on the first cache miss. Metro bundles `preview-worker.ts` using `app/scripts/preview-worker.cjs`. MathJax returns theme-independent SVG paths. The browser image decoder rasterizes complex SVGs without inserting them into the DOM. Web previews use KaTeX and browser image URLs.
 - `preview-render-queue.ts` — deduplicates pending work and removes unmounted subscribers. A worker loss fails the active job and allows one restart for waiting jobs. The shared result cache retains at most 300 entries and 4 Mi characters of keys and payloads.

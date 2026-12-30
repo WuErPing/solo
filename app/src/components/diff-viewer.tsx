@@ -1,3 +1,4 @@
+import { PreviewHorizontalScroll } from "./preview-horizontal-scroll";
 import React from "react";
 import { View, Text, ScrollView as RNScrollView } from "react-native";
 import { ScrollView as GHScrollView } from "react-native-gesture-handler";
@@ -125,10 +126,7 @@ export function DiffViewer({
       nestedScrollEnabled
       showsVerticalScrollIndicator
     >
-      <ScrollView
-        horizontal
-        nestedScrollEnabled
-        showsHorizontalScrollIndicator
+      <PreviewHorizontalScroll
         style={webScrollbarStyle}
         contentContainerStyle={styles.horizontalContent}
         onLayout={handleInnerLayout}
@@ -138,7 +136,7 @@ export function DiffViewer({
             <DiffLineRow key={key} line={line} />
           ))}
         </View>
-      </ScrollView>
+      </PreviewHorizontalScroll>
     </ScrollView>
   );
 }

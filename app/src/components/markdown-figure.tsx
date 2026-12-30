@@ -1,3 +1,4 @@
+import { PreviewGestureBoundary } from "./preview-gesture-boundary";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Image, Pressable, View, useWindowDimensions } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -43,22 +44,24 @@ export function MarkdownFigure({ entry, source, testID, label = "Expand diagram"
   return (
     <PreviewBoundary source={source}>
       <View style={styles.figure} testID={testID}>
-        <Pressable
-          onLayout={event => setMeasured(event.nativeEvent.layout.width)}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          onPress={() => setExpanded(true)}
-          style={styles.content}
-        >
-          {figure.pngDataUrl ? (
-            <Image source={{ uri: figure.pngDataUrl }} style={size} resizeMode="contain" onError={() => setFailed(true)} />
-          ) : (
-            <SvgXml xml={figure.xml!} {...size} fallback={fallback} onError={() => {}} />
-          )}
-          <View style={[styles.badge, { backgroundColor: theme.colors.surface2 }]} pointerEvents="none">
-            <Maximize2 size={12} color={theme.colors.foregroundMuted} />
-          </View>
-        </Pressable>
+        <PreviewGestureBoundary>
+          <Pressable
+            onLayout={event => setMeasured(event.nativeEvent.layout.width)}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            onPress={() => setExpanded(true)}
+            style={styles.content}
+          >
+            {figure.pngDataUrl ? (
+              <Image source={{ uri: figure.pngDataUrl }} style={size} resizeMode="contain" onError={() => setFailed(true)} />
+            ) : (
+              <SvgXml xml={figure.xml!} {...size} fallback={fallback} onError={() => {}} />
+            )}
+            <View style={[styles.badge, { backgroundColor: theme.colors.surface2 }]} pointerEvents="none">
+              <Maximize2 size={12} color={theme.colors.foregroundMuted} />
+            </View>
+          </Pressable>
+        </PreviewGestureBoundary>
         {expanded ? <DiagramLightbox {...figure} onClose={() => setExpanded(false)} /> : null}
       </View>
     </PreviewBoundary>
