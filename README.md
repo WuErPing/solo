@@ -10,14 +10,21 @@
 </p>
 
 <p align="center">
-  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="268" alt="Solo Home in a mobile browser with a recent workspace, Agent Center and two example hosts" /></a>
-  <a href="docs/product/assets/android-usage.png"><img src="docs/product/assets/android-usage-preview.svg" width="268" alt="Example Kimi and Codex quotas in the mobile web app. The fill shows usage and the red marker shows how much of the quota period has elapsed." /></a>
-  <img src="docs/product/assets/security-en.svg" width="268" alt="Scan a trusted host’s private pairing code to get its ID, public key, and Relay address. The private key stays on your host. Your phone encrypts messages before sending them. Relay sees routing IDs but cannot read the content. The host service verifies and decrypts requests and encrypts replies. It connects to Relay without opening a public port." />
+  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="332" alt="Solo Home in a mobile browser with a recent workspace, Agent Center and two example hosts" /></a>
+  <a href="docs/product/assets/android-usage.png"><img src="docs/product/assets/android-usage-preview.svg" width="332" alt="Example Kimi and Codex quotas in the mobile web app. The fill shows usage and the red marker shows how much of the quota period has elapsed." /></a>
 </p>
 
 ## Start with one host
 
 Install and sign in to **Claude Code, Codex, Kimi, OpenCode or Pi** on the computer that holds your project. Follow the [setup guide](docs/agents/usage.md#first-time-setup) to start Solo and connect a browser or phone. Open **Home → Projects** on the host card and choose a workspace.
+
+## Secure pairing and messaging
+
+**Scan only a trusted host’s QR code. Keep the code and pairing link private.** Your phone reads the host ID, public key and Relay address from the code. The private key stays on the host.
+
+![Your phone encrypts requests. Relay forwards the ciphertext. The host verifies and decrypts each request, then encrypts the reply.](docs/product/assets/security-en.svg)
+
+The host connects to Relay, so you don’t need to open a public port. Messages on this connection are [encrypted end to end](docs/architecture/data-flow.md#end-to-end-encryption-e2ee-flow) between your phone and the host service. Relay sees routing IDs and connection activity but cannot read your commands, code or replies.
 
 ## What you can do
 
