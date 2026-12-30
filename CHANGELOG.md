@@ -7,20 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
+> **Before upgrading a host**, pause new tasks, let active runs finish, stop the supervisor and daemon, and make an offline copy of the Solo home directory (default `~/.solo`). On first start, the daemon migrates JSON snapshots or a v1 database to `tasks.db` v2. Older services cannot read the new state. Keep the backup for rollback. See [task storage and recovery](docs/product/task-storage.md#升级前准备).
+
 ### Added
 
+- **Home and Agent Center** — Switch between paired hosts and reopen the last workspace. [Agent Center](docs/product/agent-center.md) and `solo-cli agent discover` list local agents and their access modes. Open a managed session or a verified tmux pane, or resume an eligible recently exited session.
+- **Workspace previews** — Read HTML files and local development pages with search, zoom presets, a page overview and phone, tablet or desktop widths. Rotate the reader independently. Add selected text, a reviewed screenshot or console errors to a chat draft.
+- **Reading history** — Restore file positions and zoom across launches. During a disconnect, keep reading the current HTML page or reopen a recent script-disabled snapshot from memory.
 - **Tasks** — Monitor automated work across hosts. Queue a task directly or from Ideas, run it now or on a timer, and optionally verify it with a command or a fresh agent. Existing schedules and loop histories remain accessible.
-- **Idea run history** — See what ran and the outcome of each attempt, including elapsed time, errors and retained output. Reports use the same agent turn. A missing result is now explicit, including on older runs.
-
+- **Task recovery** — The [host scheduler](docs/product/task-scheduler.md) tracks background work after the client disconnects. On restart it checks saved progress and verification results before deciding whether to continue, retry or request review. Hosts can run preflight checks, enforce concurrency limits and [delegate eligible tasks to a standby host](docs/product/standby.md).
+- **Ideas** — Save edits offline on Android and sync on reconnect. **Run once** opens an interactive agent session that you can revisit from the run history. Edit [scheduled ideas](docs/product/ideas.md) without losing their schedules or history. Solo can check Kimi and Codex quotas before starting work.
+- **Idea run history** — See elapsed time, errors and retained output for each attempt. Reports use the same agent turn. A missing result is explicit, including on older runs.
+- **Usage** — Check Codex quota windows and Qoder credits using existing CLI logins. View Xiaomi Token Plan quotas and compare used and remaining percentages.
 - **Host reconnection** — Retry immediately after a disconnect or network change. Brief interruptions stay quiet. Show the offline warning only after 15 seconds and three failed checks.
-- **Ideas and task queue** — Save instructions on a host, schedule a single or recurring run, and review its result on Web or Android. Edit the title or instructions before the next run while keeping the schedule and history. Solo checks Kimi and Codex usage before starting a task. See [Ideas](docs/product/ideas.md).
-
 - **Web and Android** — Inbox groups agents by attention state across hosts or on one host. Compact screens link Projects, Inbox, Recent and Tmux. The web command center finds pending approvals, open tabs, projects and tmux sessions.
 - **App** — Markdown previews offer an editable draft or a reviewed tmux launch. On Android, copy a passage from the file to quote it in a chat draft. Completed turns link to workspace changes or files and flag unverified tests.
 - **Android and daemon** — Separate approval, error and completion channels, a local test alert and opt-in completion previews per device. Reconnect each updated host to apply the preference.
 
 ### Changed
 
+- **Previews** — The host watches local file dependencies. Compatible CSS edits update in place. Older hosts with preview support use periodic checks. Image and SVG limits bound the cost of large reports.
+- **Markdown** — Follow relative workspace links and filter passages. Native previews render formulas and complex SVGs asynchronously, and keep long documents scrollable while figures load.
+- **Tmux** — Filter panes, reuse host-specific commands and page through Pi transcripts. Pane refreshes preserve reading position and leave the terminal mounted.
 - **Web and Android** — Updated to Expo 58, React Native 0.88 and React 19.3. Mermaid previews use the same version on both platforms. Native formulas use MathJax 4 and local TeX fonts. Updated KaTeX, Markdown parsing and syntax highlighting.
 - **Development** — The six Go modules and CI use Go 1.26.12. Updated Zod, Vitest, Playwright, ESLint and the workspace tooling.
 
@@ -35,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mobile previews** — Horizontal drags stay inside wide HTML pages at both edges. Full screen and reader rotation keep the same page. Search brings off-screen matches into view, including inside scrollable tables. Renderer failures trigger at most two automatic retries.
+- **Message delivery** — Reconcile outgoing messages with host receipts after reconnect, prevent duplicate submissions and preserve interrupted drafts.
+- **Usage and connectivity** — Refresh quotas with the reconnected client and retain cached results while offline. Relay connections can use a fallback address while retaining TLS hostname checks.
 - **Web connections** — Browser tabs now use independent connection IDs so that opening a second page no longer disconnects the first. A reconnect within the same page keeps its ID.
 - **Agents and workspaces** — Subscribe before the first turn, acknowledge creation after accepting its message, and report archive failures. Batch close keeps history and leaves unconfirmed tabs open. Slow model discovery no longer blocks initial project navigation.
 - **Automation and tmux** — Prevent duplicate submissions and delayed writes after reconnect. Verify the live pane before closing a session and stop polling completed Loop runs. See the [route review](docs/verification/reports/web-android-2026-12-26.md).

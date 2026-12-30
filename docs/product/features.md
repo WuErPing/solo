@@ -1,6 +1,6 @@
 # Solo - Product Feature Detailed Analysis
 
-> 2026-12-26 更新 Web、Android 及配套守护进程的行为。基础版本为 v0.19.0，新增功能见 [Unreleased](../../CHANGELOG.md#unreleased)。
+> Web、Android 及配套守护进程的版本变化见 [v0.20.0 更新说明](../../CHANGELOG.md#0200---2026-12-30)。
 > [Web 与 Android 验证记录](../verification/reports/web-android-2026-12-25.md)列出了自动化覆盖范围和真机检查结果。
 
 ## Product Overview
