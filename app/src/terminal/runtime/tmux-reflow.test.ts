@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { Terminal } from "@xterm/headless";
+import { gridWrite, type TmuxGrid } from "./tmux-grid";
+import { reflowGrid } from "./tmux-reflow";
+
+const grid: TmuxGrid = {
+  cursor: { x: 5, y: 1, rows: 3, visible: true, alternate: false, inMode: false, blocked: false, panePid: 123, program: "bash" },
+  cols: 80, mode: "compose", editing: false, blocked: false,
+};
+
+describe("tmux local wrap", () => {
+  it("preserves ANSI and indentation, counts CJK as two cells and keeps combining marks with their base", () => {
+    const source = ["history", "  abc中e\u0301文", "\x1b[31m12345中文\x1b[0m", "last row"];
+    const result = reflowGrid(source, grid, 6);
+    expect(result.lines).toEqual(["histor", "y", "  abc", "中e\u0301文", "\x1b[31m12345", "中文\x1b[0m", "last r", "ow"]);
+    expect(result.grid.cursor).toMatchObject({ x: 0, y: 3, rows: 6 });
+    expect(result.grid.cols).toBe(6);
+    expect(grid.cursor).toMatchObject({ x: 5, y: 1, rows: 3 });
+    expect(source).toHaveLength(4);
+  });
+  it("places the caret after an exact-width input, even if tmux trimmed trailing spaces", () => {
+    const input = ["ABCD", "$", ""];
+    const out = reflowGrid(input, { ...grid, cursor: { ...grid.cursor, x: 8 } }, 4);
+    expect(out.lines).toEqual(["ABCD", "$", "", "", ""]);
+    expect(out.grid.cursor).toMatchObject({ x: 0, y: 3, rows: 5 });
+  });
+  it("maps columns after wide cells pushed to the next row, including trailing empty cells", () => {
+    const out = reflowGrid(["", "abc中", ""], { ...grid, cursor: { ...grid.cursor, x: 6 } }, 4);
+    expect(out.grid.cursor).toMatchObject({ x: 3, y: 2, rows: 4 });
+    expect(out.lines).toEqual(["", "abc", "中", ""]);
+  });
+  it("keeps an unwrapped grid intact and never invents visible rows for a hidden cursor", () => {
+    const lines = ["a", "b", "c"];
+    expect(reflowGrid(lines, grid, 80).lines).toBe(lines);
+    const cursor = { ...grid.cursor, visible: false, x: 72 };
+    expect(reflowGrid(lines, { ...grid, cursor }, 8).lines).toEqual(lines);
+  });
+
+  it("keeps a continuation's color on text and style updates, even across the scrollback boundary", async () => {
+    const terminal = new Terminal({ cols: 4, rows: 3, allowProposedApi: true });
+    let previous: string[] | null = null;
+    async function paint(color: number, tail: string) {
+      const frame = reflowGrid([`\x1b[${color}mABCD${tail}\x1b[0m`, "", ""], { ...grid, cursor: { ...grid.cursor, x: 0 } }, 4);
+      const text = gridWrite(previous, frame.lines, terminal.rows, frame.grid.cursor);
+      previous = frame.lines;
+      await new Promise<void>((resolve) => terminal.write(text, resolve));
+      const continuation = terminal.buffer.active.getLine(1)!;
+      expect(continuation.translateToString(true)).toBe(tail);
+      expect(continuation.getCell(0)?.getFgColor()).toBe(color - 30);
+    }
+    try {
+      await paint(31, "1234");
+      await paint(31, "1235");
+      await paint(32, "1235");
+      await paint(32, "12");
+    } finally {
+      terminal.dispose();
+    }
+  });
+});

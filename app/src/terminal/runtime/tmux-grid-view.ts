@@ -1,3 +1,4 @@
+import { reflowGrid } from "./tmux-reflow";
 import type { Terminal } from "@xterm/xterm";
 import { cursorRow, gridAnchor, gridLines, gridWrite, isTap, type TmuxGrid, type GridAnchor } from "./tmux-grid";
 
@@ -14,7 +15,8 @@ interface Input {
 export function connectGrid(root: HTMLElement, term: Terminal, write: (text: string, done: () => void) => void) {
   const android = /Android/i.test(navigator.userAgent);
   let input: Input | undefined;
-  let lines: string[] = [];
+  let source: string[] = [];
+  let layout: ReturnType<typeof reflowGrid> | undefined;
   let painted = "";
   let lastAnchor = "";
   let disposed = false;
@@ -27,14 +29,14 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
 
   function measure() {
     frame = 0;
-    if (!input || disposed) return;
+    if (!input || !layout || disposed) return;
     const screen = term.element?.querySelector(".xterm-screen");
-    const { grid } = input;
+    const { lines, grid } = layout;
     const buffer = term.buffer.active;
     const row = cursorRow(lines.length, grid.cursor, term.rows) + buffer.baseY - buffer.viewportY;
     const anchor = screen && term.cols === grid.cols && lines.length >= grid.cursor.rows ?
       gridAnchor(grid, row, term.rows, screen.getBoundingClientRect(), root.getBoundingClientRect()) : null;
-    marker.style.display = anchor && (!grid.editing || grid.mode === "terminal") ? "block" : "none";
+    marker.style.display = anchor && (!input.grid.editing || input.grid.mode === "terminal") ? "block" : "none";
     if (anchor) {
       marker.style.left = (anchor.x + root.scrollLeft) + "px";
       marker.style.top = anchor.y + "px";
@@ -51,27 +53,27 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
     if (!frame && !disposed) frame = requestAnimationFrame(measure);
   }
   function follow() {
-    if (!input || disposed) return;
-    const { grid } = input;
+    if (!input || !layout || disposed) return;
+    const { lines, grid } = layout;
     const buffer = term.buffer.active;
     const offset = cursorRow(lines.length, grid.cursor, term.rows);
-    if (grid.editing && grid.cursor.visible && offset < 0) {
+    if (input.grid.editing && grid.cursor.visible && offset < 0) {
       term.scrollToLine(Math.max(0, buffer.baseY + offset - Math.floor(term.rows / 2)));
     }
     schedule();
   }
-  function render(force = false) {
+  function render(force = false, changed = false) {
     if (!input || disposed) return;
     const { grid } = input;
-    const key = [term.cols, term.rows, grid.cursor.x, grid.cursor.y, grid.cursor.rows].join("/");
-    if (force || key !== painted || lines !== previous) {
-      const output = gridWrite(force ? null : previous, lines, term.rows, grid.cursor);
-      previous = lines;
+    const key = [term.cols, term.rows, grid.cols, grid.cursor.x, grid.cursor.y, grid.cursor.rows, grid.cursor.visible, grid.cursor.inMode].join("/");
+    if (force || key !== painted || changed) {
+      const previous = layout?.lines ?? null;
+      layout = reflowGrid(source, grid, term.cols);
+      const output = gridWrite(force ? null : previous, layout.lines, term.rows, layout.grid.cursor);
       painted = key;
       write(output, follow);
     } else schedule();
   }
-  let previous: string[] | null = null;
   function setInput(enabled: boolean) {
     if (term.options.disableStdin === !enabled) return;
     if (enabled && android && term.textarea === document.activeElement) term.blur();
@@ -132,11 +134,12 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
   return {
     update(next: Input) {
       const opening = !input?.grid.editing && next.grid.editing;
-      if (input?.text !== next.text) lines = gridLines(next.text);
+      const changed = input?.text !== next.text;
+      if (changed) source = gridLines(next.text);
       input = next;
       setInput(next.grid.mode === "terminal" && next.grid.editing && !next.grid.blocked);
       if (opening) term.scrollToBottom();
-      render();
+      render(false, changed);
       if (opening) follow();
     },
     dispose() {

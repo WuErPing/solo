@@ -27,6 +27,7 @@ export interface TerminalEmulatorRuntimeMountInput {
   convertEol?: boolean;
   forceCols?: number;
   fitToWidth?: boolean;
+  fixedFontSize?: boolean;
 }
 
 export interface TerminalEmulatorRuntimeCallbacks {
@@ -346,7 +347,7 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
-      const nextFontSize = computeAdaptiveFontSize(currentRootWidth);
+      const nextFontSize = input.fixedFontSize ? initialFontSize : computeAdaptiveFontSize(currentRootWidth);
       if (currentTerminal.options.fontSize !== nextFontSize) {
         try {
           currentTerminal.options.fontSize = nextFontSize;
@@ -390,6 +391,8 @@ export class TerminalEmulatorRuntime {
         const scale = this.fitToWidth ? Math.min(1, currentRootWidth / desiredHostWidth) : 1;
 
         if (scale < 1) {
+          // CSS transforms leave the original scrollable area in place.
+          input.root.scrollLeft = 0;
           // Each scaled row is shorter, so show more rows to fill the height.
           const fitRows = Math.max(1, Math.floor(currentRootHeight / (cellHeight * scale)));
           try {
@@ -441,6 +444,7 @@ export class TerminalEmulatorRuntime {
           input.root.style.overflowY = "hidden";
         }
       } else {
+        input.root.scrollLeft = 0;
         input.host.style.width = "100%";
         input.host.style.flex = "1";
         input.host.style.transform = "";

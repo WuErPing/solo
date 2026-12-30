@@ -2,7 +2,7 @@
  * E2E test: Verify horizontal scroll toggle on the tmux pane xterm screen.
  *
  * Creates a tmux session with wide content, opens the xterm view, and tests
- * that the Width toggle button switches between fit and original modes.
+ * that the Width toggle button cycles through wrap, original and scaled modes.
  */
 
 import { execFileSync } from "node:child_process";
@@ -70,9 +70,10 @@ setInterval(() => {}, 60_000);
     }
   });
 
-  test("Width toggle switches between fit and original modes", async ({ page }) => {
+  test("wraps wide content at the 1:1 font size and keeps the remote pane intact", async ({ page }) => {
     test.setTimeout(60_000);
 
+    await page.setViewportSize({ width: 360, height: 785 });
     await openTmuxPaneXterm(page, sessionName!);
 
     // Wait for the xterm surface to appear.
@@ -83,12 +84,40 @@ setInterval(() => {}, 60_000);
     const widthToggle = page.getByTestId("tmux-xterm-width-toggle-button");
     await expect(widthToggle).toBeVisible({ timeout: 10_000 });
 
-    await expect(widthToggle).toHaveText("1:1");
+    const measure = () => surface.evaluate((root) => {
+      const term = (window as Window & { __soloTerminal?: import("@xterm/xterm").Terminal }).__soloTerminal;
+      if (!term) return null;
+      const buffer = term.buffer.active;
+      const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? "");
+      const screen = root.querySelector(".xterm-screen") as HTMLElement;
+      return { cols: term.cols, font: term.options.fontSize, text: lines.join(""),
+        left: root.scrollLeft,
+        scaled: screen.getBoundingClientRect().width < screen.offsetWidth - 1,
+        pan: getComputedStyle(root).overflowX === "auto" && root.scrollWidth > root.clientWidth,
+        fits: screen.getBoundingClientRect().width <= root.clientWidth + 1 };
+    });
+    const text = "W".repeat(200) + "second line of wide content".padEnd(200, "X");
+    await expect(widthToggle).toHaveText("Wrap");
+    await expect.poll(measure).toMatchObject({ text, scaled: false, pan: false, fits: true });
+    const initial = (await measure())!;
+    expect(initial.cols).toBeLessThan(200);
+    await page.setViewportSize({ width: 785, height: 360 });
+    await expect.poll(async () => (await measure())?.cols).toBeGreaterThan(initial.cols);
+    await expect.poll(measure).toMatchObject({ font: initial.font, text, scaled: false, fits: true });
+    await page.setViewportSize({ width: 360, height: 785 });
+    await expect.poll(measure).toEqual(initial);
     await widthToggle.click();
-    await expect(widthToggle).toHaveText("Fit");
+    await expect(widthToggle).toHaveText("1:1");
+    await expect.poll(measure).toMatchObject({ font: initial.font, cols: 200, text, scaled: false, pan: true });
     await expectMountedAfterResume(surface);
-    await expect(widthToggle).toHaveText("Fit");
+    await surface.evaluate((root) => { root.scrollLeft = 160; });
+    await expect.poll(async () => (await measure())?.left).toBeGreaterThan(0);
     await widthToggle.click();
-    await expect(widthToggle).toHaveText("1:1");
+    await expect(widthToggle).toHaveText("Fit");
+    await expect.poll(measure).toMatchObject({ cols: 200, text, scaled: true, fits: true, left: 0 });
+    await widthToggle.click();
+    await expect(widthToggle).toHaveText("Wrap");
+    await expect.poll(measure).toEqual(initial);
+    expect(execFileSync("tmux", ["display-message", "-p", "-t", sessionName!, "#{pane_width}"], { encoding: "utf8" }).trim()).toBe("200");
   });
 });

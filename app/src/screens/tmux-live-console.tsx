@@ -8,6 +8,7 @@ import { TmuxKeyBar } from "@/components/tmux-key-bar";
 import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
 import { AssistantPanel } from "@/components/tmux-assistant";
 import { ConsoleHistory, ConsoleKey, InlineEditor, SlashChoices } from "@/components/tmux-inline-editor";
+import { useTmuxWidth } from "@/hooks/use-tmux-width";
 import { useTmuxEntry, type ConsoleProps, type TmuxEntry } from "@/hooks/use-tmux-entry";
 import type { GridAnchor } from "@/terminal/runtime/tmux-grid";
 import { paneKey } from "@/stores/tmux-recovery-store";
@@ -87,8 +88,8 @@ function Tools({ entry, jump }: { entry: TmuxEntry; jump: () => void }) {
   </>;
 }
 
-function Surface({ entry, fit, terminal }: {
-  entry: TmuxEntry; fit: boolean; terminal: React.RefObject<TerminalEmulatorHandle | null>;
+function Surface({ entry, width, terminal }: {
+  entry: TmuxEntry; width: ReturnType<typeof useTmuxWidth>["terminal"]; terminal: React.RefObject<TerminalEmulatorHandle | null>;
 }) {
   const { theme } = useUnistyles();
   const [anchor, setAnchor] = useState<GridAnchor | null>(null);
@@ -119,8 +120,7 @@ function Surface({ entry, fit, terminal }: {
       testId="tmux-xterm-surface" convertEol xtermTheme={colors} tmuxGrid={entry.grid}
       snapshotText={entry.capture.content} onInput={entry.receive}
       onGridPaste={entry.paste} onGridTap={() => entry.open()}
-      onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} forceCols={entry.grid.cols}
-      fitToWidth={fit} allowHorizontalScroll={!fit} />
+      onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />
     {entry.editing && entry.mode !== "terminal" && (
       <InlineEditor entry={entry} anchor={anchor} width={size.width} height={size.height} />
     )}
@@ -138,7 +138,7 @@ function statusHint(entry: TmuxEntry) {
 export function TmuxLiveConsole(props: ConsoleProps) {
   const entry = useTmuxEntry(props);
   const { agent, input, ai } = entry;
-  const [fit, setFit] = useState(true);
+  const width = useTmuxWidth(entry.grid.cols);
   const terminal = useRef<TerminalEmulatorHandle>(null);
   const hint = statusHint(entry);
   return <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -148,10 +148,10 @@ export function TmuxLiveConsole(props: ConsoleProps) {
         <Text numberOfLines={1} ellipsizeMode="middle" style={styles.subtitle}>{agent.sessionName} / {agent.windowName}</Text>
       </View>}
       rightContent={<View style={styles.row}>
-        <ConsoleKey testID="tmux-xterm-width-toggle-button" label={fit ? "1:1" : "Fit"} action={() => setFit(!fit)} />
+        <ConsoleKey testID="tmux-xterm-width-toggle-button" label={width.label} action={width.cycle} />
         <ConsoleKey label="↧" name="Jump to latest output" action={() => terminal.current?.scrollToBottom()} />
       </View>} />
-    <Surface entry={entry} fit={fit} terminal={terminal} />
+    <Surface entry={entry} width={width.terminal} terminal={terminal} />
     <TmuxSendFeedback draft={input.draft} dismiss={input.dismiss} />
     {hint && <Text style={styles.hint}>{hint}</Text>}
     {!entry.sensitive && <AssistantPanel ai={ai} />}

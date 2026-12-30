@@ -239,6 +239,7 @@ export default function TerminalEmulator({
   const pendingModifiersRef = useRef(pendingModifiers);
   const forceColsRef = useRef(forceCols);
   const fitToWidthRef = useRef(fitToWidth);
+  const isPaneSnapshot = snapshotText !== undefined;
   useEffect(() => {
     xtermThemeRef.current = xtermTheme;
     mountCallbacksRef.current = {
@@ -436,6 +437,7 @@ export default function TerminalEmulator({
       convertEol,
       forceCols: forceColsRef.current,
       fitToWidth: fitToWidthRef.current,
+      fixedFontSize: isPaneSnapshot,
     });
 
     if (onInitialColsEstimated) {
@@ -457,7 +459,7 @@ export default function TerminalEmulator({
         runtimeRef.current = null;
       }
     };
-  }, [streamKey, convertEol, onInitialColsEstimated]);
+  }, [streamKey, convertEol, onInitialColsEstimated, isPaneSnapshot]);
 
   useEffect(() => {
     runtimeRef.current?.setCallbacks({
@@ -495,7 +497,7 @@ export default function TerminalEmulator({
       grid?.dispose();
       view.current = null;
     };
-  }, [hasGrid, streamKey, convertEol, onInitialColsEstimated]);
+  }, [hasGrid, streamKey, convertEol, onInitialColsEstimated, isPaneSnapshot]);
   useEffect(() => {
     if (tmuxGrid) view.current?.update({
       grid: tmuxGrid, text: snapshotText ?? "", onTap: onGridTap, onAnchor: onGridAnchor, onPaste: onGridPaste,
@@ -505,6 +507,7 @@ export default function TerminalEmulator({
   const prevSnapshotRef = useRef<{
     runtime: TerminalEmulatorRuntime | null;
     text: string | undefined;
+    cols?: number;
   }>({ runtime: null, text: undefined });
   useEffect(() => {
     const runtime = runtimeRef.current;
@@ -512,12 +515,14 @@ export default function TerminalEmulator({
       return;
     }
     const prev = prevSnapshotRef.current;
-    if (prev.text === snapshotText && prev.runtime === runtime) {
+    if (prev.text === snapshotText && prev.runtime === runtime && prev.cols === forceCols) {
       return;
     }
 
-    const prevText = prev.runtime === runtime ? prev.text : undefined;
-    prevSnapshotRef.current = { runtime, text: snapshotText };
+    // A legacy capture has no cursor map. In Wrap mode xterm itself wraps
+    // the rows, so a physical row number cannot address a display row.
+    const prevText = forceCols && prev.cols === forceCols && prev.runtime === runtime ? prev.text : undefined;
+    prevSnapshotRef.current = { runtime, text: snapshotText, cols: forceCols };
 
     if (prevText) {
       const diff = diffSnapshots(prevText, snapshotText);
@@ -529,13 +534,12 @@ export default function TerminalEmulator({
 
     // Full rewrite: first render, runtime remount, or structural change
     // (line count changed). In-place repaint in a single write: clear
-    // scrollback (\x1b[3J), home cursor (\x1b[H), overwrite content,
-    // clear trailing cells (\x1b[J]). xterm only repaints changed cells.
+    // both scrollback and stale cells before writing the new snapshot.
     runtime.write({
-      text: `\x1b[3J\x1b[H${snapshotText}\x1b[J`,
+      text: `\x1b[3J\x1b[0m\x1b[H\x1b[2J${snapshotText}`,
       suppressInput: true,
     });
-  }, [snapshotText, streamKey, hasGrid]);
+  }, [snapshotText, streamKey, hasGrid, forceCols]);
 
   useEffect(() => {
     if (focusRequestToken <= 0) {

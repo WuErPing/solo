@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { Dimensions } from "react-native";
 import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -512,74 +513,45 @@ describe("TmuxPaneXtermScreen", () => {
     expect(mockLoadMoreHistory).toHaveBeenCalled();
   });
 
-  it("toggles between fit (1:1) and original (Fit) labels", () => {
-    render(<TmuxPaneXtermScreen />);
-    const button = screen.getByTestId("tmux-xterm-width-toggle-button");
-    expect(button.textContent).toBe("1:1");
-    fireEvent.click(button);
-    expect(button.textContent).toBe("Fit");
-    fireEvent.click(button);
-    expect(button.textContent).toBe("1:1");
+  it.each([true, false])("wraps phones locally, switches width without a remount (grid=%s)", (live) => {
+    const size = vi.spyOn(Dimensions, "get").mockReturnValue({ width: 360, height: 785, scale: 2, fontScale: 1 });
+    try {
+      liveState.active = live;
+      paneColsRef.current = 170;
+      const { rerender } = render(<TmuxPaneXtermScreen />);
+      const button = screen.getByTestId("tmux-xterm-width-toggle-button");
+      const key = emulatorPropsRef.current.streamKey;
+      expect(key).toBeTruthy();
+      for (const [label, cols, scale, pan] of [
+        ["Wrap", undefined, false, false], ["1:1", 170, false, true],
+        ["Fit", 170, true, false], ["Wrap", undefined, false, false],
+      ] as const) {
+        expect(button.textContent).toBe(label);
+        expect(hookArgsRef.current.cols).toBeUndefined();
+        expect(emulatorPropsRef.current).toMatchObject({
+          streamKey: key, forceCols: cols, fitToWidth: scale, allowHorizontalScroll: pan,
+          dom: { scrollEnabled: true, style: { flex: 1 } },
+        });
+        fireEvent.click(button);
+      }
+      size.mockReturnValue({ width: 785, height: 360, scale: 2, fontScale: 1 });
+      rerender(<TmuxPaneXtermScreen />);
+      expect(button.textContent).toBe("1:1");
+      expect(mockSendKeys).not.toHaveBeenCalled();
+    } finally {
+      size.mockRestore();
+    }
   });
 
-  it("passes forceCols=paneCols in fit mode", () => {
-    paneColsRef.current = 120;
-    render(<TmuxPaneXtermScreen />);
-    expect(emulatorPropsRef.current.forceCols).toBe(120);
-  });
-
-  it("passes forceCols=paneCols in original mode", () => {
-    paneColsRef.current = 120;
-    render(<TmuxPaneXtermScreen />);
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.forceCols).toBe(120);
-  });
-
-  it("passes fitToWidth=true in fit mode", () => {
-    render(<TmuxPaneXtermScreen />);
-    expect(emulatorPropsRef.current.fitToWidth).toBe(true);
-  });
-
-  it("passes fitToWidth=false in original mode", () => {
-    render(<TmuxPaneXtermScreen />);
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.fitToWidth).toBe(false);
-  });
-
-  it("passes allowHorizontalScroll=true in original mode", () => {
-    render(<TmuxPaneXtermScreen />);
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.allowHorizontalScroll).toBe(true);
-  });
-
-  it("passes allowHorizontalScroll=false in fit mode", () => {
-    render(<TmuxPaneXtermScreen />);
-    expect(emulatorPropsRef.current.allowHorizontalScroll).toBe(false);
-  });
-
-  it("uses the same flex:1 DOM props in fit mode (root div is the scroller, not an RN ScrollView)", () => {
-    render(<TmuxPaneXtermScreen />);
-    expect(emulatorPropsRef.current.dom?.scrollEnabled).toBe(true);
-    expect(emulatorPropsRef.current.dom?.style).toEqual({ flex: 1 });
-  });
-
-  it("uses the same flex:1 DOM props in 1:1 mode (root div is the horizontal scroller)", () => {
-    paneColsRef.current = 120;
-    render(<TmuxPaneXtermScreen />);
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.dom?.scrollEnabled).toBe(true);
-    expect(emulatorPropsRef.current.dom?.style).toEqual({ flex: 1 });
-  });
-
-  it("keeps streamKey stable across fit/1:1 toggles (mode switch must not remount the runtime)", () => {
-    render(<TmuxPaneXtermScreen />);
-    const fitKey = emulatorPropsRef.current.streamKey;
-    expect(fitKey).toBe("tmux-xterm:server1:%0");
-
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.streamKey).toBe(fitKey);
-
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
-    expect(emulatorPropsRef.current.streamKey).toBe(fitKey);
+  it("keeps the full pane overview on wide screens", () => {
+    const size = vi.spyOn(Dimensions, "get").mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+    try {
+      paneColsRef.current = 120;
+      render(<TmuxPaneXtermScreen />);
+      expect(screen.getByTestId("tmux-xterm-width-toggle-button").textContent).toBe("Fit");
+      expect(emulatorPropsRef.current).toMatchObject({ forceCols: 120, fitToWidth: true, allowHorizontalScroll: false });
+    } finally {
+      size.mockRestore();
+    }
   });
 });

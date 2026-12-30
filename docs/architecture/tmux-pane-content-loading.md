@@ -205,6 +205,8 @@ The request also carries an optional `lastContentHash` (daemon skips returning c
 
 A host advertising `tmuxGrid` obtains the pane metadata and physical rows in the same tmux command queue. The optional `cursor` object contains zero-based cell coordinates, pane height, cursor visibility, alternate screen and copy mode flags, foreground program, pane PID and a flag that blocks input for unusable or synchronized panes. The response carries metadata even on a content hash hit. Rewrapped captures have no cursor. A legacy host keeps the docked composer. A grid-capable host with a failed capture must refresh before accepting input.
 
+The interactive console always requests the physical grid without `cols`. Windows with a short side below 600 logical pixels start in Wrap. The DOM measures the available columns at the original font size. `tmux-reflow.ts` uses xterm's Unicode 11 cell widths to split each physical row and map the cursor and history boundary to display rows. Resizing reuses the captured rows. Patches restore the active SGR style at the first changed row and repaint its continuations. The desktop tmux window and input coordinates stay unchanged. Legacy hosts use xterm's own line wrapping with the docked editor.
+
 `tmux-grid-view.ts` maps the live cell to the xterm viewport, accounting for scrollback, horizontal pan and the scale applied by Fit mode. It measures the DOM screen after writes and resizes and sends changed coordinates to the native editor. A bounded native multiline field retains the IME composition while the underlying terminal changes. Only short taps on the live view start input. The native field stays local until explicit submission. Sensitive prompts hide the composer and AI controls.
 
 #### Fullscreen Pi transcripts

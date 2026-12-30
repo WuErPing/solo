@@ -31,6 +31,12 @@ process.stdin.on("data", (data) => fs.appendFileSync(process.argv[2], data));
     await surface.click({ position: { x: 60, y: 25 } });
     await expect(editor).toBeFocused();
     await editor.fill("保留中文草稿");
+    const width = page.getByTestId("tmux-xterm-width-toggle-button");
+    for (const mode of ["1:1", "Fit", "Wrap"]) {
+      await width.click();
+      await expect(width).toHaveText(mode);
+      await expect(editor).toHaveValue("保留中文草稿");
+    }
     expect(await readFile(file, "utf8")).toBe("");
     await page.setViewportSize({ width: 390, height: 490 });
     await expect(editor).toBeInViewport();

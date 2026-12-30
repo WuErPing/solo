@@ -109,6 +109,24 @@ describe("tmux grid interaction", () => {
     expect(root.querySelector("[aria-hidden]")).toBeNull();
   });
 
+  it("reflows at the measured width and restores the physical cursor without touching the draft", () => {
+    const { input, view, frame, resize, write, term } = setup();
+    const text = "1234567890\n> abcdefghijk\n\n";
+    view.update({ ...input, text, grid: { ...grid, cursor: { ...grid.cursor, x: 11 } } });
+    term.cols = 8;
+    resize();
+    frame();
+    expect(write.mock.calls.at(-1)?.[0]).toContain("12345678\r\n90\r\n> abcdef\r\nghijk");
+    expect(input.onAnchor).toHaveBeenLastCalledWith({ x: 150, y: 60, height: 20 });
+    term.cols = 40;
+    resize();
+    frame();
+    expect(write.mock.calls.at(-1)?.[0]).toContain("1234567890\r\n> abcdefghijk");
+    expect(input.onAnchor).toHaveBeenLastCalledWith({ x: 110, y: 20, height: 20 });
+    expect(input.onTap).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
   it("keeps clipboard events local and filters terminal queries from redraws", () => {
     const { input, view, root, write } = setup();
     const paste = new Event("paste", { bubbles: true, cancelable: true });

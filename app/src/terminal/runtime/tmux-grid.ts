@@ -1,5 +1,4 @@
 import type { TmuxCursor } from "@server/generated/protocol-schemas";
-import { diffSnapshots } from "./snapshot-diff";
 
 export type EntryMode = "terminal" | "compose" | "ai";
 export type GridAnchor = { x: number; y: number; height: number };
@@ -24,15 +23,38 @@ export function cursorRow(lines: number, cursor: TmuxCursor, rows: number) {
   return lines - cursor.rows + cursor.y - Math.max(0, lines - rows);
 }
 
-// CUP addresses the live viewport, never the scrollback. Repaint the history
-// only when it actually changes, even if the remote cursor moves on each key.
-export function gridWrite(before: string[] | null, next: string[], rows: number, cursor: TmuxCursor) {
+// SGR can span wrapped rows. Recover the style at a patch boundary from
+// the preceding rows, stopping at the most recent full reset.
+function styleAt(lines: string[], start: number) {
+  const styles: string[] = [];
+  for (let i = start - 1; i >= 0; i--) {
+    if (!lines[i].includes("\x1b")) continue;
+    const codes = lines[i].match(/\x1b\[[0-9:;]*m/g) ?? [];
+    for (let j = codes.length - 1; j >= 0; j--) {
+      if (codes[j] === "\x1b[0m" || codes[j] === "\x1b[m") return styles.reverse().join("");
+      styles.push(codes[j]);
+    }
+  }
+  return styles.reverse().join("");
+}
+
+// CUP can only address the live viewport. Rewrite from the first changed
+// row through its continuations so a change in color propagates as well.
+function repaintRows(before: string[] | null, next: string[], rows: number) {
   const offset = Math.max(0, next.length - rows);
-  const sameHistory = before && before.length === next.length &&
-    before.slice(0, offset).every((line, i) => line === next[i]);
-  const diff = sameHistory && diffSnapshots(before.slice(offset).join("\n"), next.slice(offset).join("\n"));
-  const repaint = diff && !diff.fullRewrite ? diff.patch ?? "" :
-    "\x1b[3J\x1b[H\x1b[0m" + next.join("\r\n") + "\x1b[J";
+  if (before && before.length === next.length) {
+    const first = next.findIndex((line, i) => line !== before[i]);
+    if (first < 0) return "";
+    if (first >= offset) {
+      const move = "\x1b[" + (first - offset + 1) + ";1H";
+      return move + "\x1b[0m\x1b[J" + styleAt(next, first) + next.slice(first).join("\r\n");
+    }
+  }
+  return "\x1b[3J\x1b[0m\x1b[H\x1b[2J" + next.join("\r\n");
+}
+
+export function gridWrite(before: string[] | null, next: string[], rows: number, cursor: TmuxCursor) {
+  const repaint = repaintRows(before, next, rows);
   const row = cursorRow(next.length, cursor, rows);
   const position = row < 0 ? "" : "\x1b[" + (row + 1) + ";" + (cursor.x + 1) + "H";
   return "\x1b[?25l" + repaint + position;

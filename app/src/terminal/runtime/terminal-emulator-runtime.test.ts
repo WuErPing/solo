@@ -30,12 +30,6 @@ vi.mock("@xterm/addon-search", () => ({
   },
 }));
 
-vi.mock("@xterm/addon-unicode11", () => ({
-  Unicode11Addon: class Unicode11Addon {
-    dispose(): void {}
-  },
-}));
-
 vi.mock("@xterm/addon-web-links", () => ({
   WebLinksAddon: class WebLinksAddon {
     dispose(): void {}

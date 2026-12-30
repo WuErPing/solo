@@ -1,3 +1,4 @@
+import { useTmuxWidth } from "@/hooks/use-tmux-width";
 import { useInputSeed } from "@/hooks/use-tmux-entry";
 import { TmuxLiveConsole, terminalDomProps } from "./tmux-live-console";
 import type { TmuxCapturePaneResult } from "@/hooks/use-tmux-capture-pane";
@@ -64,12 +65,9 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
   const terminalRef = useRef<TerminalEmulatorHandle>(null);
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
-  const [viewMode, setViewMode] = useState<"fit" | "original">("fit");
+  const width = useTmuxWidth(capture.paneCols);
   const inputRef = useRef<TextInputInstance>(null);
   const agentName = agent && "agentName" in agent ? agent.agentName : undefined;
-  // Always fetch the pane's native-width content (omit cols) so the full tmux
-  // grid is rendered — never a lossy rewrapped approximation. paneCols drives
-  // forceCols so xterm renders at the pane's native column count in both modes.
   const {
     content,
     isLoading,
@@ -80,7 +78,6 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
     hasMoreHistory,
     autoRefresh,
     setAutoRefresh,
-    paneCols,
   } = capture;
 
   const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
@@ -104,8 +101,6 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
     setHiddenSlash(null);
     setInputText(value);
   }
-
-  const forcedCols = paneCols ?? undefined;
 
   const xtermTheme = useMemo(() => toXtermTheme(theme.colors.terminal), [theme.colors.terminal]);
 
@@ -214,20 +209,15 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
         <TerminalEmulator
           ref={terminalRef}
           dom={terminalDomProps}
-          // Keep streamKey stable across Fit/1:1 toggles: changing it remounts
-          // the whole xterm runtime, and the replaying snapshot effect skips
-          // unchanged content — leaving the fresh terminal blank. The runtime
-          // switches modes in place via setFitToWidth/setForceCols.
+          // Preserve the terminal and draft across all width changes.
           streamKey={streamKey}
           testId="tmux-xterm-surface"
           xtermTheme={xtermTheme}
           convertEol
-          snapshotText={content}
+          snapshotText={content ?? ""}
           onInput={handleTerminalInput}
           focusRequestToken={focusRequestToken}
-          forceCols={forcedCols}
-          fitToWidth={viewMode === "fit"}
-          allowHorizontalScroll={viewMode === "original"}
+          {...width.terminal}
         />
         {isLoading && !content ? (
           <View style={styles.loadingOverlay} pointerEvents="none">
@@ -271,9 +261,9 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
               },
               {
                 key: "width",
-                label: viewMode === "fit" ? "1:1" : "Fit",
-                onPress: () => setViewMode((prev) => (prev === "fit" ? "original" : "fit")),
-                variant: viewMode === "original" ? "active" : "default",
+                label: width.label,
+                onPress: width.cycle,
+                variant: width.terminal.allowHorizontalScroll ? "active" : "default",
                 testID: "tmux-xterm-width-toggle-button",
               },
               {
