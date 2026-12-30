@@ -26,10 +26,20 @@ func (p *Projects) SetAgentLoad(active []AgentLoad) {
 	}
 	p.mu.Lock()
 	changed := !maps.Equal(p.load.dirs, load.dirs) || !maps.Equal(p.load.providers, load.providers)
+	var released []string
+	for name, count := range p.load.providers {
+		if load.providers[name] < count {
+			released = append(released, name)
+		}
+	}
+	notify := p.invalidateLocked(released)
 	p.load = load
 	waiting := len(p.waiting) > 0
 	p.mu.Unlock()
-	if changed && waiting {
+	if notify != nil {
+		notify(released)
+	}
+	if len(released) > 0 || changed && waiting {
 		p.Signal()
 	}
 }

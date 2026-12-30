@@ -367,7 +367,8 @@ func (s *Ideas) checkTurn(ctx context.Context, p protocol.IdeaPlan, end time.Tim
 	if !withinWindow(s.now(), end) {
 		return errors.New("start window closed before next turn")
 	}
-	if metered(p.Provider) && availableProvider(p, source(context.WithValue(ctx, quotaKey{}, p.Provider), p.AgentSession)) == "" {
+	ctx = context.WithValue(ctx, forceQuotaKey{}, true)
+	if metered(p.Provider) && (source == nil || availableProvider(p, source(context.WithValue(ctx, quotaKey{}, p.Provider), p.AgentSession)) == "") {
 		return errors.New("insufficient verified quota for next turn")
 	}
 	if !withinWindow(s.now(), end) {

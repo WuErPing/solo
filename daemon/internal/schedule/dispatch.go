@@ -42,7 +42,7 @@ func (s *Ideas) candidates() ([]protocol.Idea, error) {
 	now := s.now()
 	list := make([]protocol.Idea, 0)
 	for _, i := range s.records {
-		if due(i.Task, now) && s.standby["idea:"+i.ID] == nil {
+		if s.dueLocked(i, now) && s.standby["idea:"+i.ID] == nil {
 			list = append(list, i)
 		}
 	}
@@ -81,9 +81,12 @@ func (q *batchQuota) read(ctx context.Context, interactive bool) []protocol.Usag
 		return v
 	}
 	v := q.source(ctx, interactive)
-	q.readings[key] = v
+	if len(v) == 0 {
+		q.readings[key] = v
+	}
 	return v
 }
+
 func (s *Ideas) dispatchList(ctx context.Context, list []protocol.Idea, r Runner, source QuotaSource, launch func(func() error)) error {
 	var result error
 	quota := batchQuota{source: source, readings: make(map[lane][]protocol.UsageQuotaSnapshot)}
@@ -112,12 +115,12 @@ func (s *Ideas) dispatchOne(ctx context.Context, i protocol.Idea, r Runner, quot
 	}
 	key := "idea:" + i.ID
 	p := i.Task.Plan
-	provider := ""
+	var decision quotaDecision
 	if withinWindow(s.now(), end) {
 		if !s.projects.Ready(key, p.DependsOn) {
 			return nil
 		}
-		provider, err = s.choose(ctx, key, p, quota.read)
+		decision, err = s.chooseAllowed(ctx, key, p, quota.read, nil)
 		if err != nil {
 			return err
 		}
@@ -125,11 +128,12 @@ func (s *Ideas) dispatchOne(ctx context.Context, i protocol.Idea, r Runner, quot
 	if ctx.Err() != nil {
 		return nil
 	}
-	release, refund, ok := s.reserveIdea(key, p, provider, end)
+	provider := decision.provider
+	release, refund, ok := s.reserveIdea(key, p, decision, end)
 	if !ok {
 		return nil
 	}
-	job, err := s.claim(i, at, end, provider)
+	job, err := s.claimDecision(i, at, end, decision)
 	if err != nil || job == nil {
 		if provider != "" {
 			refund()
@@ -162,17 +166,14 @@ func (s *Ideas) selectedPlan(key string, p protocol.IdeaPlan, provider string) p
 	return p
 }
 
-func (s *Ideas) choose(ctx context.Context, key string, p protocol.IdeaPlan, source QuotaSource) (string, error) {
-	return s.chooseAllowed(ctx, key, p, source, nil)
-}
-
 // Restrict standby candidates before probing registry or account state.
-func (s *Ideas) chooseAllowed(ctx context.Context, key string, p protocol.IdeaPlan, source QuotaSource, allowed []string) (string, error) {
+func (s *Ideas) chooseAllowed(ctx context.Context, key string, p protocol.IdeaPlan, source QuotaSource, allowed []string) (quotaDecision, error) {
+	var d quotaDecision
 	if allowed != nil && p.Provider != "auto" && !slices.Contains(allowed, p.Provider) {
-		return "", errors.New("provider outside the allowed routes")
+		return d, errors.New("provider outside the allowed routes")
 	}
 	if !metered(p.Provider) {
-		return p.Provider, s.projects.Probe(p.Cwd, []string{p.Provider}, p.AgentSession)
+		return quotaDecision{provider: p.Provider}, s.projects.Probe(p.Cwd, []string{p.Provider}, p.AgentSession)
 	}
 	routes := s.projects.Routes(key)
 	if p.Provider != "auto" {
@@ -199,14 +200,20 @@ func (s *Ideas) chooseAllowed(ctx context.Context, key string, p protocol.IdeaPl
 		eligible = append(eligible, r)
 	}
 	if len(eligible) == 0 {
-		return "", errors.Join(rejected...)
+		return d, errors.Join(rejected...)
+	}
+	holds := make(map[string]automation.QuotaHold)
+	for _, r := range eligible {
+		if metered(r.Provider) {
+			holds[r.Provider] = s.projects.QuotaHold(r.Provider)
+		}
 	}
 	usage := routeQuota(ctx, eligible, source, p.AgentSession)
 	best, score := "", math.Inf(-1)
 	for _, r := range eligible {
 		remaining := .5
 		if metered(r.Provider) {
-			remaining = quotaRemaining(r.Provider, usage)
+			remaining = d.remaining(r.Provider, usage, p.Reserve, holds[r.Provider], s.now())
 			if remaining <= float64(p.Reserve) {
 				continue
 			}
@@ -216,7 +223,10 @@ func (s *Ideas) chooseAllowed(ctx context.Context, key string, p protocol.IdeaPl
 			best, score = r.Provider, n
 		}
 	}
-	return best, nil
+	if best != "" {
+		return quotaDecision{provider: best, hold: holds[best]}, nil
+	}
+	return d, nil
 }
 
 func routeQuota(ctx context.Context, routes []automation.Route, source QuotaSource, interactive bool) []protocol.UsageQuotaSnapshot {
@@ -235,28 +245,6 @@ func routeQuota(ctx context.Context, routes []automation.Route, source QuotaSour
 		return nil
 	}
 	return source(context.WithValue(ctx, quotaKey{}, want), interactive)
-}
-
-func quotaRemaining(provider string, usage []protocol.UsageQuotaSnapshot) float64 {
-	remaining := 101.
-	for _, snap := range usage {
-		if provider != snap.Provider {
-			continue
-		}
-		for _, q := range snap.Quotas {
-			if q.Name == "parallel" || (provider == "codex" && q.Name != "codex_primary" && q.Name != "codex_secondary") {
-				continue
-			}
-			if q.UsedPct == nil || *q.UsedPct < 0 || *q.UsedPct > 100 || math.IsNaN(*q.UsedPct) {
-				return 0
-			}
-			remaining = min(remaining, 100-*q.UsedPct)
-		}
-	}
-	if remaining > 100 {
-		return 0
-	}
-	return remaining
 }
 
 // One bounded queue per transport. Replacing a pending batch is safe because

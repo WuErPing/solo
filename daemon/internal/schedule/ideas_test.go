@@ -458,3 +458,36 @@ func TestImmediateIdeaHome(t *testing.T) {
 		t.Fatalf("result: %+v", got)
 	}
 }
+
+func TestKimiSubscriptionAdmission(t *testing.T) {
+	burst, total, code, balance := 12.87, 34.29, 34.29, 80.
+	qs := []protocol.UsageQuota{
+		{Name: "5h_limit", UsedPct: &burst},
+		{Name: "limit_month_total", UsedPct: &total},
+		{Name: "limit_month_code", UsedPct: &code},
+		{Name: "parallel"}, {Name: "extra_usage_balance", Used: &balance, Unit: "CNY"},
+	}
+	snap := []protocol.UsageQuotaSnapshot{{Provider: "kimi", Quotas: qs}}
+	plan := protocol.IdeaPlan{Provider: "kimi", Reserve: 10}
+	if got := availableProvider(plan, snap); got != "kimi" {
+		t.Fatalf("valid subscription rejected: %q", got)
+	}
+	for _, v := range []*float64{&burst, &total, &code} {
+		previous := *v
+		for _, n := range []float64{90, 100} {
+			*v = n
+			if got := availableProvider(plan, snap); got != "" {
+				t.Fatalf("reserve violated with %v%% used: %s", n, got)
+			}
+		}
+		*v = previous
+	}
+	qs[1].UsedPct = nil
+	if got := availableProvider(plan, snap); got != "" {
+		t.Fatalf("unknown monthly quota must wait: %s", got)
+	}
+	snap[0].Quotas = qs[3:]
+	if got := availableProvider(plan, snap); got != "" {
+		t.Fatalf("balance alone must not admit work: %s", got)
+	}
+}

@@ -28,7 +28,8 @@ func availableProvider(plan protocol.IdeaPlan, usage []protocol.UsageQuotaSnapsh
 		if plan.Provider != "auto" && plan.Provider != name {
 			continue
 		}
-		if n := quotaRemaining(name, usage); n > most {
+		var d quotaDecision
+		if n := d.remaining(name, usage, plan.Reserve, automation.QuotaHold{}, time.Now()); n > most {
 			most, best = n, name
 		}
 	}
@@ -132,16 +133,39 @@ func due(t *protocol.IdeaTask, now time.Time) bool {
 	return err == nil && !at.After(now) && !check.After(now)
 }
 
+// A released estimate can unblock a task before its fallback timer.
+// Holds are host-local. After restart the persisted check remains authoritative.
+func (s *Ideas) dueLocked(i protocol.Idea, now time.Time) bool {
+	if due(i.Task, now) {
+		return true
+	}
+	if i.Task == nil || i.Task.Status != "waiting" {
+		return false
+	}
+	for _, h := range s.waitHolds[i.ID] {
+		if s.projects.HoldChanged(h) {
+			return true
+		}
+	}
+	return false
+}
+
 // Revalidate the version and window under the lock AFTER the slow quota
 // check. Pause, cancel and edits from another device win until this commit.
 func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*protocol.StoredSchedule, error) {
+	return s.claimDecision(i, at, end, quotaDecision{provider: provider})
+}
+
+func (s *Ideas) claimDecision(i protocol.Idea, at, end time.Time, decision quotaDecision) (*protocol.StoredSchedule, error) {
+	provider := decision.provider
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	current := s.records[i.ID]
-	if current.Task != i.Task || i.Version != current.Version || !due(i.Task, now) || now.Before(at) {
+	if current.Task != i.Task || i.Version != current.Version || !s.dueLocked(i, now) || now.Before(at) {
 		return nil, nil
 	}
+	delete(s.waitHolds, i.ID)
 	t := *i.Task
 	i.Task = &t
 	t.NextAt = stamp(at)
@@ -158,18 +182,33 @@ func (s *Ideas) claim(i protocol.Idea, at, end time.Time, provider string) (*pro
 	}
 	if provider == "" {
 		t.Status = "waiting"
-		t.Reason = fmt.Sprintf("No available CLI with reported quota above %d%%", t.Plan.Reserve)
-		check := now.Add(5 * time.Minute)
+		t.Reason = decision.reason
+		check := decision.check
+		if !check.After(now) {
+			check = now.Add(5 * time.Minute)
+		}
+		if len(decision.pending) > 0 {
+			if s.waitHolds == nil {
+				s.waitHolds = make(map[string][]automation.QuotaHold)
+			}
+			s.waitHolds[i.ID] = decision.pending
+		}
 		if !end.IsZero() && check.After(end) {
 			check = end
 		}
 		t.CheckAt = stamp(check)
 		// Refreshing quota for the same slot must not invalidate an open
 		// editor. Edits merge into the current task under the same lock.
+		var err error
 		if t.NextAt == current.Task.NextAt {
-			return nil, s.storeLocked(i, false)
+			err = s.storeLocked(i, false)
+		} else {
+			err = s.putLocked(i, false)
 		}
-		return nil, s.putLocked(i, false)
+		if err == nil {
+			s.notify()
+		} // Re-arm the dispatch timer for the new CheckAt.
+		return nil, err
 	}
 	t.Status = "running"
 	if enabled(t.Plan.KeepRunning) {
@@ -294,7 +333,8 @@ func (s *Ideas) flushPendingLocked() error {
 
 // Re-check all dependencies after the quota request. Expiry and quota-only
 // updates need no worker slot and must not block anyone else in the queue.
-func (s *Ideas) reserveIdea(key string, plan protocol.IdeaPlan, provider string, end time.Time) (func(), func(), bool) {
+func (s *Ideas) reserveIdea(key string, plan protocol.IdeaPlan, decision quotaDecision, end time.Time) (func(), func(), bool) {
+	provider := decision.provider
 	if !withinWindow(s.now(), end) || provider == "" {
 		s.projects.Forget(key)
 		return func() {}, func() {}, true
@@ -302,5 +342,9 @@ func (s *Ideas) reserveIdea(key string, plan protocol.IdeaPlan, provider string,
 	if !s.projects.Ready(key, plan.DependsOn) {
 		return nil, nil, false
 	}
-	return s.projects.Reserve(key, plan.Cwd, []string{provider}, plan.Priority)
+	release, refund, ok := s.projects.ReserveChecked(key, plan.Cwd, []string{provider}, plan.Priority, decision.hold)
+	if !ok && decision.hold != (automation.QuotaHold{}) && s.projects.HoldChanged(decision.hold) {
+		s.notify()
+	}
+	return release, refund, ok
 }

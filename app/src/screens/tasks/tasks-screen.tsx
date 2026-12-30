@@ -84,7 +84,7 @@ function TaskRow({ item: t, history, open }: { item: Task; history: boolean; ope
       ) : null}
       <RunNotice task={t} />
       {!history && t.detail ? (
-        <Text style={styles.meta} numberOfLines={3}>
+        <Text style={styles.meta} numberOfLines={t.status === "waiting" ? undefined : 3}>
           {t.detail}
         </Text>
       ) : null}

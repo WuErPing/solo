@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,13 +17,16 @@ type Projects struct {
 	load  agentUsage
 	Flows *Workflows
 	control
-	mu        sync.Mutex
-	busy      map[string]chan struct{}
-	used      map[string]int
-	waiting   map[string]candidate
-	policy    Policy
-	succeeded func(string) bool
-	onRelease func()
+	mu              sync.Mutex
+	busy            map[string]chan struct{}
+	used            map[string]int
+	waiting         map[string]candidate
+	policy          Policy
+	succeeded       func(string) bool
+	onRelease       func()
+	invalidateUsage func([]string)
+	onUsageRelease  func([]string)
+	quotaEpoch      map[string]uint64
 }
 
 type candidate struct {
@@ -37,6 +41,56 @@ func (p *Projects) Configure(policy Policy, succeeded func(string) bool) {
 }
 
 func (p *Projects) OnRelease(f func()) { p.mu.Lock(); p.onRelease = f; p.mu.Unlock() }
+
+// QuotaHold is the estimated outstanding consumption, in percentage points.
+// A completed run invalidates its pre-run reading even if the count is back to zero.
+type QuotaHold struct {
+	provider string
+	epoch    uint64
+	Percent  int
+}
+
+func (p *Projects) QuotaHold(provider string) QuotaHold {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.holdLocked(provider)
+}
+
+func (p *Projects) HoldChanged(h QuotaHold) bool {
+	return p.QuotaHold(h.provider) != h
+}
+
+func (p *Projects) holdLocked(provider string) QuotaHold {
+	estimate, ok := p.policy.QuotaEstimatePct[provider]
+	if !ok {
+		estimate = 5
+	}
+	return QuotaHold{provider: provider, epoch: p.quotaEpoch[provider], Percent: estimate * p.inUse(provider)}
+}
+
+// OnUsageRelease evicts cached readings before new holds become visible.
+// invalidate must only evict local entries. Notify subscribers after unlocking.
+func (p *Projects) OnUsageRelease(invalidate, notify func([]string)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.invalidateUsage, p.onUsageRelease = invalidate, notify
+}
+
+func (p *Projects) invalidateLocked(names []string) func([]string) {
+	if len(names) == 0 {
+		return nil
+	}
+	if p.quotaEpoch == nil {
+		p.quotaEpoch = make(map[string]uint64)
+	}
+	for _, name := range names {
+		p.quotaEpoch[name]++
+	}
+	if p.invalidateUsage != nil {
+		p.invalidateUsage(names)
+	}
+	return p.onUsageRelease
+}
 
 func (p *Projects) HasDependencies(key string) bool {
 	return p != nil && len(p.policy.DependsOn[key]) > 0
@@ -157,6 +211,12 @@ func (p *Projects) Admit(key, dir string, providers []string, priority int) (fun
 // Reserve binds a refund to exactly one admission and one accounting day.
 // The caller may refund only when it failed to acquire the durable claim.
 func (p *Projects) Reserve(key, dir string, providers []string, priority int) (release, refund func(), ok bool) {
+	return p.ReserveChecked(key, dir, providers, priority, QuotaHold{})
+}
+
+// ReserveChecked validates the reading's hold and acquires capacity in one
+// critical section. Losing a race must never debit the daily budget.
+func (p *Projects) ReserveChecked(key, dir string, providers []string, priority int, hold QuotaHold) (release, refund func(), ok bool) {
 	if p == nil {
 		return func() {}, func() {}, true
 	}
@@ -168,6 +228,9 @@ func (p *Projects) Reserve(key, dir string, providers []string, priority int) (r
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.reasons, key)
+	if hold.provider != "" && (!slices.Contains(providers, hold.provider) || hold != p.holdLocked(hold.provider)) {
+		return nil, nil, false
+	}
 	if p.modeLocked() != "active" {
 		delete(p.waiting, key)
 		return nil, nil, false
@@ -196,10 +259,14 @@ func (p *Projects) Reserve(key, dir string, providers []string, priority int) (r
 	}
 	delete(p.waiting, key)
 	day := p.state.Day
-	return p.reserve(c.dir, providers), sync.OnceFunc(func() { p.refund(providers, day) }), true
+	var refunded atomic.Bool
+	return p.reserve(c.dir, providers, &refunded), sync.OnceFunc(func() {
+		refunded.Store(true)
+		p.refund(providers, day)
+	}), true
 }
 
-func (p *Projects) reserve(dir string, providers []string) func() {
+func (p *Projects) reserve(dir string, providers []string, refunded *atomic.Bool) func() {
 	if p.busy == nil {
 		p.busy = make(map[string]chan struct{})
 		p.used = make(map[string]int)
@@ -218,12 +285,21 @@ func (p *Projects) reserve(dir string, providers []string) func() {
 		for _, v := range names {
 			p.used[v]--
 		}
+		// A failed claim consumed no quota. Retrying it immediately here
+		// would spin on a persistent storage error.
+		var changed func([]string)
+		var wake func()
+		if refunded == nil || !refunded.Load() {
+			changed = p.invalidateLocked(names)
+			wake = p.onRelease
+		}
 		close(done)
-		wake := p.onRelease
-		pending := len(p.waiting) > 0
 		p.broadcastLocked()
 		p.mu.Unlock()
-		if pending && wake != nil {
+		if changed != nil {
+			changed(names)
+		}
+		if wake != nil {
 			wake()
 		}
 	})
@@ -241,7 +317,7 @@ func (p *Projects) acquire(dir string, providers []string) (func(), <-chan struc
 	if done := p.busy[dir]; done != nil {
 		return nil, done
 	}
-	return p.reserve(dir, providers), nil
+	return p.reserve(dir, providers, nil), nil
 }
 
 func (p *Projects) Restore(dir string, providers []string) (func(), bool) {

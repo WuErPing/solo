@@ -210,22 +210,22 @@ func (b *standbyBinding) eligible(o standbyOffer, now time.Time) bool {
 	return !now.Before(o.Seen.Add(b.grace)) && (!now.Before(due.Add(b.grace)) || b.shouldContinue(o) && len(o.Pending) > 0)
 }
 
-func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now time.Time, source QuotaSource) (automation.WorkerRequest, string, string, error) {
+func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now time.Time, source QuotaSource) (automation.WorkerRequest, quotaDecision, string, error) {
 	req := offer.Request
 	if offer.Hosted != b.Hosted || b.Hosted && b.Credentials != "local-cli" {
-		return req, "", "", errors.New("both hosts must explicitly authorize hosted execution and local credentials")
+		return req, quotaDecision{}, "", errors.New("both hosts must explicitly authorize hosted execution and local credentials")
 	}
 	if err := b.validate(req); err != nil {
-		return req, "", "", err
+		return req, quotaDecision{}, "", err
 	}
 	canonicalDir, err := filepath.EvalSymlinks(b.dir)
 	if err != nil || canonicalDir != filepath.Clean(b.dir) {
-		return req, "", "", errors.New("standby working directory must exist and be canonical")
+		return req, quotaDecision{}, "", errors.New("standby working directory must exist and be canonical")
 	}
 	req.Job.Cwd = new(b.dir)
 	if req.Legacy {
 		if limitsReached(&req.Job, now) {
-			return req, "", "", nil
+			return req, quotaDecision{}, "", nil
 		}
 		provider := req.Job.Target.ProviderID
 		if cfg := req.Job.Target.Config; cfg != nil {
@@ -234,25 +234,25 @@ func (b *standbyBinding) prepare(ctx context.Context, offer standbyOffer, now ti
 			req.Job.Target.Config = &copyCfg
 			provider = cfg.Provider
 		}
-		return req, provider, offer.Due, b.store.Projects().Probe(b.dir, []string{provider}, false)
+		return req, quotaDecision{provider: provider}, offer.Due, b.store.Projects().Probe(b.dir, []string{provider}, false)
 	}
 	req.Plan.Cwd = b.dir
 	if err := validatePlan(req.Plan); err != nil {
-		return req, "", "", err
+		return req, quotaDecision{}, "", err
 	}
 	at, end, err := currentSlot(protocol.IdeaTask{Plan: req.Plan, NextAt: offer.Due}, now)
 	if err != nil || !withinWindow(now, end) {
-		return req, "", "", err
+		return req, quotaDecision{}, "", err
 	}
 	req.End = end
 	ideas := b.store.Ideas
-	provider, err := ideas.chooseAllowed(ctx, b.Task, req.Plan, source, b.Providers)
+	decision, err := ideas.chooseAllowed(ctx, b.Task, req.Plan, source, b.Providers)
 	if err != nil {
-		return req, "", "", err
+		return req, quotaDecision{}, "", err
 	}
-	req.Plan = ideas.selectedPlan(b.Task, req.Plan, provider)
-	req.Job.Target.ProviderID = provider
-	return req, provider, stamp(at), nil
+	req.Plan = ideas.selectedPlan(b.Task, req.Plan, decision.provider)
+	req.Job.Target.ProviderID = decision.provider
+	return req, decision, stamp(at), nil
 }
 
 func (b *standbyBinding) take(ctx context.Context, offer standbyOffer, now time.Time, source QuotaSource) (*automation.WorkerRequest, error) {
@@ -262,7 +262,8 @@ func (b *standbyBinding) take(ctx context.Context, offer standbyOffer, now time.
 		return nil, nil
 	}
 	begin := time.Now()
-	req, provider, scheduled, err := b.prepare(ctx, offer, now, source)
+	req, decision, scheduled, err := b.prepare(ctx, offer, now, source)
+	provider := decision.provider
 	if err != nil {
 		projects.Block(b.Task, err.Error())
 		return nil, err
@@ -274,7 +275,7 @@ func (b *standbyBinding) take(ctx context.Context, offer standbyOffer, now time.
 	if !slices.Contains(b.Providers, provider) {
 		return nil, errors.New("selected provider is not allowed by standby configuration")
 	}
-	release, refund, ok := projects.Reserve(b.Task, b.dir, []string{provider}, req.Plan.Priority)
+	release, refund, ok := projects.ReserveChecked(b.Task, b.dir, []string{provider}, req.Plan.Priority, decision.hold)
 	if !ok {
 		return nil, nil
 	}

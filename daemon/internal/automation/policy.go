@@ -14,18 +14,19 @@ import (
 // Policy is read once at daemon startup. Task identifiers are namespaced
 // because the three schedulers have independent ID spaces.
 type Policy struct {
-	Verification   map[string]Verification        `json:"verification"`
-	DailyRuns      map[string]int                 `json:"dailyRuns"`
-	EstimateMicros map[string]int                 `json:"estimateMicros"`
-	AutoRoutes     map[string][]Route             `json:"autoRoutes"`
-	Workflows      map[string]map[string][]string `json:"workflows"`
-	MaxWorkers     int                            `json:"maxWorkers"`
-	Providers      map[string]int                 `json:"providers"`
-	Priority       map[string]int                 `json:"priority"`
-	DependsOn      map[string][]string            `json:"dependsOn"`
-	Wake           bool                           `json:"wake"`
-	Notify         bool                           `json:"notify"`
-	IdleMinutes    int                            `json:"idleMinutes"`
+	QuotaEstimatePct map[string]int                 `json:"quotaEstimatePct"`
+	Verification     map[string]Verification        `json:"verification"`
+	DailyRuns        map[string]int                 `json:"dailyRuns"`
+	EstimateMicros   map[string]int                 `json:"estimateMicros"`
+	AutoRoutes       map[string][]Route             `json:"autoRoutes"`
+	Workflows        map[string]map[string][]string `json:"workflows"`
+	MaxWorkers       int                            `json:"maxWorkers"`
+	Providers        map[string]int                 `json:"providers"`
+	Priority         map[string]int                 `json:"priority"`
+	DependsOn        map[string][]string            `json:"dependsOn"`
+	Wake             bool                           `json:"wake"`
+	Notify           bool                           `json:"notify"`
+	IdleMinutes      int                            `json:"idleMinutes"`
 }
 
 func ReadPolicy(home string) (Policy, error) {
@@ -70,6 +71,11 @@ func validKey(key string) bool {
 func (cfg Policy) Validate() error {
 	if cfg.MaxWorkers < 0 || cfg.MaxWorkers > 128 || cfg.IdleMinutes < 0 || cfg.IdleMinutes > 10080 {
 		return errors.New("invalid scheduler limits")
+	}
+	for provider, n := range cfg.QuotaEstimatePct {
+		if (provider != "kimi" && provider != "codex") || n < 0 || n > 100 {
+			return fmt.Errorf("invalid quota estimate for %q", provider)
+		}
 	}
 	for provider, n := range cfg.Providers {
 		if provider == "" || n < 1 || n > 128 {

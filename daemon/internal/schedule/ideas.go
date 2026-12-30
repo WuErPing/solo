@@ -34,17 +34,18 @@ type ideaExecution struct {
 // Ideas owns a host's inbox and queue. Published records are immutable. Writes
 // replace the whole record only after the durable snapshot has been committed.
 type Ideas struct {
-	db       *taskdb.DB
-	standby  map[string]*standbyBinding
-	projects *automation.Projects
-	recovery bool
-	wake     chan struct{}
-	mu       sync.Mutex
-	active   map[string]*ideaExecution
-	path     string
-	now      func() time.Time
-	records  map[string]protocol.Idea
-	loadErr  error
+	waitHolds map[string][]automation.QuotaHold
+	db        *taskdb.DB
+	standby   map[string]*standbyBinding
+	projects  *automation.Projects
+	recovery  bool
+	wake      chan struct{}
+	mu        sync.Mutex
+	active    map[string]*ideaExecution
+	path      string
+	now       func() time.Time
+	records   map[string]protocol.Idea
+	loadErr   error
 }
 
 func newIdeas(path string, now func() time.Time) *Ideas {
@@ -152,6 +153,9 @@ func (s *Ideas) storeLocked(i protocol.Idea, remove bool) error {
 	}
 	if err := s.persist(next, i.ID); err != nil {
 		return fmt.Errorf("save ideas: %w", err)
+	}
+	if remove || i.Task == nil || i.Task.Status != "waiting" {
+		delete(s.waitHolds, i.ID)
 	}
 	s.records = next
 	return nil
