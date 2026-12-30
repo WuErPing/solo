@@ -34,6 +34,14 @@ make dev-web
 
 Open **Projects** on a host card, choose a workspace, and start an agent. Solo supports **Claude Code, Codex, Kimi, OpenCode, and Pi**. Run `solo-cli provider ls` to check what the daemon can use. Install tmux on the host if you also want to control terminal sessions.
 
+### Recover a Codex session after a model change
+
+Run `solo-cli provider models codex` on the host to see the models offered by the signed-in Codex CLI. Solo queries `model/list` without starting a turn. When the CLI cannot return a catalog, **Codex default** lets the CLI choose its own model.
+
+If a saved model is missing from the catalog, the session keeps its original model ID and shows **Select model**. Open **Details** above the message box to read the full error. Choose an available model in the same session. Solo saves the selection for the next turn and across host restarts. Changing the model does not resend the failed message.
+
+When you reopen a retained Codex session after a host restart, Solo reads up to 1,000 recent turns from the local Codex CLI. This restores user and assistant text, including repeated prompts and failed attempts, without resending anything. Tool output, reasoning and attachments are omitted. Large histories may show only the most recent pages. Recovery requires the saved thread and a CLI that supports `thread/turns/list`. Ephemeral sessions have no saved history.
+
 ### Connect Android or another computer
 
 1. On the host, run `solo-cli daemon pair` to display the pairing code again. This requires Relay to be enabled.
@@ -85,6 +93,16 @@ On Android, the menu opens the host sidebar. Press Back to close it in place. On
 - **Review changes** opens the workspace diff, which may include your own edits. Check test results separately. From a Markdown preview, use **Draft** to edit a prompt or **Start in tmux…** to inspect the command and directory. The default **Reference** mode leaves the prompt unsent.
 
 **Reconnection.** Solo retries immediately, stays quiet for three seconds, then shows a reconnecting indicator. The offline warning requires both 15 seconds without a connection and at least three failed probe rounds. Direct and Relay failures in the same round count once. Returning to the foreground, changing networks, or selecting **Retry** starts a fresh check.
+
+### Preview an HTML page
+
+Open a workspace file ending in `.html` or `.htm`. **Source** shows the original text. Large files use a scrolling plain-text view with line numbers. **Stop preview** closes the renderer while keeping the tab open. Use **Reload preview** to start again. Update both the app and the Solo host for this feature.
+
+- Use **Workspace actions → Preview local server** to inspect an HTTP server running on the paired host. Enter `5173` or `http://localhost:3000/docs`. Solo reads the page from the host's IPv4 loopback interface over the existing session. This also works through the relay. There is no need to expose the port on your network.
+- **Live** checks for changes about every 3.5 seconds while the preview is active. Select **Live** to pause or **Paused** to resume. Unsaved changes in the rendered page may be lost on refresh.
+- Scripts start disabled. Use **JS off → Run scripts** only for a trusted project. This enables scripts for the current preview and subsequent updates. **Console** shows page messages, runtime errors and missing resource warnings. Disable scripts or close the preview to stop execution.
+- Local images, stylesheets and fonts must be inside the workspace. Hidden paths, symbolic links, external assets and redirects are blocked. The snapshot is limited to 96 files, 8 MiB of input, 8 MiB of rendered markup and 100,000 elements. Very large pages can still be inspected with **Source** up to the input size limit.
+- Server previews support HTML, static resources and bundled JavaScript modules served by the chosen port. Solo issues GET requests only. Login cookies, API calls from the page, WebSockets, hot module replacement and arbitrary remote URLs are not supported. **Live** reloads the snapshot when it changes.
 
 ### Tmux dashboard
 
@@ -142,11 +160,15 @@ Existing schedules and loops appear in **Tasks** with their original identifiers
 
 On a `taskControl` host, open **Tasks → Manage** to inspect reservations, pause new dispatches, drain active work or launch an explicitly configured workflow. A local pause may still need confirmation from the standby coordinator. **Execution history → Preflight** checks local settings without starting an agent or running verification. **Retry safely** requires evidence that the previous attempt did not submit work. **Run now** queues an additional execution that may repeat side effects.
 
-**Auto** defaults to Kimi and Codex. It filters metered providers by the lowest remaining quota window, with a **20%** threshold by default. Eligible providers are ranked using quota, recent outcomes, configured suitability, capacity and run duration. The selected account stays fixed throughout the run. If no provider has enough verified quota, Solo checks again about every five minutes within the window. This check cannot cap spending. See [Ideas and Tasks](../product/ideas.md) for missed windows and interrupted runs.
+**Auto** defaults to Kimi and Codex. It filters metered providers by the lowest remaining quota window, with a **20%** threshold by default. Eligible providers are ranked using quota, recent outcomes, configured suitability, capacity and run duration. The selected account stays fixed throughout the run. If several windows block a provider, Solo checks it again after the last blocking window is expected to reset. Auto checks the earliest candidate that could recover. Missing readings or reset times trigger a five-minute fallback. The start window still applies.
+
+By default, each active task on a provider reduces the remaining quota used for admission by five percentage points. A task waiting only on this estimate can be reconsidered as soon as the other task ends. Adjust `quotaEstimatePct` per provider in [scheduler.json](../product/task-scheduler.md). Estimates cannot cap actual spending. See [Ideas and Tasks](../product/ideas.md) for missed windows and interrupted runs.
 
 For Kimi tasks, sign in with `kimi login` on the execution host. Solo starts a fresh `kimi acp` session. It uses the CLI's default model and thinking effort unless you set them under **Advanced options**. In `yolo` mode routine commands and file edits can proceed automatically. A request for manual permission fails the run. Check for partial work before retrying. Set `KIMI_CODE_PATH` to an absolute executable path if the daemon cannot find Kimi Code. See [Kimi scheduling](../product/ideas.md#kimi-code-定时执行) for lookup order and legacy hosts.
 
 ### Usage tracking
+
+While visible, **Usage** refreshes every minute and after a reset, a task completion or a host reconnect. The dashboard and scheduler share provider readings for up to one minute. The dashboard shows the provider's measured usage, without subtracting scheduling estimates.
 
 The commands below use `solo-usage`, which ships in the Darwin build. If `~/.solo/usage.json` already exists, preserve its entries. Otherwise, preview the starter file with `solo-usage init --print` and create it with `solo-usage init`. Enable the required providers on the host. Check the result with `solo-usage fetch --json`.
 
