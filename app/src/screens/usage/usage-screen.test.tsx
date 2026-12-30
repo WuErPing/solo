@@ -7,6 +7,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageResult } from "@/hooks/use-usage";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
+import { useUsageLayouts } from "@/stores/usage-layout";
+import { UsageEditor } from "./usage-order";
+import { UsageDashboardScreen } from "./usage-dashboard-screen";
 import { UsageScreen } from "@/screens/usage/usage-screen";
 
 const { usageResult } = vi.hoisted(() => ({
@@ -15,15 +18,46 @@ const { usageResult } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: { getItem: async () => null, setItem: async () => undefined },
+}));
+vi.mock("@/components/draggable-list", () => ({
+  DraggableList: ({ data, renderItem, ListFooterComponent, ListEmptyComponent }: {
+    data: string[];
+    renderItem: (args: {item: string; index: number; drag: () => void}) => React.ReactNode;
+    ListFooterComponent?: React.ReactNode;
+    ListEmptyComponent?: React.ReactNode;
+  }) => <>
+    {data.map((item, index) => <React.Fragment key={item}>{renderItem({ item, index, drag: vi.fn() })}</React.Fragment>)}
+    {!data.length && ListEmptyComponent}
+    {ListFooterComponent}
+  </>,
+}));
+
+vi.mock("@/components/headers/back-header", () => ({
+  BackHeader: ({ rightContent }: { rightContent: React.ReactNode }) => <header>{rightContent}</header>,
+}));
+vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => true }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({bottom: 0}) }));
+vi.mock("@/hooks/use-aggregated-usage", () => ({
+  useAggregatedUsage: () => ({
+    groups: [
+      { serverId: "empty", snapshots: [], errors: {} },
+      { serverId: "loaded", ...usageResult.current },
+    ],
+    configuredHosts: [], isInitialLoad: false, isRevalidating: false, refreshAll: vi.fn(),
+  }),
+}));
+
 vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
-  View: ({ children, testID, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("div", { ...nativeDomProps(props), "data-testid": testID }, children),
+  View: ({ children, testID, accessibilityLabel, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("div", { ...nativeDomProps(props), "data-testid": testID, "aria-label": accessibilityLabel }, children),
   Text: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("span", nativeDomProps(props), children),
-  Pressable: ({ children, onPress, ...props }: React.PropsWithChildren<{ onPress?: () => void } & Record<string, unknown>>) =>
-    React.createElement("button", { type: "button", onClick: onPress, ...nativeDomProps(props) }, children),
+  Pressable: ({ children, onPress, testID, accessibilityRole, accessibilityLabel, ...props }: React.PropsWithChildren<{ onPress?: () => void } & Record<string, unknown>>) =>
+    React.createElement("button", { type: "button", onClick: onPress, "data-testid": testID, "aria-label": accessibilityLabel, role: accessibilityRole, ...nativeDomProps(props) }, children),
   ScrollView: ({ children, refreshControl, ...props }: React.PropsWithChildren<{ refreshControl?: React.ReactNode } & Record<string, unknown>>) =>
     React.createElement("div", { ...nativeDomProps(props), "data-has-refresh": refreshControl ? "true" : "false" }, refreshControl, children),
   RefreshControl: ({ refreshing }: { refreshing?: boolean }) =>
@@ -70,6 +104,8 @@ vi.mock("@/hooks/use-is-focused", () => ({
 }));
 
 vi.mock("lucide-react-native", () => ({
+  Pin: () => null, PinOff: () => null, Eye: () => null, EyeOff: () => null,
+  ListOrdered: () => null, GripVertical: () => null, RotateCcw: () => null, Check: () => null,
   AlertTriangle: () => React.createElement("span", { "data-icon": "AlertTriangle" }),
   FolderOpen: () => React.createElement("span", { "data-icon": "FolderOpen" }),
   Gauge: () => React.createElement("span", { "data-icon": "Gauge" }),
@@ -155,6 +191,7 @@ describe("UsageScreen", () => {
   let container: HTMLElement | null = null;
 
   beforeEach(() => {
+    useUsageLayouts.setState({layouts: {}});
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -170,6 +207,70 @@ describe("UsageScreen", () => {
     container?.remove();
     container = null;
     usageResult.current = null;
+  });
+
+  it("retains direct drag handles on phones if other hosts have no cards", async () => {
+    usageResult.current = makeUsageResult({
+      snapshots: ["codex", "kimi"].map(provider => makeUsageQuotaSnapshot({ provider })),
+    });
+    await act(async () => { root?.render(<UsageDashboardScreen />); });
+    expect(container?.querySelector('[data-testid="usage-drag-codex"]')).toBeTruthy();
+    expect(container?.querySelector('[data-testid="usage-drag-kimi"]')).toBeTruthy();
+  });
+
+  it("does not change the edited host when slower readings arrive or the current host disconnects", async () => {
+    const group = (serverId: string) => ({
+      serverId, serverLabel: serverId, snapshots: [makeUsageQuotaSnapshot({ provider: "kimi" })], errors: {},
+    });
+    const show = async (...hosts: string[]) => act(async () => {
+      root?.render(<UsageEditor groups={hosts.map(group)} />);
+    });
+    await show("b");
+    await show("a", "b");
+    const hide = () => container!.querySelector<HTMLElement>('[data-testid="usage-hide-kimi"]');
+    await act(async () => { hide()!.click(); });
+    expect(useUsageLayouts.getState().layouts.b?.hidden).toEqual(["kimi"]);
+    expect(useUsageLayouts.getState().layouts.a).toBeUndefined();
+    await show("a");
+    expect(hide()).toBeNull();
+    await act(async () => {
+      Array.from(container!.querySelectorAll("button")).find(el => el.textContent === "a")!.click();
+    });
+    expect(hide()).not.toBeNull();
+  });
+
+  it("keeps failed providers in place, supports pins and lets users recover an entirely hidden list", async () => {
+    usageResult.current = makeUsageResult({
+      snapshots: ["deepseek", "codex"].map(provider => makeUsageQuotaSnapshot({ provider })),
+      errors: { kimi: "Quota unavailable", codex: "stale error" },
+    });
+    await act(async () => { root?.render(<UsageScreen serverId="server-1" />); });
+    const order = () => [...container!.querySelectorAll('[data-testid^="usage-card-"]')].map(el =>
+      el.getAttribute("data-testid")?.slice("usage-card-".length));
+    const click = async (id: string) => act(async () => {
+      container!.querySelector<HTMLElement>('[data-testid="' + id + '"]')!.click();
+    });
+    expect(order()).toEqual(["codex", "kimi", "deepseek"]);
+    expect(container!.textContent).not.toContain("stale error");
+    await click("usage-edit");
+    await click("usage-pin-kimi");
+    await click("usage-hide-deepseek");
+    await click("usage-done");
+    expect(order()).toEqual(["kimi", "codex"]);
+    await click("usage-edit");
+    await click("usage-hide-kimi");
+    await click("usage-hide-codex");
+    await click("usage-done");
+    expect(order()).toEqual([]);
+    expect(container!.textContent).not.toContain("solo-usage init");
+    await click("usage-manage-hidden");
+    await click("usage-show-deepseek");
+    await click("usage-done");
+    expect(order()).toEqual(["deepseek"]);
+    await click("usage-edit");
+    await click("usage-reset");
+    await click("usage-done");
+    expect(order()).toEqual(["codex", "kimi", "deepseek"]);
   });
 
   it("renders provider cards for loaded snapshots", async () => {

@@ -234,6 +234,10 @@ For Kimi tasks, sign in with `kimi login` on the execution host. Solo starts a f
 
 While visible, **Usage** refreshes every minute and after a reset, a task completion or a host reconnect. The dashboard and scheduler share provider readings for up to one minute. The dashboard shows the provider's measured usage, without subtracting scheduling estimates.
 
+To rearrange cards, hold the grip beside a provider name and drag it up or down. On a grid or a dashboard with several hosts, open **Edit** (排序) and select the host first. **Pin** keeps a provider above the others. Drag within the pinned or unpinned group to order it. **Hide** moves the card to the hidden list. The host keeps collecting usage for hidden providers.
+
+The app saves these choices on this device for each host. The dashboard and the host's Usage page share them. Choose **Edit → Show** to bring back one card or **Reset order and show all** to remove pins and restore Codex, Kimi, DeepSeek, Qoder and Xiaomi MiMo in that order, followed by other configured providers. If every card is hidden, **Manage cards** opens the same editor.
+
 The commands below use `solo-usage`, which ships in the Darwin build. If `~/.solo/usage.json` already exists, preserve its entries. Otherwise, preview the starter file with `solo-usage init --print` and create it with `solo-usage init`. Enable the required providers on the host. Check the result with `solo-usage fetch --json`.
 
 | Usage provider | Account or credential on the host |

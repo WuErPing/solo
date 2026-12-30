@@ -1,16 +1,16 @@
 import { ReadIssue } from "@/components/host-read-state";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useNowMs } from "@/hooks/use-now";
 import { useIsFocused } from "@/hooks/use-is-focused";
-import { Gauge, LayoutDashboard, RefreshCw } from "lucide-react-native";
+import { Gauge, LayoutDashboard } from "lucide-react-native";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
 import { useAggregatedUsage } from "@/hooks/use-aggregated-usage";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { UsageProviderCard, UsageProviderErrorCard } from "./usage-provider-card";
+import { UsageActions, UsageCards, UsageEditor } from "./usage-order";
 
 export function UsageDashboardScreen() {
   const { theme } = useUnistyles();
@@ -18,7 +18,7 @@ export function UsageDashboardScreen() {
   const isCompact = useIsCompactFormFactor();
   const isFocused = useIsFocused();
   const {
-    groups,
+    groups: readings,
     configuredHosts,
     isInitialLoad,
     isRevalidating,
@@ -26,37 +26,32 @@ export function UsageDashboardScreen() {
     refreshAll,
   } = useAggregatedUsage(isFocused);
 
+  const [editor, setEditor] = useState<string | null>(null);
   const handleRefresh = useCallback(() => {
     refreshAll({ forceRefresh: true });
   }, [refreshAll]);
 
   const recovering = configuredHosts.some((host) => !host.isConnected && host.availability !== "offline");
+  // A connected host without quota providers should not disable direct dragging.
+  const groups = readings.filter((group) => group.snapshots.length || Object.keys(group.errors).length);
   const hasSnapshots = groups.some((group) => group.snapshots.length > 0);
   const now = useNowMs(30_000, isFocused && hasSnapshots);
-  const hasProviderErrors = groups.some((group) => Object.keys(group.errors).length > 0);
+  const hasData = groups.length > 0;
 
   return (
     <View style={styles.container}>
       <BackHeader
         title="Usage"
-        rightContent={
-          <View style={styles.headerRight}>
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={RefreshCw}
-              onPress={handleRefresh}
-              loading={isRevalidating}
-              disabled={isInitialLoad}
-              testID="usage-refresh-button"
-            >
-              Refresh
-            </Button>
-          </View>
-        }
+        rightContent={<UsageActions editing={editor !== null} setEditing={(open) => setEditor(open ? "" : null)}
+          hasData={hasData} busy={isRevalidating} pending={isInitialLoad} onRefresh={handleRefresh} />}
       />
 
-      <ScrollView
+      {editor !== null ? <UsageEditor groups={groups} initialHost={editor} /> :
+        isCompact && groups.length === 1 && !isInitialLoad ? <>
+          <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} />
+          <UsageCards group={groups[0]} now={now} onEdit={() => setEditor(groups[0].serverId)}
+            list={{ refreshing: isRevalidating, onRefresh: handleRefresh }} />
+        </> : <ScrollView
         style={styles.scrollView}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}
         refreshControl={
@@ -74,7 +69,7 @@ export function UsageDashboardScreen() {
             <Gauge size={32} color={theme.colors.foregroundMuted} />
             <Text style={styles.loadingText}>Loading usage...</Text>
           </View>
-        ) : error && !hasSnapshots && !hasProviderErrors ? null : !hasSnapshots && !hasProviderErrors ? (
+        ) : error && !hasData ? null : !hasData ? (
           <View style={styles.emptyContainer}>
             <LayoutDashboard size={48} color={theme.colors.foregroundMuted} />
             {configuredHosts.length === 0 ? (
@@ -106,36 +101,11 @@ export function UsageDashboardScreen() {
           </View>
         ) : (
           <View style={isCompact ? styles.usageGridCompact : styles.usageGrid}>
-            {groups.flatMap((group) => {
-              const snapshotProviderIds = new Set(
-                group.snapshots.map((snapshot) => snapshot.provider),
-              );
-              const cards = group.snapshots.map((snapshot) => (
-                <UsageProviderCard
-                  key={`${group.serverId}:${snapshot.provider}`}
-                  snapshot={snapshot}
-                  now={now}
-                  hostLabel={group.serverLabel}
-                />
-              ));
-              for (const [provider, message] of Object.entries(group.errors)) {
-                if (snapshotProviderIds.has(provider)) {
-                  continue;
-                }
-                cards.push(
-                  <UsageProviderErrorCard
-                    key={`${group.serverId}:${provider}:error`}
-                    provider={provider}
-                    message={message}
-                    hostLabel={group.serverLabel}
-                  />,
-                );
-              }
-              return cards;
-            })}
+            {groups.map((group) => <UsageCards key={group.serverId} group={group} now={now}
+              onEdit={() => setEditor(group.serverId)} />)}
           </View>
         )}
-      </ScrollView>
+      </ScrollView>}
     </View>
   );
 }
@@ -151,11 +121,6 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     padding: 16,
     gap: 16,
-  },
-  headerRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
   },
   usageGrid: {
     flexDirection: "row",

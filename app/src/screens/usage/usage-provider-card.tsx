@@ -1,13 +1,15 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { View, Text } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { AlertTriangle, Gauge, Server } from "lucide-react-native";
+import { AlertTriangle, Gauge, Pin, Server } from "lucide-react-native";
 import type { UsageQuota, UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { formatTimeAgo } from "@/utils/time";
 import { QuotaProgress, usagePercentages } from "./quota-progress";
 import { KimiQuotas } from "./kimi-quotas";
 
-function capitalize(value: string): string {
+export function providerName(value: string): string {
+  if (value === "deepseek") return "DeepSeek";
+  if (value === "xiaomimimo") return "Xiaomi MiMo";
   if (value.length === 0) {
     return value;
   }
@@ -66,31 +68,29 @@ function QuotaRow({ quota, now }: { quota: UsageQuota; now: number }) {
 }
 
 export function UsageProviderCard({
-  snapshot,
-  now,
-  hostLabel,
+  provider, snapshot, message, now, hostLabel, handle, pinned,
 }: {
-  snapshot: UsageQuotaSnapshot;
+  provider: string;
+  snapshot?: UsageQuotaSnapshot;
+  message?: string;
   now: number;
   hostLabel?: string;
+  handle?: ReactNode;
+  pinned: boolean;
 }) {
   const { theme } = useUnistyles();
-
   return (
-    <View style={styles.card}>
+    <View style={styles.card} testID={"usage-card-" + provider}>
       <View style={styles.cardHeader}>
         <View style={styles.cardTitleRow}>
-          <Gauge size={16} color={theme.colors.foregroundMuted} />
-          <Text style={styles.cardTitle} numberOfLines={1}>
-            {capitalize(snapshot.provider)}
-          </Text>
+          {handle ?? (!pinned && <Gauge size={16} color={theme.colors.foregroundMuted} />)}
+          {pinned && <Pin size={15} color={theme.colors.palette.amber[500]} />}
+          <Text style={styles.cardTitle} numberOfLines={1}>{providerName(provider)}</Text>
         </View>
-        {snapshot.plan ? (
+        {snapshot?.plan ? (
           <View style={styles.planBadge}>
             <Text style={styles.planBadgeText} numberOfLines={1}>
-              {snapshot.plan.tier
-                ? `${snapshot.plan.name} · ${snapshot.plan.tier}`
-                : snapshot.plan.name}
+              {snapshot.plan.tier ? `${snapshot.plan.name} · ${snapshot.plan.tier}` : snapshot.plan.name}
             </Text>
           </View>
         ) : null}
@@ -105,54 +105,22 @@ export function UsageProviderCard({
         </View>
       ) : null}
 
-      <View style={styles.quotas}>
-        {snapshot.provider === "kimi" ? (
-          <KimiQuotas quotas={snapshot.quotas} now={now} />
-        ) : (
-          snapshot.quotas.map((quota) => <QuotaRow key={quota.name} quota={quota} now={now} />)
-        )}
-      </View>
-
-      <Text style={styles.footerText}>Updated {formatUpdatedAt(snapshot.fetchedAt)}</Text>
-    </View>
-  );
-}
-
-export function UsageProviderErrorCard({
-  provider,
-  message,
-  hostLabel,
-}: {
-  provider: string;
-  message: string;
-  hostLabel?: string;
-}) {
-  const { theme } = useUnistyles();
-
-  return (
-    <View style={styles.card}>
-      <View style={styles.cardHeader}>
-        <View style={styles.cardTitleRow}>
-          <Gauge size={16} color={theme.colors.foregroundMuted} />
-          <Text style={styles.cardTitle} numberOfLines={1}>
-            {capitalize(provider)}
-          </Text>
+      {snapshot ? <>
+        <View style={styles.quotas}>
+          {snapshot.provider === "kimi" ? (
+            <KimiQuotas quotas={snapshot.quotas} now={now} />
+          ) : (
+            snapshot.quotas.map((quota) => <QuotaRow key={quota.name} quota={quota} now={now} />)
+          )}
         </View>
-      </View>
 
-      {hostLabel ? (
-        <View style={styles.metaRow}>
-          <Server size={12} color={theme.colors.foregroundMuted} />
-          <Text style={styles.metaText} numberOfLines={1}>
-            {hostLabel}
-          </Text>
+        <Text style={styles.footerText}>Updated {formatUpdatedAt(snapshot.fetchedAt)}</Text>
+      </> : (
+        <View style={styles.warningRow}>
+          <AlertTriangle size={14} color={theme.colors.palette.amber[500]} />
+          <Text style={styles.warningText}>{message}</Text>
         </View>
-      ) : null}
-
-      <View style={styles.warningRow}>
-        <AlertTriangle size={14} color={theme.colors.palette.amber[500]} />
-        <Text style={styles.warningText}>{message}</Text>
-      </View>
+      )}
     </View>
   );
 }

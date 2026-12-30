@@ -1,4 +1,4 @@
-import { RefreshControl } from "react-native";
+import { Platform, RefreshControl } from "react-native";
 import { useCallback, useMemo, useState } from "react";
 import DraggableFlatList, {
   NestableDraggableFlatList,
@@ -80,7 +80,9 @@ export function DraggableList<T>({
     setIsDragging(false);
   }, []);
 
-  const showRefreshControl = Boolean(onRefresh) && (!isDragging || Boolean(refreshing));
+  // Android wraps the entire scroll view in the refresh control. Removing
+  // that wrapper mid-drag remounts the list and loses its scroll position.
+  const showRefreshControl = Boolean(onRefresh) && (Platform.OS === "android" || !isDragging || Boolean(refreshing));
   const resolvedContainerStyle =
     containerStyle ?? (scrollEnabled ? SCROLL_ENABLED_FLEX_STYLE : undefined);
   const shouldShowRefreshControl = showRefreshControl && !nestable;
@@ -92,13 +94,14 @@ export function DraggableList<T>({
     () =>
       shouldShowRefreshControl ? (
         <RefreshControl
+          enabled={!isDragging}
           refreshing={refreshing ?? false}
           onRefresh={onRefresh}
           tintColor={theme.colors.foregroundMuted}
           colors={refreshColors}
         />
       ) : undefined,
-    [shouldShowRefreshControl, refreshing, onRefresh, theme.colors.foregroundMuted, refreshColors],
+    [shouldShowRefreshControl, isDragging, refreshing, onRefresh, theme.colors.foregroundMuted, refreshColors],
   );
 
   return (

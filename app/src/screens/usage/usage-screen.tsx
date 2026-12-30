@@ -1,17 +1,17 @@
 import { ReadIssue, useHostReadState } from "@/components/host-read-state";
 import { useCallback, useState } from "react";
-import { View, Text, ScrollView, RefreshControl } from "react-native";
+import { View, Text } from "react-native";
 import { useNowMs } from "@/hooks/use-now";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { FolderOpen, RefreshCw } from "lucide-react-native";
+import { FolderOpen } from "lucide-react-native";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useUsage } from "@/hooks/use-usage";
 import { buildHostOpenProjectRoute } from "@/utils/host-routes";
-import { UsageProviderCard, UsageProviderErrorCard } from "./usage-provider-card";
+import { UsageActions, UsageCards, UsageEditor } from "./usage-order";
 
 export function UsageScreen({ serverId }: { serverId: string }) {
   const isFocused = useIsFocused();
@@ -29,6 +29,8 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
     serverId,
   });
 
+  const [editing, setEditing] = useState(false);
+  const group = { serverId, snapshots, errors };
   const now = useNowMs(30_000, snapshots.length > 0);
   const [isManualRefresh, setIsManualRefresh] = useState(false);
 
@@ -60,21 +62,8 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
       <MenuHeader
         showHome
         title="Usage"
-        rightContent={
-          <View style={styles.headerRight}>
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={RefreshCw}
-              onPress={retry}
-              loading={isRevalidating}
-              disabled={pending}
-              testID="usage-refresh-button"
-            >
-              Refresh
-            </Button>
-          </View>
-        }
+        rightContent={<UsageActions editing={editing} setEditing={setEditing} hasData={hasData}
+          busy={isRevalidating} pending={pending} onRefresh={retry} />}
       />
 
       <ReadIssue message={issue} retry={retry} busy={isRevalidating} />
@@ -97,30 +86,9 @@ function UsageScreenContent({ serverId }: { serverId: string }) {
       ) : null}
 
       {!pending && hasData ? (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl
-              refreshing={isManualRefresh && isRevalidating}
-              onRefresh={retry}
-              tintColor={theme.colors.foregroundMuted}
-            />
-          }
-        >
-          {snapshots.map((snapshot) => (
-            <UsageProviderCard key={snapshot.provider} snapshot={snapshot} now={now} />
-          ))}
-          {Object.entries(errors)
-            .filter(([provider]) => !snapshots.some((s) => s.provider === provider))
-            .map(([provider, message]) => (
-              <UsageProviderErrorCard
-                key={`${provider}:error`}
-                provider={provider}
-                message={message}
-              />
-            ))}
-        </ScrollView>
+        editing ? <UsageEditor groups={[group]} /> :
+          <UsageCards group={group} now={now} onEdit={() => setEditing(true)}
+            list={{ refreshing: isManualRefresh && isRevalidating, onRefresh: retry }} />
       ) : null}
     </View>
   );
@@ -130,11 +98,6 @@ const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
     backgroundColor: theme.colors.surface0,
-  },
-  headerRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
   },
   loadingContainer: {
     flex: 1,
@@ -156,12 +119,5 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     textAlign: "center",
-  },
-  list: {
-    flex: 1,
-  },
-  listContent: {
-    padding: theme.spacing[4],
-    gap: theme.spacing[3],
   },
 }));
