@@ -42,6 +42,9 @@ func createTestAgent(t *testing.T, tsURL, clientID, provider, cwd string) string
 		b, _ := json.Marshal(resp.Message)
 		json.Unmarshal(b, &inner)
 		if inner.Payload.Agent.ID != "" {
+			// All callers use a fresh directory. Agent creation is acknowledged
+			// before the host finishes writing the new workspace to disk.
+			readUntilType(t, conn, "workspace_update")
 			return inner.Payload.Agent.ID
 		}
 	}

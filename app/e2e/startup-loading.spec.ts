@@ -39,7 +39,7 @@ test.describe("Startup loading presentation", () => {
     await page.goto("/");
     const home = page.getByTestId("home-screen");
     await expect(home).toBeVisible();
-    for (const tool of ["inbox", "usage", "schedules", "settings"]) {
+    for (const tool of ["inbox", "usage", "tasks", "settings"]) {
       await page.getByTestId(`home-${tool}`).click();
       await page.getByTestId("header-home").click();
       await expect(home).toBeVisible();
@@ -80,17 +80,22 @@ test.describe("Startup loading presentation", () => {
       await expect(page).toHaveURL(url);
     }
 
-    for (const tool of ["schedules", "loops", "usage"]) {
-      await menu.click();
-      await page.getByTestId(`sidebar-${tool}`).click();
-      await expect(page).toHaveURL(new RegExp(`/h/[^/]+/${tool}$`));
-      await expect(menu).toHaveAccessibleName("Open menu");
-      expect(await menu.boundingBox()).toEqual(target);
-    }
+    await menu.click();
+    await page.getByTestId("sidebar-usage").click();
+    await expect(page).toHaveURL(/\/h\/[^/]+\/usage$/);
+    await expect(menu).toHaveAccessibleName("Open menu");
+    expect(await menu.boundingBox()).toEqual(target);
+
+    // Tasks combines schedules and loops and returns via Back.
+    await menu.click();
+    await page.getByTestId("sidebar-tasks").click();
+    await expect(page).toHaveURL(/\/h\/[^/]+\/tasks$/);
+    await expect(back).toHaveAccessibleName("Back");
+    expect(await back.boundingBox()).toEqual(target);
     await page.getByTestId("header-home").filter({ visible: true }).click();
     await expect(home).toBeVisible();
 
-    for (const tool of ["inbox", "schedules", "usage", "settings"]) {
+    for (const tool of ["inbox", "tasks", "usage", "settings"]) {
       await page.getByTestId(`home-${tool}`).click();
       await expect(back).toHaveAccessibleName("Back");
       expect(await back.boundingBox()).toEqual(target);
