@@ -432,6 +432,17 @@ export const UsageQuotaSchema = z.object({
 });
 export type UsageQuota = z.infer<typeof UsageQuotaSchema>;
 
+export const UsageQuotaChangedPayloadSchema = z.object({
+  providers: z.array(z.string()),
+});
+export type UsageQuotaChangedPayload = z.infer<typeof UsageQuotaChangedPayloadSchema>;
+
+export const UsageQuotaChangedSchema = z.object({
+  type: z.string(),
+  payload: UsageQuotaChangedPayloadSchema,
+});
+export type UsageQuotaChanged = z.infer<typeof UsageQuotaChangedSchema>;
+
 export const UsageQuotaListRequestSchema = z.object({
   type: z.string(),
   requestId: z.string(),

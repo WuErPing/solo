@@ -3,7 +3,8 @@ import { useMemo, useCallback, useRef, useSyncExternalStore } from "react";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { availabilityLabel, hostAvailability, type HostAvailability } from "@/runtime/host-recovery";
-import { fetchUsage, usageQueryKey } from "./use-usage";
+import { useAppVisible } from "@/hooks/use-app-visible";
+import { fetchUsage, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
 
 export interface AggregatedUsageGroup {
   serverId: string;
@@ -98,11 +99,16 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
     [connectedHosts],
   );
 
+  const visible = useAppVisible();
+  const active = enabled && visible;
+  useUsageEvents(connectedHosts, active);
   const queries = useQueries({
     queries: hosts.map((host) => ({
       queryKey: usageQueryKey(host.serverId),
-      enabled: enabled && connectedHostIds.has(host.serverId),
-      staleTime: 30_000,
+      enabled: active && connectedHostIds.has(host.serverId),
+      staleTime: 0,
+      refetchOnWindowFocus: false,
+      refetchInterval: usageRefreshInterval,
       queryFn: ({ signal }) => fetchUsage(host.serverId, forceRefreshRef.current, signal),
     })),
   });

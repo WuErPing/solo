@@ -195,3 +195,13 @@ describe("UsageRpc — usage quota", () => {
     await cleanup();
   });
 });
+
+it("delivers a task completion invalidation without a quota payload", () => {
+  const { client, transport, cleanup } = createConnectedClient();
+  const changed = vi.fn();
+  const unsubscribe = client.on("usage/quota/changed", changed);
+  simulateServerResponse(transport, { type: "usage/quota/changed", payload: { providers: ["kimi"] } });
+  expect(changed).toHaveBeenCalledExactlyOnceWith({ type: "usage/quota/changed", payload: { providers: ["kimi"] } });
+  unsubscribe();
+  cleanup();
+});

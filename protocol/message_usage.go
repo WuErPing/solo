@@ -62,3 +62,17 @@ type UsageQuotaListResponsePayload struct {
 	CachedAt  string               `json:"cachedAt"`         // RFC3339 timestamp of when the snapshots were fetched
 	Error     *string              `json:"error"`
 }
+
+// genzod
+// UsageQuotaChanged invalidates readings without broadcasting account data.
+type UsageQuotaChanged struct {
+	Type    string                   `json:"type"`
+	Payload UsageQuotaChangedPayload `json:"payload"`
+}
+
+// genzod
+type UsageQuotaChangedPayload struct {
+	Providers []string `json:"providers"`
+}
+
+func (m UsageQuotaChanged) MsgType() string { return "usage/quota/changed" }

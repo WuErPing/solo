@@ -1,5 +1,5 @@
 import { ReadIssue } from "@/components/host-read-state";
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import { View, Text, ScrollView, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -25,12 +25,6 @@ export function UsageDashboardScreen() {
     error,
     refreshAll,
   } = useAggregatedUsage(isFocused);
-
-  useEffect(() => {
-    if (isFocused) {
-      refreshAll();
-    }
-  }, [isFocused, refreshAll]);
 
   const handleRefresh = useCallback(() => {
     refreshAll({ forceRefresh: true });

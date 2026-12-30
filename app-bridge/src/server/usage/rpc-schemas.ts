@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  UsageQuotaChangedSchema as GeneratedUsageQuotaChangedSchema,
   UsageQuotaListRequestSchema as GeneratedUsageQuotaListRequestSchema,
   UsageQuotaListResponseSchema as GeneratedUsageQuotaListResponseSchema,
 } from "../../generated/protocol-schemas.js";
@@ -14,4 +15,9 @@ export const UsageQuotaListRequestSchema = GeneratedUsageQuotaListRequestSchema.
 
 export const UsageQuotaListResponseSchema = GeneratedUsageQuotaListResponseSchema.extend({
   type: z.literal("usage/quota/list/response"),
+});
+
+
+export const UsageQuotaChangedSchema = GeneratedUsageQuotaChangedSchema.extend({
+  type: z.literal("usage/quota/changed"),
 });

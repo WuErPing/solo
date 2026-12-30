@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 
 	"github.com/WuErPing/solo/protocol"
 	usageconfig "github.com/WuErPing/solo/usage/config"
@@ -39,50 +38,115 @@ type usageQuotaResult struct {
 	topErr    error // fatal error (e.g. config parse failure); not cached per provider
 }
 
-// usageQuotaService fetches provider quota snapshots and caches the result for
-// a short TTL. A nil cache entry or an expired one triggers a refresh;
-// concurrent refreshes are coalesced via singleflight.
+// One immutable result per configured provider. Each caller builds its own
+// list so a filtered admission check cannot replace the dashboard snapshot.
 type usageQuotaService struct {
 	configPath string
 	ttl        time.Duration
-	flight     singleflight.Group
+	mu         sync.Mutex
+	entries    map[string]*usageReading
+}
 
-	mu     sync.Mutex
-	cached *usageQuotaResult
+type usageReading struct {
+	config   usageprovider.Config
+	ready    chan struct{}
+	started  time.Time
+	expires  time.Time
+	snapshot protocol.UsageQuotaSnapshot
+	err      error
 }
 
 func newUsageQuotaService(configPath string, ttl time.Duration) *usageQuotaService {
-	return &usageQuotaService{configPath: configPath, ttl: ttl}
+	return &usageQuotaService{configPath: configPath, ttl: ttl, entries: make(map[string]*usageReading)}
+}
+
+func (u *usageQuotaService) invalidate(names []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, name := range names {
+		delete(u.entries, name)
+	}
 }
 
 func (u *usageQuotaService) list(ctx context.Context, forceRefresh bool) usageQuotaResult {
+	return u.fetchProviders(ctx, nil, forceRefresh)
+}
+
+// A canceled caller can stop waiting without canceling an overlapping UI or
+// scheduler read. A late fetch can finish only its own entry, never a new one.
+func (u *usageQuotaService) read(ctx context.Context, name string, cfg usageprovider.Config, force bool, after time.Time) (*usageReading, error) {
 	u.mu.Lock()
-	cached := u.cached
-	u.mu.Unlock()
-	if !forceRefresh && cached != nil && time.Since(cached.cachedAt) < u.ttl {
-		return *cached
-	}
-
-	v, _, _ := u.flight.Do("refresh", func() (interface{}, error) {
-		r := u.fetch(ctx)
-		u.mu.Lock()
-		u.cached = &r
+	for {
+		entry := u.entries[name]
+		if entry != nil && (!reflect.DeepEqual(cfg, entry.config) || entry.started.Before(after)) {
+			entry = nil
+		}
+		if entry != nil {
+			select {
+			case <-entry.ready:
+				if force || !time.Now().Before(entry.expires) {
+					entry = nil
+				}
+			default: // join an in-flight request for the same account
+			}
+		}
+		if entry == nil {
+			entry = &usageReading{config: cfg, started: time.Now(), ready: make(chan struct{})}
+			u.entries[name] = entry
+			go entry.fetch(context.WithoutCancel(ctx), name, u.ttl)
+		}
 		u.mu.Unlock()
-		return r, nil
-	})
-	return v.(usageQuotaResult)
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-entry.ready:
+		}
+		u.mu.Lock()
+		current := u.entries[name]
+		if current == entry {
+			u.mu.Unlock()
+			return entry, entry.err
+		}
+		if current != nil && !reflect.DeepEqual(cfg, current.config) {
+			u.mu.Unlock()
+			return nil, errors.New("quota configuration changed during lookup")
+		}
+		// A completion evicted this reading, or a retry superseded it.
+		// Adopt the newer result without forcing another provider request.
+		force = false
+	}
 }
 
-// fetch loads the usage config and queries every enabled provider
-// concurrently. A missing config file or zero enabled providers is not an
-// error — it yields an empty snapshot set.
-func (u *usageQuotaService) fetch(ctx context.Context) usageQuotaResult {
-	return u.fetchProviders(ctx, nil)
+func (r *usageReading) fetch(parent context.Context, name string, ttl time.Duration) {
+	defer close(r.ready)
+	ctx, cancel := context.WithTimeout(parent, usageQuotaFetchTimeout)
+	defer cancel()
+	p, err := usageprovider.Create(name, r.config)
+	if err != nil {
+		r.err = err
+		return
+	}
+	snap, err := p.Fetch(ctx)
+	if err != nil {
+		r.err = err
+		return
+	}
+	r.snapshot = toProtocolUsageSnapshot(snap)
+	r.expires = r.started.Add(ttl)
+	for _, q := range snap.Quotas {
+		if q.ResetAt != nil && q.ResetAt.Before(r.expires) {
+			r.expires = *q.ResetAt
+		}
+	}
 }
 
-func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(string) bool) usageQuotaResult {
+func (r *usageReading) crossedReset(now time.Time, ttl time.Duration) bool {
+	return r.expires.After(r.started) && r.expires.Before(r.started.Add(ttl)) && !r.expires.After(now)
+}
+
+func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(string) bool, force bool) usageQuotaResult {
 	res := usageQuotaResult{cachedAt: time.Now()}
-
 	cfg, err := usageconfig.Load(u.configPath)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -90,22 +154,22 @@ func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(str
 		}
 		return res
 	}
-
-	names := cfg.EnabledProviders()
-	if len(names) == 0 {
-		return res
-	}
-	sort.Strings(names)
-
 	ctx, cancel := context.WithTimeout(ctx, usageQuotaFetchTimeout)
 	defer cancel()
-
-	var (
-		mu   sync.Mutex
-		wg   sync.WaitGroup
-		errs = map[string]string{}
-	)
-	for _, name := range names {
+	// A post-turn check must not join a read started before that turn ended.
+	var after time.Time
+	if force && enabled != nil {
+		after, force = res.cachedAt, false
+	}
+	type lookup struct {
+		name  string
+		cfg   usageprovider.Config
+		entry *usageReading
+		err   error
+	}
+	var lookups []*lookup
+	var wg sync.WaitGroup
+	for _, name := range cfg.EnabledProviders() {
 		if enabled != nil && !enabled(name) {
 			continue
 		}
@@ -113,31 +177,40 @@ func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(str
 		if !ok {
 			continue
 		}
-		p, err := usageprovider.Create(name, pcfg)
-		if err != nil {
-			mu.Lock()
-			errs[name] = err.Error()
-			mu.Unlock()
-			continue
-		}
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			snap, err := p.Fetch(ctx)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				errs[name] = err.Error()
-				return
-			}
-			res.snapshots = append(res.snapshots, toProtocolUsageSnapshot(snap))
-		}()
+		l := &lookup{name: name, cfg: pcfg}
+		lookups = append(lookups, l)
+		wg.Go(func() {
+			l.entry, l.err = u.read(ctx, name, pcfg, force, after)
+		})
 	}
 	wg.Wait()
-
-	if len(errs) > 0 {
-		res.errs = errs
+	// Auto may be waiting for a slower provider when a faster one resets.
+	// Recheck only the crossed windows once, within the original deadline.
+	now := time.Now()
+	for _, l := range lookups {
+		if l.err == nil && l.entry.crossedReset(now, u.ttl) {
+			wg.Go(func() {
+				l.entry, l.err = u.read(ctx, l.name, l.cfg, false, after)
+			})
+		}
+	}
+	wg.Wait()
+	now = time.Now()
+	for _, l := range lookups {
+		if l.err == nil && l.entry.crossedReset(now, u.ttl) {
+			l.err = errors.New("quota reset during refresh")
+		}
+		if l.err != nil {
+			if res.errs == nil {
+				res.errs = make(map[string]string)
+			}
+			res.errs[l.name] = l.err.Error()
+			continue
+		}
+		if l.entry.started.Before(res.cachedAt) {
+			res.cachedAt = l.entry.started
+		}
+		res.snapshots = append(res.snapshots, l.entry.snapshot)
 	}
 	sort.Slice(res.snapshots, func(i, j int) bool { return res.snapshots[i].Provider < res.snapshots[j].Provider })
 	return res
@@ -167,7 +240,7 @@ func toProtocolUsageSnapshot(snap *usageprovider.Snapshot) protocol.UsageQuotaSn
 			quota.WindowStart = &s
 		}
 		if q.ResetAt != nil {
-			s := q.ResetAt.Format(time.RFC3339)
+			s := q.ResetAt.Format(time.RFC3339Nano)
 			quota.ResetAt = &s
 		}
 		out.Quotas = append(out.Quotas, quota)

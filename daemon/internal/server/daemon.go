@@ -387,6 +387,14 @@ func (d *Daemon) Start() error {
 	runner.ctx = execCtx
 	runner.runTurn = d.agentMgr.RunScheduledTurn
 	d.scheduleExecutor = schedule.NewExecutor(d.scheduleStore, runner, 30*time.Second, d.logger)
+	d.scheduleStore.Projects().OnUsageRelease(usageQuotas.invalidate, func(providers []string) {
+		if execCtx.Err() != nil {
+			return
+		}
+		d.ws.broadcast(protocol.NewSessionMessage(&protocol.UsageQuotaChanged{
+			Type: "usage/quota/changed", Payload: protocol.UsageQuotaChangedPayload{Providers: providers},
+		}))
+	})
 	d.ws.center.start(execCtx, d.scheduleStore.Projects())
 	d.loopEngine.Start(execCtx)
 	d.scheduleExecutor.StartStandby(execCtx, d.ideaQuotas)

@@ -79,6 +79,7 @@ import { IdeasRequestSchema, IdeasResponseSchema } from "../server/schedule/idea
 import {
   UsageQuotaListRequestSchema,
   UsageQuotaListResponseSchema,
+  UsageQuotaChangedSchema,
 } from "../server/usage/rpc-schemas.js";
 import {
   DaemonVersionSwitchRequestedStatusPayloadSchema,
@@ -608,6 +609,7 @@ export type SessionOutboundMessage =
   | z.infer<typeof LoopTemplateGetResponseSchema>
   | z.infer<typeof LoopTemplateDeleteResponseSchema>
   | z.infer<typeof UsageQuotaListResponseSchema>
+  | z.infer<typeof UsageQuotaChangedSchema>
   | z.infer<typeof ListDaemonVersionsResponseSchema>;
 
 export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
@@ -742,6 +744,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LoopTemplateGetResponseSchema,
   LoopTemplateDeleteResponseSchema,
   UsageQuotaListResponseSchema,
+  UsageQuotaChangedSchema,
   ListDaemonVersionsResponseSchema,
 ]) as z.ZodType<SessionOutboundMessage>;
 

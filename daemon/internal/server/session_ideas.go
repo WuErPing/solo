@@ -46,7 +46,7 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 	s.sendMessage(protocol.NewSessionMessage(&protocol.IdeasResponse{Type: "ideas/response", Payload: payload}))
 }
 
-// Fetch fresh measurements only for enabled local agents, without refreshing
+// Read shared measurements only for enabled local agents, without refreshing
 // other Usage integrations or publishing a partial snapshot to the Usage UI.
 func (d *Daemon) ideaQuotas(ctx context.Context, agentSession bool) []protocol.UsageQuotaSnapshot {
 	return quotaSource(d.registry)(ctx, agentSession)
@@ -70,7 +70,7 @@ func quotaSource(registry *agent.ProviderRegistry) schedule.QuotaSource {
 			}
 			cli, err := resolve(name)
 			return err == nil && cli.IsAvailable(ctx) == nil
-		})
+		}, schedule.ForceQuotaRefresh(ctx))
 		// A provider may have been disabled while another quota endpoint was slow.
 		return slices.DeleteFunc(result.snapshots, func(snapshot protocol.UsageQuotaSnapshot) bool {
 			return !registry.Enabled(snapshot.Provider)

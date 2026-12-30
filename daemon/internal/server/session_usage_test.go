@@ -225,3 +225,157 @@ func TestHandleUsageQuotaList(t *testing.T) {
 	}
 	fmt.Println("snapshot:", snap.Provider, "quotas:", len(snap.Quotas))
 }
+
+func TestSharedQuotaCacheIsolatedByProvider(t *testing.T) {
+	var a, b int32
+	registerStubUsageProvider("metered-a", nil, &a)
+	registerStubUsageProvider("other-b", nil, &b)
+	path := writeUsageConfig(t, `{"providers":{"metered-a":{"enabled":true,"apiKey":"a"},"other-b":{"enabled":true,"apiKey":"b"}}}`)
+	svc := newUsageQuotaService(path, time.Minute)
+	onlyA := func(name string) bool { return name == "metered-a" }
+	read := func() {
+		t.Helper()
+		got := svc.fetchProviders(t.Context(), onlyA, false)
+		if len(got.snapshots) != 1 || got.snapshots[0].Provider != "metered-a" {
+			t.Fatal("bad partial result")
+		}
+	}
+	read()
+	if atomic.LoadInt32(&b) != 0 {
+		t.Fatal("admission queried unrelated account")
+	}
+	if len(svc.list(t.Context(), false).snapshots) != 2 {
+		t.Fatal("filtered result leaked into full list")
+	}
+	read()
+	if a != 1 || b != 1 {
+		t.Fatalf("readings not shared: %d %d", a, b)
+	}
+	svc.invalidate([]string{"metered-a"})
+	svc.list(t.Context(), false)
+	if a != 2 || b != 1 {
+		t.Fatal("task completion should invalidate only its provider")
+	}
+	svc.fetchProviders(t.Context(), onlyA, true)
+	if a != 3 || b != 1 {
+		t.Fatal("retry must take a fresh measurement")
+	}
+	if err := os.WriteFile(path, []byte(`{"providers":{"metered-a":{"enabled":true,"apiKey":"new"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if len(svc.list(t.Context(), false).snapshots) != 1 || a != 4 {
+		t.Fatal("configuration change served previous account")
+	}
+}
+
+type quotaProbe func(context.Context) (*usageprovider.Snapshot, error)
+
+func (p quotaProbe) Name() string                                               { return "probe" }
+func (p quotaProbe) Fetch(ctx context.Context) (*usageprovider.Snapshot, error) { return p(ctx) }
+
+func TestSharedQuotaCancellationResetAndInvalidation(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	usageprovider.Register("probe", func(usageprovider.Config) (usageprovider.Provider, error) {
+		return quotaProbe(func(ctx context.Context) (*usageprovider.Snapshot, error) {
+			n := calls.Add(1)
+			reset := time.Now().Add(time.Hour)
+			if n == 1 {
+				close(started)
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if n == 2 {
+				reset = time.Now().Add(-time.Second)
+			}
+			return &usageprovider.Snapshot{Provider: "probe", Quotas: []usageprovider.Quota{{ResetAt: &reset}}, FetchedAt: time.Now()}, nil
+		}), nil
+	})
+	svc := newUsageQuotaService(writeUsageConfig(t, `{"providers":{"probe":{"enabled":true}}}`), time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	left := make(chan struct{})
+	go func() { defer close(left); svc.list(ctx, false) }()
+	<-started
+	cancel()
+	select {
+	case <-left:
+	case <-time.After(time.Second):
+		t.Fatal("caller cancellation blocked")
+	}
+	svc.invalidate([]string{"probe"})
+	if len(svc.list(t.Context(), false).snapshots) != 1 || calls.Load() != 2 {
+		t.Fatal("new read joined invalidated fetch")
+	}
+	close(finish)
+	svc.list(t.Context(), false)
+	svc.list(t.Context(), false)
+	if calls.Load() != 3 {
+		t.Fatal("cache served a previous window or stale in-flight value", calls.Load())
+	}
+}
+
+func TestQuotaRetrySkipsPriorTurnRead(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	reset := time.Now().Truncate(time.Second).Add(time.Minute + 450*time.Millisecond)
+	usageprovider.Register("probe", func(usageprovider.Config) (usageprovider.Provider, error) {
+		return quotaProbe(func(ctx context.Context) (*usageprovider.Snapshot, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return &usageprovider.Snapshot{Provider: "probe", Quotas: []usageprovider.Quota{{ResetAt: &reset}}, FetchedAt: time.Now()}, nil
+		}), nil
+	})
+	svc := newUsageQuotaService(writeUsageConfig(t, `{"providers":{"probe":{"enabled":true}}}`), time.Minute)
+	first := make(chan usageQuotaResult, 1)
+	go func() { first <- svc.list(t.Context(), false) }()
+	<-started
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	res := svc.fetchProviders(ctx, func(string) bool { return true }, true)
+	close(finish)
+	if len(res.snapshots) != 1 || calls.Load() != 2 || *res.snapshots[0].Quotas[0].ResetAt != reset.Format(time.RFC3339Nano) {
+		t.Fatal("stale retry or lost reset precision")
+	}
+	if len((<-first).snapshots) != 1 || calls.Load() != 2 {
+		t.Fatal("dashboard did not adopt newer result")
+	}
+}
+
+func TestSharedQuotaWindowResetsDuringAutoLookup(t *testing.T) {
+	var calls atomic.Int32
+	first := make(chan time.Time, 1)
+	for _, provider := range []string{"fast-probe", "slow-probe"} {
+		usageprovider.Register(provider, func(usageprovider.Config) (usageprovider.Provider, error) {
+			return quotaProbe(func(ctx context.Context) (*usageprovider.Snapshot, error) {
+				reset := time.Now().Add(time.Hour)
+				if provider == "fast-probe" && calls.Add(1) == 1 {
+					reset = time.Now().Add(10 * time.Millisecond)
+					first <- reset
+				}
+				if provider == "slow-probe" {
+					select {
+					case deadline := <-first:
+						<-time.After(time.Until(deadline))
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				return &usageprovider.Snapshot{Provider: provider, Quotas: []usageprovider.Quota{{ResetAt: &reset}}, FetchedAt: time.Now()}, nil
+			}), nil
+		})
+	}
+	svc := newUsageQuotaService(writeUsageConfig(t, `{"providers":{"fast-probe":{"enabled":true},"slow-probe":{"enabled":true}}}`), time.Minute)
+	res := svc.fetchProviders(t.Context(), func(string) bool { return true }, false)
+	if calls.Load() != 2 || len(res.snapshots) != 2 {
+		t.Fatal("expired result escaped concurrent lookup", calls.Load())
+	}
+}

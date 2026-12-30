@@ -11,11 +11,18 @@ import { useUsage } from "./use-usage";
 import { useAggregatedUsage } from "./use-aggregated-usage";
 
 const { mockClient, runtime } = vi.hoisted(() => {
+  const events = new Set<() => void>();
   const mockClient = {
+    on: (event: string, fn: () => void) => {
+      if (event === "usage/quota/changed") events.add(fn);
+      return () => events.delete(fn);
+    },
     usageQuotaList: vi.fn(),
     getConnectionState: () => ({ status: "connected" }),
   };
   const runtime = {
+    events,
+    visible: true,
     client: mockClient,
     online: true,
     recoveryPhase: undefined as string | undefined,
@@ -36,6 +43,8 @@ const { mockClient, runtime } = vi.hoisted(() => {
   };
   return { mockClient, runtime };
 });
+
+vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => runtime.visible }));
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeClient: () => runtime.client,
@@ -91,6 +100,9 @@ afterEach(() => {
   runtime.client = mockClient;
   runtime.online = true;
   runtime.generation = 1;
+  runtime.visible = true;
+  runtime.events.clear();
+  vi.useRealTimers();
   runtime.listeners.clear();
 });
 
@@ -216,6 +228,28 @@ describe("Usage connection changes", () => {
     expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(1);
     expect(replacement).toHaveBeenCalledWith({ forceRefresh: true });
     expect(result.current.refreshAll).not.toBe(refresh);
+  });
+
+  it("ignores successful replies from the replaced connection", async () => {
+    const replacement = vi.fn().mockResolvedValue(current);
+    mockClient.usageQuotaList.mockImplementationOnce(async () => {
+      runtime.client = { ...mockClient, usageQuotaList: replacement };
+      runtime.generation++;
+      return previous;
+    });
+    const { result } = renderUsageHook();
+    await waitFor(() => expect(result.current.cachedAt).toBe("new"));
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes on completion even during the initial dashboard read", async () => {
+    let finish!: (value: typeof previous) => void;
+    mockClient.usageQuotaList.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue(current);
+    const { result } = renderDashboard();
+    act(() => runtime.events.forEach((notify) => notify()));
+    await act(async () => finish(previous));
+    await waitFor(() => expect(result.current.groups[0]?.cachedAt).toBe("new"));
   });
 
   it("retries an interrupted read once on the new client and keeps the force flag", async () => {
@@ -399,5 +433,65 @@ describe("useUsage", () => {
     });
 
     expect(mockClient.usageQuotaList).toHaveBeenNthCalledWith(2, { forceRefresh: true });
+  });
+});
+
+describe.each(["single", "all"])("Usage refresh for %s", (kind) => {
+  function mount() {
+    const queryClient = createQueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    return kind === "single"
+      ? renderHook(() => useUsage({ serverId: "server-1" }), { wrapper })
+      : renderHook(() => useAggregatedUsage(), { wrapper });
+  }
+
+  it("refetches after a release, stops offscreen and reconnects without waiting for staleTime", async () => {
+    mockClient.usageQuotaList.mockResolvedValue({ snapshots: [], cachedAt: "now" });
+    const hook = mount();
+    await waitFor(() => expect(runtime.events.size).toBe(1));
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(1);
+    await act(async () => runtime.events.forEach((notify) => notify()));
+    await waitFor(() => expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(2));
+    runtime.visible = false;
+    hook.rerender();
+    expect(runtime.events.size).toBe(0);
+    runtime.visible = true;
+    hook.rerender();
+    await waitFor(() => expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(3));
+    act(() => {
+      runtime.online = false;
+      runtime.listeners.forEach((notify) => notify());
+    });
+    hook.rerender();
+    expect(runtime.events.size).toBe(0);
+    act(() => {
+      runtime.online = true;
+      runtime.listeners.forEach((notify) => notify());
+    });
+    hook.rerender();
+    await waitFor(() => expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(4));
+    hook.unmount();
+    expect(runtime.events.size).toBe(0);
+  });
+
+  it("wakes at a reset, then once per minute without looping on old timestamps", async () => {
+    vi.useFakeTimers();
+    const snapshot = makeUsageQuotaSnapshot();
+    snapshot.quotas[0]!.resetAt = new Date(Date.now() + 12_000).toISOString();
+    mockClient.usageQuotaList.mockResolvedValue({ snapshots: [snapshot], cachedAt: "now" });
+    const hook = mount();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(11_000);
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(1);
+    await advance(3_000);
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(2);
+    await advance(60_000);
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(3);
+    runtime.visible = false;
+    hook.rerender();
+    await advance(120_000);
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(3);
+    hook.unmount();
   });
 });
