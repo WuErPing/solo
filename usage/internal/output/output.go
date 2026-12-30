@@ -23,7 +23,11 @@ func Table(w io.Writer, snapshots []*provider.Snapshot) {
 		for _, q := range snap.Quotas {
 			pct := "-"
 			if q.UsedPct != nil {
-				pct = fmt.Sprintf("%.1f%%", *q.UsedPct)
+				precision := 1
+				if snap.Provider == "kimi" && q.Used == nil && q.Limit == nil {
+					precision = 2
+				}
+				pct = fmt.Sprintf("%.*f%%", precision, *q.UsedPct)
 			}
 			usedLimit := "-"
 			if q.Used != nil && q.Limit != nil {

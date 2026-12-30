@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,6 +115,9 @@ func (n *numStr) UnmarshalJSON(data []byte) error {
 		if err != nil {
 			return err
 		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("kimi: expected a finite number")
+		}
 		n.val = v
 		n.isSet = true
 		return nil
@@ -140,25 +144,11 @@ type apiResponse struct {
 			Level string `json:"level"`
 		} `json:"membership"`
 	} `json:"user"`
-	Usage struct {
-		Limit     numStr `json:"limit"`
-		Used      numStr `json:"used"`
-		Remaining numStr `json:"remaining"`
-		ResetTime string `json:"resetTime"`
-	} `json:"usage"`
-	Limits []struct {
-		Window struct {
-			Duration float64 `json:"duration"`
-			TimeUnit string  `json:"timeUnit"`
-		} `json:"window"`
-		Detail struct {
-			Limit     numStr `json:"limit"`
-			Used      numStr `json:"used"`
-			Remaining numStr `json:"remaining"`
-			ResetTime string `json:"resetTime"`
-		} `json:"detail"`
-	} `json:"limits"`
-	Parallel struct {
+	Usages     map[string]json.RawMessage `json:"usages"`
+	ExtraUsage json.RawMessage            `json:"extra_usage"`
+	Usage      json.RawMessage            `json:"usage"`
+	Limits     json.RawMessage            `json:"limits"`
+	Parallel   struct {
 		Limit numStr `json:"limit"`
 	} `json:"parallel"`
 }
@@ -168,7 +158,12 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return false
 	}
-	if !resp.Usage.Used.isSet && !resp.Usage.Limit.isSet {
+	if hasSubscriptionWindows(resp.Usages) {
+		snap.Quotas = subscriptionQuotas(resp)
+	} else {
+		snap.Quotas = legacyQuotas(resp)
+	}
+	if len(snap.Quotas) == 0 {
 		return false
 	}
 
@@ -179,27 +174,8 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 		}
 	}
 
-	weekly := provider.Quota{
-		Name:  "weekly_usage",
-		Label: "Weekly Usage",
-		Used:  resp.Usage.Used.ptr(),
-		Limit: resp.Usage.Limit.ptr(),
-	}
-	computePct(&weekly, resp.Usage.Remaining.ptr())
-	applyResetTime(&weekly, resp.Usage.ResetTime, 7*24*time.Hour)
-	snap.Quotas = append(snap.Quotas, weekly)
-
-	for _, lim := range resp.Limits {
-		unit := normalizeTimeUnit(lim.Window.TimeUnit)
-		lq := provider.Quota{
-			Name:  windowName(lim.Window.Duration, unit),
-			Label: windowLabel(lim.Window.Duration, unit),
-			Used:  lim.Detail.Used.ptr(),
-			Limit: lim.Detail.Limit.ptr(),
-		}
-		computePct(&lq, lim.Detail.Remaining.ptr())
-		applyResetTime(&lq, lim.Detail.ResetTime, windowDuration(lim.Window.Duration, unit))
-		snap.Quotas = append(snap.Quotas, lq)
+	if balance, ok := extraBalance(resp.ExtraUsage); ok {
+		snap.Quotas = append(snap.Quotas, balance)
 	}
 
 	if resp.Parallel.Limit.isSet {
@@ -214,6 +190,138 @@ func (c *Client) parseResponse(body json.RawMessage, snap *provider.Snapshot) bo
 	return true
 }
 
+// When usages and usage coexist, the latter is a compatibility counter.
+// It does not describe a weekly subscription limit.
+func hasSubscriptionWindows(usages map[string]json.RawMessage) bool {
+	return usages["limit_5h"] != nil || usages["limit_month_total"] != nil || usages["limit_month_code"] != nil
+}
+
+func subscriptionQuotas(resp apiResponse) []provider.Quota {
+	burst := subscriptionWindow(resp.Usages["limit_5h"], "5h_limit", "5h Rolling", 5*time.Hour)
+	if resp.Usages["limit_5h"] == nil {
+		// During the transition some responses only include the rolling
+		// window in limits[]. Never substitute the weekly counter.
+		limits, _ := legacyLimits(resp.Limits) // Invalid fallback leaves the required window unknown.
+		for _, limit := range limits {
+			if limit.Name == burst.Name {
+				limit.Label = burst.Label
+				burst = limit
+				break
+			}
+		}
+	}
+	// Both windows gate admission. Missing measurements stay unknown
+	// (nil UsedPct) so the scheduler can wait for a fresh reading.
+	quotas := []provider.Quota{
+		burst,
+		subscriptionWindow(resp.Usages["limit_month_total"], "limit_month_total", "Monthly Total", 0),
+	}
+	if raw := resp.Usages["limit_month_code"]; raw != nil {
+		quotas = append(quotas, subscriptionWindow(raw, "limit_month_code", "Monthly Code", 0))
+	}
+	return quotas
+}
+
+func subscriptionWindow(raw json.RawMessage, name, label string, duration time.Duration) provider.Quota {
+	q := provider.Quota{Name: name, Label: label}
+	var item struct {
+		Ratio     numStr `json:"used_ratio"`
+		ResetTime string `json:"reset_time"`
+	}
+	if json.Unmarshal(raw, &item) != nil {
+		return q
+	}
+	if r := item.Ratio; r.isSet && r.val >= 0 && r.val <= 1 {
+		pct := percentage(r.val)
+		q.UsedPct = &pct
+	}
+	// Monthly resets follow the subscription. Only the API knows the date.
+	applyResetTime(&q, item.ResetTime, duration)
+	return q
+}
+
+// Keep paid credit separate from subscription percentages. Do not infer a
+// balance from the spending cap, a remaining ratio or an enabled flag.
+func extraBalance(raw json.RawMessage) (provider.Quota, bool) {
+	var extra struct {
+		Balance  numStr `json:"balance"`
+		Currency string `json:"currency"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &extra) != nil || !extra.Balance.isSet ||
+		extra.Balance.val < 0 || len(extra.Currency) != 3 {
+		return provider.Quota{}, false
+	}
+	for _, c := range extra.Currency {
+		if c < 'A' || c > 'Z' {
+			return provider.Quota{}, false
+		}
+	}
+	return provider.Quota{
+		Name: "extra_usage_balance", Label: "Extra Usage balance",
+		Used: extra.Balance.ptr(), Unit: extra.Currency,
+	}, true
+}
+
+type legacyDetail struct {
+	Limit     numStr `json:"limit"`
+	Used      numStr `json:"used"`
+	Remaining numStr `json:"remaining"`
+	ResetTime string `json:"resetTime"`
+}
+
+func (d legacyDetail) quota(name, label string, duration time.Duration) provider.Quota {
+	q := provider.Quota{Name: name, Label: label, Used: d.Used.ptr(), Limit: d.Limit.ptr()}
+	computePct(&q, d.Remaining.ptr())
+	applyResetTime(&q, d.ResetTime, duration)
+	return q
+}
+
+func legacyQuotas(resp apiResponse) []provider.Quota {
+	// Never admit work based on just the surviving half of a malformed response.
+	var usage legacyDetail
+	if json.Unmarshal(resp.Usage, &usage) != nil || (!usage.Used.isSet && !usage.Limit.isSet) {
+		return nil
+	}
+	limits, err := legacyLimits(resp.Limits)
+	if err != nil {
+		return nil
+	}
+	plan := usage.quota("weekly_usage", "Plan Usage", 7*24*time.Hour)
+	return append([]provider.Quota{plan}, limits...)
+}
+
+func legacyLimits(raw json.RawMessage) ([]provider.Quota, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var limits []struct {
+		Window struct {
+			Duration float64 `json:"duration"`
+			TimeUnit string  `json:"timeUnit"`
+		} `json:"window"`
+		Detail legacyDetail `json:"detail"`
+	}
+	if err := json.Unmarshal(raw, &limits); err != nil {
+		return nil, err
+	}
+	var quotas []provider.Quota
+	for _, limit := range limits {
+		d, unit := limit.Window.Duration, normalizeTimeUnit(limit.Window.TimeUnit)
+		quotas = append(quotas, limit.Detail.quota(windowName(d, unit), windowLabel(d, unit), windowDuration(d, unit)))
+	}
+	return quotas, nil
+}
+
+// Remove floating point noise before the scheduler compares against an
+// integer reserve. For example, 0.58 * 100 can be just below 58.
+func percentage(ratio float64) float64 {
+	pct := ratio * 100
+	if rounded := math.Round(pct); math.Abs(pct-rounded) < 1e-12 {
+		return rounded
+	}
+	return pct
+}
+
 func computePct(q *provider.Quota, remaining *float64) {
 	// Some accounts only report remaining and limit. A missing remaining
 	// value cannot be interpreted as a fresh or exhausted window.
@@ -222,7 +330,7 @@ func computePct(q *provider.Quota, remaining *float64) {
 		q.Used = &used
 	}
 	if q.Used != nil && q.Limit != nil && *q.Limit > 0 {
-		pct := *q.Used / *q.Limit * 100
+		pct := percentage(*q.Used / *q.Limit)
 		q.UsedPct = &pct
 	}
 }

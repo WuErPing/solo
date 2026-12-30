@@ -61,3 +61,14 @@ func TestFormatNum(t *testing.T) {
 		}
 	}
 }
+
+func TestKimiSubscriptionPrecision(t *testing.T) {
+	var out bytes.Buffer
+	Table(&out, []*provider.Snapshot{{Provider: "kimi", Quotas: []provider.Quota{
+		{Name: "5h_limit", Label: "5h Rolling", UsedPct: fptr(12.87)},
+		{Name: "limit_month_total", Label: "Monthly Total", UsedPct: fptr(34.29)},
+	}}})
+	if !strings.Contains(out.String(), "12.87%") || !strings.Contains(out.String(), "34.29%") {
+		t.Fatal(out.String())
+	}
+}

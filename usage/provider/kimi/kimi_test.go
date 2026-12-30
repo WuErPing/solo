@@ -2,6 +2,7 @@ package kimi
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -277,6 +278,122 @@ func TestQuotaFromRemaining(t *testing.T) {
 		}
 		if q.UsedPct == nil || *q.UsedPct != want {
 			t.Errorf("quota %d expected %v%%", i, want)
+		}
+	}
+}
+
+func TestSubscriptionWindowsSupersedeLegacy(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"usage":{"limit":"100","remaining":"100"},
+			"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"used":13,"limit":100}}],
+			"usages":{
+				"limit_month_code":{"used_ratio":"0.3429","reset_time":"2027-01-19T06:15:49Z"},
+				"limit_5h":{"used_ratio":0.1287,"reset_time":"2026-12-29T10:15:36.123Z"},
+				"limit_month_total":{"used_ratio":0.3429,"reset_time":"2027-01-19T06:15:49Z"},
+				"unknown":{"used_ratio":1}
+			}
+		}`))
+	})
+	snap, err := c.Fetch(t.Context())
+	if err != nil || len(snap.Quotas) != 3 {
+		t.Fatalf("unexpected result %+v: %v", snap, err)
+	}
+	for i, name := range []string{"5h_limit", "limit_month_total", "limit_month_code"} {
+		q := snap.Quotas[i]
+		pct := []float64{12.87, 34.29, 34.29}[i]
+		if q.Name != name || q.UsedPct == nil || math.Abs(*q.UsedPct-pct) > 1e-8 || q.Used != nil || q.Limit != nil || q.ResetAt == nil {
+			t.Errorf("unexpected window: %+v", q)
+		}
+		if i > 0 && (q.WindowStart != nil || q.ResetAt.Format(time.RFC3339) != "2027-01-19T06:15:49Z") {
+			t.Errorf("do not infer a monthly cycle: %+v", q)
+		}
+	}
+	first := snap.Quotas[0]
+	if first.WindowStart == nil || first.ResetAt.Sub(*first.WindowStart) != 5*time.Hour {
+		t.Fatal("expected rolling five-hour window")
+	}
+}
+
+func TestPartialSubscriptionWindows(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want []float64
+	}{
+		{`{"usages":{"limit_month_total":{"used_ratio":0},"limit_5h":{"used_ratio":1}}}`, []float64{100, 0}},
+		{`{"usages":{"limit_month_total":{"used_ratio":0.42}},"limits":[{"window":{"duration":5,"timeUnit":"TIME_UNIT_HOUR"},"detail":{"limit":200,"remaining":198}}]}`, []float64{1, 42}},
+		{`{"usages":{"limit_5h":{"used_ratio":0.2},"limit_month_total":{"used_ratio":null,"reset_time":"bad"}}}`, []float64{20, -1}},
+		{`{"usages":{"limit_5h":{"used_ratio":0},"limit_month_total":{"used_ratio":"NaN"},"limit_month_code":{"used_ratio":0.95}}}`, []float64{0, -1, 95}},
+		{`{"usages":{"limit_5h":{"used_ratio":-0.01},"limit_month_total":{"used_ratio":1.5}}}`, []float64{-1, -1}},
+		{`{"usages":{"limit_5h":{"used_ratio":0.75}},"usage":{"limit":100,"remaining":100}}`, []float64{75, -1}},
+		{`{"usages":{"limit_month_total":{"used_ratio":0.6}}}`, []float64{-1, 60}},
+	} {
+		var snap provider.Snapshot
+		if !(&Client{}).parseResponse([]byte(tc.body), &snap) || len(snap.Quotas) != len(tc.want) {
+			t.Errorf("unexpected snapshot for %s: %+v", tc.body, snap)
+			continue
+		}
+		for i, want := range tc.want {
+			pct := snap.Quotas[i].UsedPct
+			if (want < 0 && pct != nil) || (want >= 0 && (pct == nil || *pct != want)) {
+				t.Errorf("%s quota %d: want %v, got %+v", tc.body, i, want, snap.Quotas[i])
+			}
+		}
+	}
+}
+
+func TestExtraUsageOnlyWithExplicitBalanceAndCurrency(t *testing.T) {
+	for _, tc := range []struct {
+		extra  string
+		amount float64
+	}{
+		{`{"balance":"21.35","currency":"CNY"}`, 21.35},
+		{`{"balance":0,"currency":"CNY"}`, 0},
+		{`{"balance":12}`, -1},
+		{`{"balance":"NaN","currency":"CNY"}`, -1},
+		{`{"enabled":true,"currency":"CNY"}`, -1},
+	} {
+		var snap provider.Snapshot
+		body := `{"usages":{"limit_5h":{"used_ratio":0},"limit_month_total":{"used_ratio":0}},"extra_usage":` + tc.extra + `}`
+		if !(&Client{}).parseResponse([]byte(body), &snap) {
+			t.Fatal("usage must survive invalid extra data")
+		}
+		if tc.amount < 0 {
+			if len(snap.Quotas) != 2 {
+				t.Fatal("unexpected balance")
+			}
+			continue
+		}
+		if len(snap.Quotas) != 3 {
+			t.Fatal("missing balance")
+		}
+		q := snap.Quotas[2]
+		if q.Name != "extra_usage_balance" || q.Used == nil || *q.Used != tc.amount || q.Unit != "CNY" || q.UsedPct != nil || q.Limit != nil {
+			t.Errorf("invalid balance %+v", q)
+		}
+	}
+}
+
+func TestCorruptLegacyWindowCannotBypassLimit(t *testing.T) {
+	for _, body := range []string{
+		`{"usage":{"limit":100,"used":0},"limits":[{"window":{"duration":5,"timeUnit":"HOUR"},"detail":{"used":100,"limit":100}},{"detail":{"used":"bad"}}]}`,
+		`{"usage":{"limit":100,"used":"bad"},"limits":[{"window":{"duration":5,"timeUnit":"HOUR"},"detail":{"used":0,"limit":100}}]}`,
+		`{"usage":{"limit":100,"used":"NaN"}}`,
+	} {
+		if (&Client{}).parseResponse([]byte(body), &provider.Snapshot{}) {
+			t.Errorf("accepted a partially corrupt legacy response: %s", body)
+		}
+	}
+}
+
+func TestPercentPreservesExactReserveBoundary(t *testing.T) {
+	for _, body := range []string{
+		`{"usages":{"limit_5h":{"used_ratio":0.58},"limit_month_total":{"used_ratio":0}}}`,
+		`{"usage":{"limit":100,"used":58}}`,
+	} {
+		var snap provider.Snapshot
+		if !(&Client{}).parseResponse([]byte(body), &snap) || *snap.Quotas[0].UsedPct != 58 {
+			t.Errorf("expected exactly 42%% left: %s", body)
 		}
 	}
 }
