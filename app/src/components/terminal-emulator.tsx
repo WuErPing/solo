@@ -18,6 +18,7 @@ import type { ITheme } from "@xterm/xterm";
 import type { TerminalState } from "@server/shared/messages";
 import type { PendingTerminalModifiers } from "../utils/terminal-keys";
 import { TerminalEmulatorRuntime } from "../terminal/runtime/terminal-emulator-runtime";
+import type { TmuxGrid, GridAnchor } from "../terminal/runtime/tmux-grid";
 import { diffSnapshots } from "../terminal/runtime/snapshot-diff";
 import { openExternalUrl } from "../utils/open-external-url";
 import { focusWithRetries } from "../utils/web-focus";
@@ -134,6 +135,10 @@ interface TerminalEmulatorProps {
   resizeRequestToken?: number;
   convertEol?: boolean;
   snapshotText?: string;
+  tmuxGrid?: TmuxGrid;
+  onGridTap?: () => void;
+  onGridPaste?: (text: string) => void;
+  onGridAnchor?: (anchor: GridAnchor | null) => void;
   onInitialColsEstimated?: (cols: number) => void;
   forceCols?: number;
   fitToWidth?: boolean;
@@ -206,6 +211,7 @@ export default function TerminalEmulator({
   resizeRequestToken = 0,
   convertEol = false,
   snapshotText,
+  tmuxGrid, onGridTap, onGridAnchor, onGridPaste,
   onInitialColsEstimated,
   forceCols,
   fitToWidth = false,
@@ -270,6 +276,7 @@ export default function TerminalEmulator({
           runtimeRef.current?.clear();
         },
         scrollToBottom: () => {
+          runtimeRef.current?.scrollToBottom?.();
           const viewportElement = viewportRef.current;
           if (viewportElement) {
             viewportElement.scrollTop = viewportElement.scrollHeight;
@@ -476,22 +483,32 @@ export default function TerminalEmulator({
     runtimeRef.current?.setFitToWidth({ fitToWidth });
   }, [fitToWidth]);
 
-  // Prefer prop-driven snapshots over ref calls for DOM components: the ref
-  // handle may not be ready when the parent effect fires, causing
-  // "undefined is not a function" on the native side. Updating through a
-  // serializable prop lets the DOM component write the content itself.
-  //
-  // Dedupe by (runtime, text): a remount (streamKey change, e.g. switching
-  // panes) creates a fresh, empty terminal while the cached snapshot text is
-  // unchanged — keying on text alone would skip the write and leave the new
-  // terminal blank.
+  const hasGrid = Boolean(tmuxGrid);
+  const view = useRef<ReturnType<TerminalEmulatorRuntime["attachTmuxGrid"]>>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    const runtime = runtimeRef.current;
+    if (!hasGrid || !root || !runtime) return;
+    const grid = runtime.attachTmuxGrid(root);
+    view.current = grid;
+    return () => {
+      grid?.dispose();
+      view.current = null;
+    };
+  }, [hasGrid, streamKey, convertEol, onInitialColsEstimated]);
+  useEffect(() => {
+    if (tmuxGrid) view.current?.update({
+      grid: tmuxGrid, text: snapshotText ?? "", onTap: onGridTap, onAnchor: onGridAnchor, onPaste: onGridPaste,
+    });
+  });
+
   const prevSnapshotRef = useRef<{
     runtime: TerminalEmulatorRuntime | null;
     text: string | undefined;
   }>({ runtime: null, text: undefined });
   useEffect(() => {
     const runtime = runtimeRef.current;
-    if (!snapshotText || !runtime) {
+    if (hasGrid || !snapshotText || !runtime) {
       return;
     }
     const prev = prevSnapshotRef.current;
@@ -518,7 +535,7 @@ export default function TerminalEmulator({
       text: `\x1b[3J\x1b[H${snapshotText}\x1b[J`,
       suppressInput: true,
     });
-  }, [snapshotText, streamKey]);
+  }, [snapshotText, streamKey, hasGrid]);
 
   useEffect(() => {
     if (focusRequestToken <= 0) {
@@ -842,7 +859,7 @@ export default function TerminalEmulator({
       data-testid={testId}
       data-terminal-scrollbar-root="true"
       style={rootDivStyle}
-      onPointerDown={handleRootPointerDown}
+      onPointerDown={hasGrid ? undefined : handleRootPointerDown}
       onContextMenu={handleRootContextMenu}
     >
       <div ref={hostRef} style={HOST_DIV_STYLE} />

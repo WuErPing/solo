@@ -4,7 +4,6 @@ import * as Clipboard from "expo-clipboard";
 import {
   Clock,
   ClipboardCopy,
-  Monitor,
   Play,
   SquareTerminal,
   Terminal,
@@ -53,7 +52,7 @@ export function PaneCard({
         accessibilityRole="button"
         accessibilityHint="Open terminal"
         testID="open-tmux-pane"
-        onPress={() => onOpen(pane, false)}
+        onPress={() => onOpen(pane, true)}
         style={({ pressed }) => [styles.content, pressed && styles.pressed]}
       >
         <View style={[styles.row, styles.paneHeading]}>
@@ -110,13 +109,13 @@ export function PaneCard({
       </Pressable>
       <View style={styles.tools}>
         <Pressable
-          testID="open-xterm-button"
+          testID="open-reader-button"
           accessibilityRole="button"
-          accessibilityLabel="Open in xterm pane"
-          onPress={() => onOpen(pane, true)}
+          accessibilityLabel="Open text reader"
+          onPress={() => onOpen(pane, false)}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
         >
-          <Monitor size={19} color={theme.colors.foreground} />
+          <Text style={styles.session}>Aa</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -24,8 +25,18 @@ func inputBytes(keys string, enter bool) string {
 }
 
 func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
+	return guardedInput(context.Background(), m, "")
+}
+
+func guardedInput(parent context.Context, m *protocol.TmuxSendInputRequest, guard string) error {
 	if !paneIDPattern.MatchString(m.PaneID) || m.PanePID <= 0 || m.SessionName == "" || m.Keys == "" {
 		return errors.New("invalid pane or empty input")
+	}
+	if m.ExpectedProgram != "" {
+		if !programName.MatchString(m.ExpectedProgram) {
+			return errors.New("invalid foreground program")
+		}
+		guard = "#{&&:" + livePane + ",#{==:#{pane_current_command}," + m.ExpectedProgram + "}}"
 	}
 	var command string
 	paging := m.Mode == "key" && (m.Keys == "PageUp" || m.Keys == "PageDown" || m.Keys == "C-End")
@@ -35,6 +46,8 @@ func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
 			return errors.New("invalid tmux shortcut")
 		}
 		command = "send-keys -t " + m.PaneID + " " + m.Keys
+	case "paste":
+		return pasteText(parent, m, guard)
 	case "text", "raw":
 		if m.Mode == "raw" && m.SendEnter {
 			return errors.New("raw input cannot append Enter")
@@ -43,17 +56,63 @@ func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
 	default:
 		return errors.New("invalid pane input mode")
 	}
+	if paging {
+		if guard == "" {
+			guard = pageableScreen
+		} else {
+			guard = "#{&&:" + guard + "," + pageableScreen + "}"
+		}
+	}
+	return paneCommand(parent, m, command, guard)
+}
+
+func paneCommand(parent context.Context, m *protocol.TmuxSendInputRequest, command, guard string) error {
+	return executePaneCommand(parent, m, command, guard, "")
+}
+
+// Use a private, short-lived tmux buffer. -p asks tmux to emit bracketed
+// paste delimiters only when the foreground application requested them.
+func pasteText(ctx context.Context, m *protocol.TmuxSendInputRequest, guard string) error {
+	if m.ExpectedProgram == "" || strings.ContainsAny(m.Keys, "\x00\x1b") || len(m.Keys) > 65536 {
+		return errors.New("invalid terminal paste")
+	}
+	var id [12]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	buffer := fmt.Sprintf("solo-%x", id)
+	command := "paste-buffer -d -p -r -b " + buffer + " -t " + m.PaneID
+	if m.SendEnter {
+		command += " ; send-keys -t " + m.PaneID + " Enter"
+	}
+	return executePaneCommand(ctx, m, command, guard, buffer)
+}
+
+func executePaneCommand(parent context.Context, m *protocol.TmuxSendInputRequest, command, guard, buffer string) error {
 	// tmux evaluates the condition and the selected command in its command
 	// queue, with no intervening list-panes scan or second network request.
 	name := strings.NewReplacer("#", "##", ",", "#,", "}", "#}").Replace(m.SessionName)
 	condition := fmt.Sprintf("#{&&:#{==:#{pane_pid},%d},#{==:#{session_name},%s}}", m.PanePID, name)
 	// A fullscreen program could have exited since the last capture.
-	if paging {
-		condition = "#{&&:" + condition + "," + pageableScreen + "}"
+	if guard != "" {
+		condition = "#{&&:" + condition + "," + guard + "}"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
+	ctx, cancel := context.WithTimeout(parent, tmuxCommandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "if-shell", "-F", "-t", m.PaneID, condition, command, "display-message -p mismatch").Output()
+	args := []string{"if-shell", "-F", "-t", m.PaneID, condition, command, "display-message -p mismatch"}
+	if buffer != "" {
+		args = append([]string{"load-buffer", "-b", buffer, "-", ";"}, args...)
+	}
+	proc := exec.CommandContext(ctx, "tmux", args...)
+	if buffer != "" {
+		proc.Stdin = strings.NewReader(m.Keys)
+	}
+	out, err := proc.Output()
+	if buffer != "" && (err != nil || len(out) > 0) {
+		cleanup, stop := context.WithTimeout(context.Background(), tmuxCommandTimeout)
+		defer stop()
+		_ = exec.CommandContext(cleanup, "tmux", "delete-buffer", "-b", buffer).Run()
+	}
 	if err != nil {
 		return fmt.Errorf("tmux could not write to pane: %w", err)
 	}

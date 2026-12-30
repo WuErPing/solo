@@ -212,7 +212,7 @@ function workspaceCommands(
       time: (pane.lastContentChange ?? 0) * 1000,
       run: () => {
         useTmuxAgentStore.getState().setSelectedAgent(pane);
-        router.push("/tmux-pane");
+        router.push("/tmux-pane-xterm");
       },
     });
   }

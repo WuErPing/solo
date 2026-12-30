@@ -5,7 +5,7 @@ export async function openTmuxPaneXterm(page: Page, sessionName: string): Promis
   const card = page.getByTestId("tmux-pane-card").filter({
     has: page.getByText(sessionName, { exact: true }),
   });
-  await card.getByTestId("open-xterm-button").click({ timeout: 15_000 });
+  await card.getByTestId("open-tmux-pane").click({ timeout: 15_000 });
 }
 
 // A quick lookup may finish within one frame. Checking the original DOM node

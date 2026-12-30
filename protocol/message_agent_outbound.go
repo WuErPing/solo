@@ -30,6 +30,8 @@ type ServerCapabilities struct {
 	IdeaAgentSessions    bool               `json:"ideaAgentSessions,omitempty"`
 	Tasks                bool               `json:"tasks,omitempty"`
 	Ideas                bool               `json:"ideas,omitempty"`
+	TmuxGrid             bool               `json:"tmuxGrid,omitempty"`
+	TmuxAssistant        bool               `json:"tmuxAssistant,omitempty"`
 	GuardedTmuxInput     bool               `json:"guardedTmuxInput,omitempty"`
 	AgentMessageReceipts bool               `json:"agentMessageReceipts,omitempty"`
 	Voice                *VoiceCapabilities `json:"voice,omitempty"`

@@ -169,8 +169,10 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 
 func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, changed *bool, contentHash *string, meta *tmuxPaneMetadata, errMsg *string) {
 	var paneCols *int
+	var cursor *protocol.TmuxCursor
 	if meta != nil {
 		paneCols = &meta.cols
+		cursor = meta.cursor
 	}
 	s.sendMessage(protocol.NewSessionMessage(&protocol.TmuxCapturePaneResponse{
 		Type: "tmux/capture_pane/response",
@@ -180,6 +182,7 @@ func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, 
 			Changed:     changed,
 			ContentHash: contentHash,
 			PaneCols:    paneCols,
+			Cursor:      cursor,
 			PiPaging:    meta != nil && meta.piPaging,
 			Error:       errMsg,
 		},
@@ -187,10 +190,12 @@ func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, 
 }
 
 func (s *Session) handleTmuxSendInput(m *protocol.TmuxSendInputRequest) {
-	s.finishPaneInput(m.RequestID, m.Keys, m.SendEnter, sendPaneInput(m))
+	s.tmuxAssist.TakeOver(m.PaneID)
+	s.finishPaneInput(m.RequestID, m.Keys, m.SendEnter && m.Mode != "paste", sendPaneInput(m))
 }
 
 func (s *Session) handleTmuxSendKeys(m *protocol.TmuxSendKeysRequest) {
+	s.tmuxAssist.TakeOver(m.PaneID)
 	sendEnter := m.SendEnter == nil || *m.SendEnter
 	s.finishPaneInput(m.RequestID, m.Keys, sendEnter, sendKeysToTmuxPane(m.PaneID, m.Keys, sendEnter))
 }

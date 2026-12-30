@@ -232,7 +232,7 @@ it("rechecks the exact tmux identity and refuses a replaced pane", async () => {
   expect(state.select).not.toHaveBeenCalled();
   expect(state.push).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Open terminal"));
-  await waitFor(() => expect(state.push).toHaveBeenCalledWith("/tmux-pane"));
+  await waitFor(() => expect(state.push).toHaveBeenCalledWith("/tmux-pane-xterm"));
   expect(state.resolve).toHaveBeenCalledWith(state.clients.work, { ...target, serverId: "work" });
   expect(api).toHaveBeenCalledWith({ action: "terminal", id: "1" });
   expect(state.select).toHaveBeenCalledWith({

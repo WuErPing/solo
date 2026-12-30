@@ -1,3 +1,5 @@
+import type { DaemonClient } from "@server/client/daemon-client";
+import type { TmuxCursor } from "@server/generated/protocol-schemas";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
@@ -63,6 +65,8 @@ export interface TmuxCapturePaneResult {
   defaultBg: string | null;
   paneCols: number | null;
   piPaging?: boolean;
+  cursor?: TmuxCursor;
+  supportsGrid?: boolean;
 }
 
 export function tmuxCapturePaneQueryKey(
@@ -81,7 +85,7 @@ export function tmuxCapturePanePanePrefix(
   return ["tmux-capture-pane", serverId, paneId];
 }
 
-type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols" | "piPaging"> & {
+type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols" | "piPaging" | "cursor"> & {
   contentHash?: string;
 };
 
@@ -95,6 +99,10 @@ function resolveRange(query: UseQueryResult<Capture>, fallback: Capture | undefi
     isLoading: !fallback && query.isLoading,
     isLoadingMore,
   };
+}
+
+function hasGrid(client: DaemonClient | null | undefined) {
+  return client?.getLastServerInfoMessage?.()?.capabilities?.tmuxGrid;
 }
 
 export function useTmuxCapturePane(
@@ -111,6 +119,7 @@ export function useTmuxCapturePane(
   const store = getHostRuntimeStore();
   const client = store.getClient(serverId);
   const snapshot = store.getSnapshot(serverId);
+  const supportsGrid = hasGrid(client);
   const isConnected = isHostRuntimeConnected(snapshot);
   const isAppVisible = useAppVisible();
   const verified = useContext(TmuxPaneVerified);
@@ -155,7 +164,7 @@ export function useTmuxCapturePane(
       }
       if (payload.changed === false && !payload.error && previous) {
         return {
-          ...previous, error: null, paneCols: payload.paneCols ?? previous.paneCols,
+          ...previous, cursor: payload.cursor, error: null, paneCols: payload.paneCols ?? previous.paneCols,
           piPaging: payload.piPaging === true,
         };
       }
@@ -167,6 +176,7 @@ export function useTmuxCapturePane(
         defaultFg: colors.defaultFg ?? null,
         defaultBg: colors.defaultBg ?? null,
         paneCols: payload.paneCols ?? null,
+        cursor: payload.cursor,
         piPaging: payload.piPaging === true,
       };
     },
@@ -239,8 +249,10 @@ export function useTmuxCapturePane(
       defaultFg: data?.defaultFg ?? null,
       defaultBg: data?.defaultBg ?? null,
       paneCols: data?.paneCols ?? null,
+      cursor: data?.cursor,
+      supportsGrid,
       piPaging: data?.piPaging === true,
     }),
-    [data, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
+    [data, supportsGrid, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
   );
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/WuErPing/solo/daemon/internal/schedule"
 	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/daemon/internal/terminal"
+	"github.com/WuErPing/solo/daemon/internal/tmuxassist"
 	"github.com/WuErPing/solo/daemon/internal/workspace"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -383,6 +384,17 @@ func (d *Daemon) Start() error {
 	// Cancel all queues together so a detaching worker cannot unblock new work.
 	execCtx, execCancel := context.WithCancel(context.Background())
 	d.executorCancel = execCancel
+	if d.taskDB != nil {
+		service, assistErr := tmuxassist.New(execCtx, d.taskDB, assistantTerminal{}, func(t tmuxassist.Target, status string) {
+			d.ws.broadcast(protocol.NewSessionMessage(&protocol.TmuxPaneChangedNotification{Type: "tmux/pane_changed", Payload: protocol.TmuxPaneChangedPayload{PaneIDs: []string{t.PaneID}, AssistantStatus: status}}))
+		})
+		if assistErr != nil {
+			d.logger.Warn("terminal assistant unavailable", "error", assistErr)
+		} else {
+			service.SetProviders(d.cfg.LLMProviders, d.cfg.TmuxAssistant)
+			d.ws.tmuxAssist = service
+		}
+	}
 	runner := newDaemonRunner(d.agentMgr, d.logger)
 	runner.ctx = execCtx
 	runner.runTurn = d.agentMgr.RunScheduledTurn
@@ -439,6 +451,9 @@ func (d *Daemon) Start() error {
 func (d *Daemon) Stop(ctx context.Context) error {
 	if d.executorCancel != nil {
 		d.executorCancel()
+	}
+	if d.ws.tmuxAssist != nil {
+		d.ws.tmuxAssist.Close()
 	}
 	if d.monitorDone != nil {
 		<-d.monitorDone
@@ -553,6 +568,7 @@ func handleStatus(cfg *config.Config) http.HandlerFunc {
 
 // WSServer manages WebSocket connections.
 type WSServer struct {
+	tmuxAssist      *tmuxassist.Service
 	center          *agentCenter
 	cfg             *config.Config
 	logger          *slog.Logger
@@ -862,7 +878,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
-				GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
+				TmuxGrid: true, TmuxAssistant: s.tmuxAssist != nil, GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
 				IdeaAgentSessions: s.scheduleStore != nil,
 				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				TaskScheduler:     s.scheduleStore != nil,
@@ -928,6 +944,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 		LoopEngine:     s.loopEngine,
 		PlantUML:       s.plantUML,
 	})
+	sess.tmuxAssist = s.tmuxAssist
 	if _, isRelay := conn.(*relayclient.E2EEConn); isRelay {
 		sess.SetIsRelay(true)
 		sess.SetRelayRTTProvider(s.relayRTTProvider)

@@ -127,6 +127,16 @@ describe("IsolatedBottomSheetModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores a close animation callback retained by the old sheet after switching sheets", async () => {
+    const closeFlow = vi.fn();
+    const { rerender } = render(<Harness visible onClose={closeFlow} />);
+    await vi.advanceTimersByTimeAsync(1);
+    const previous = modalProps.mock.lastCall?.[0] as { onChange: (index: number) => void };
+    rerender(<Harness visible={false} onClose={closeFlow} />);
+    previous.onChange(-1);
+    expect(closeFlow).not.toHaveBeenCalled();
+  });
+
   it("presents after the portal attaches and a cancelled first open", () => {
     function DelayedSheet({ mount, visible }: { mount: boolean; visible: boolean }) {
       const { sheetRef } = useIsolatedBottomSheetVisibility({ visible, onClose: noop });

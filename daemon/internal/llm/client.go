@@ -35,12 +35,13 @@ var (
 
 // ChatRequest describes one non-streaming chat completion call.
 type ChatRequest struct {
-	BaseURL      string // OpenAI-compatible base, e.g. "https://api.openai.com/v1"; a single trailing "/" is trimmed
-	APIKey       string
-	Model        string
-	SystemPrompt string
-	UserPrompt   string
-	MaxTokens    int // defaults to DefaultMaxTokens when <= 0
+	BaseURL         string // OpenAI-compatible base, e.g. "https://api.openai.com/v1"; a single trailing "/" is trimmed
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	SystemPrompt    string
+	UserPrompt      string
+	MaxTokens       int // defaults to DefaultMaxTokens when <= 0
 }
 
 // Client performs chat completions against an OpenAI-compatible endpoint.
@@ -68,7 +69,8 @@ func (c *Client) ChatCompletion(ctx context.Context, req ChatRequest) (string, e
 	}
 
 	body, err := json.Marshal(chatCompletionRequest{
-		Model: req.Model,
+		Model:           req.Model,
+		ReasoningEffort: req.ReasoningEffort,
 		Messages: []chatMessage{
 			{Role: "system", Content: req.SystemPrompt},
 			{Role: "user", Content: req.UserPrompt},
@@ -85,7 +87,9 @@ func (c *Client) ChatCompletion(ctx context.Context, req ChatRequest) (string, e
 	if err != nil {
 		return "", fmt.Errorf("build chat completion request: %w", err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+req.APIKey)
+	if req.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+req.APIKey)
+	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -126,10 +130,11 @@ type chatMessage struct {
 }
 
 type chatCompletionRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
+	Model           string        `json:"model"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	MaxTokens       int           `json:"max_tokens"`
 }
 
 type chatCompletionResponse struct {

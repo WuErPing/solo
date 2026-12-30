@@ -62,8 +62,10 @@ import {
   TmuxListAgentsResponseSchema,
   TmuxCapturePaneRequestSchema,
   TmuxCapturePaneResponseSchema,
+  TmuxAssistRequestSchema,
   TmuxSendInputRequestSchema,
   TmuxSendKeysRequestSchema,
+  TmuxAssistResponseSchema,
   TmuxSendKeysResponseSchema,
   TmuxStatusLineRequestSchema,
   TmuxStatusLineResponseSchema,
@@ -437,6 +439,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ScheduleAssistRequestSchema,
   TmuxListAgentsRequestSchema,
   TmuxCapturePaneRequestSchema,
+  TmuxAssistRequestSchema,
   TmuxSendInputRequestSchema,
   TmuxSendKeysRequestSchema,
   TmuxNewSessionRequestSchema,
@@ -592,6 +595,7 @@ export type SessionOutboundMessage =
   | z.infer<typeof ScheduleAssistResponseSchema>
   | z.infer<typeof TmuxListAgentsResponseSchema>
   | z.infer<typeof TmuxCapturePaneResponseSchema>
+  | z.infer<typeof TmuxAssistResponseSchema>
   | z.infer<typeof TmuxSendKeysResponseSchema>
   | z.infer<typeof TmuxNewSessionResponseSchema>
   | z.infer<typeof TmuxKillSessionResponseSchema>
@@ -727,6 +731,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ScheduleAssistResponseSchema,
   TmuxListAgentsResponseSchema,
   TmuxCapturePaneResponseSchema,
+  TmuxAssistResponseSchema,
   TmuxSendKeysResponseSchema,
   TmuxNewSessionResponseSchema,
   TmuxKillSessionResponseSchema,

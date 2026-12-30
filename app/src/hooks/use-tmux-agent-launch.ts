@@ -117,7 +117,7 @@ export function useTmuxAgentLaunch(): {
           .getState()
           .setPaneInputSeed(command === input.launchCmd ? (input.draft ?? input.filePath) : null);
         void queryClient.invalidateQueries({ queryKey: tmuxAgentsQueryKey(input.serverId) });
-        router.push("/tmux-pane");
+        router.push("/tmux-pane-xterm");
         return { ok: true };
       } finally {
         setIsLaunching(false);

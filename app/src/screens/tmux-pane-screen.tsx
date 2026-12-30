@@ -1,3 +1,7 @@
+import { promptIsSensitive } from "@/hooks/use-tmux-entry";
+import { router } from "expo-router";
+import { AssistantButton, AssistantPanel } from "@/components/tmux-assistant";
+import { useTmuxAssistant } from "@/hooks/use-tmux-assistant";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -68,7 +72,15 @@ function TmuxPaneScreenInner() {
     [terminalThemeId, theme.colors.terminal],
   );
   const { content, refetch, autoRefresh, setAutoRefresh } = capture;
-  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
+  const sensitive = useMemo(() => promptIsSensitive(content ?? "", capture.cursor), [content, capture.cursor]);
+  const { cursor } = capture;
+  const missingGrid = !!capture.supportsGrid && !cursor;
+  const blocked = sensitive || missingGrid || !!capture.error ||
+    !!(cursor && (cursor.panePid !== agent?.panePid || cursor.inMode || cursor.blocked));
+  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch, {
+    program: cursor?.program ?? "", guard: String(cursor?.alternate), blocked,
+  });
+  const ai = useTmuxAssistant(blocked ? null : agent, draft, content ?? "", refetch, setInputText, submit);
   const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
@@ -183,13 +195,20 @@ function TmuxPaneScreenInner() {
         selectMode={selectMode}
       />
       {problem && <TmuxSendFeedback draft={draft} dismiss={dismiss} />}
-      {!inputPanelHidden && (
+      {missingGrid && !capture.isLoading && <Pressable accessibilityRole="button" onPress={refetch}>
+        <Text style={{ padding: 14, color: theme.colors.primary }}>Grid unavailable · tap to retry</Text>
+      </Pressable>}
+      {!missingGrid && sensitive && <Pressable accessibilityRole="button" onPress={() => router.replace("/tmux-pane-xterm")}>
+        <Text style={{ padding: 14, color: theme.colors.primary }}>Open terminal for private input</Text>
+      </Pressable>}
+      {!missingGrid && !sensitive && !inputPanelHidden && (
         <>
           <TmuxKeyBar
             onSendKey={(key) => void sendKeys(key)}
             onSendCommand={(command) => void sendKeys(command, true)}
             content={content}
             extraButtons={[
+              { key: "terminal", label: "Terminal", onPress: () => router.replace("/tmux-pane-xterm") },
               {
                 key: "continue",
                 icon: Play,
@@ -268,6 +287,7 @@ function TmuxPaneScreenInner() {
               ))}
             </ScrollView>
           ) : null}
+          <AssistantPanel ai={ai} />
           <View style={styles.inputRow} testID="tmux-composer">
             <Pressable
               accessibilityRole="button"
@@ -294,11 +314,11 @@ function TmuxPaneScreenInner() {
               <TextInput
                 ref={inputRef}
                 style={styles.inputField}
-                placeholder="Type a command..."
+                placeholder={ai.placeholder}
                 placeholderTextColor={theme.colors.foregroundMuted}
                 value={inputText}
                 onChangeText={changeInput}
-                onSubmitEditing={submit}
+                onSubmitEditing={ai.submit}
                 accessibilityLabel="Command"
                 autoCorrect={false}
                 autoCapitalize="none"
@@ -306,6 +326,7 @@ function TmuxPaneScreenInner() {
                 returnKeyType="send"
               />
             </View>
+            <AssistantButton ai={ai} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send command"

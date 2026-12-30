@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, TextInput, type TextInputInstance, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { router } from "expo-router";
 import { ChevronRight, Gauge, Globe, Monitor, Pencil, Trash2 } from "lucide-react-native";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import {
@@ -11,6 +12,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { isNative } from "@/constants/platform";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
+import { buildAssistantSettingsRoute } from "@/utils/host-routes";
 import { settingsStyles } from "@/styles/settings";
 import { Button } from "@/components/ui/button";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
@@ -157,6 +159,19 @@ export function HostPage({ serverId, onHostRemoved }: HostPageProps) {
       {connectionError ? <Text style={styles.errorText}>{connectionError}</Text> : null}
 
       <ConnectionsSection host={host} />
+
+      <SettingsSection title="Terminal">
+        <View style={settingsStyles.card}>
+          <Pressable style={settingsStyles.row} testID="host-page-assistant" accessibilityRole="button"
+            onPress={() => router.push(buildAssistantSettingsRoute(serverId))}>
+            <View style={settingsStyles.rowContent}>
+              <Text style={settingsStyles.rowTitle}>AI Terminal Assistant</Text>
+              <Text style={settingsStyles.rowHint}>Providers, analysis model and input preferences</Text>
+            </View>
+            <ChevronRight size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        </View>
+      </SettingsSection>
 
       <HostTraceCard host={host} />
 

@@ -16,6 +16,21 @@ function findSentMessage(
 }
 
 describe("TerminalRpc", () => {
+  it("correlates an asynchronous assistant acknowledgement with its pane request", async () => {
+    const { client, transport, cleanup } = createConnectedClient();
+    const target = { paneId: "%9", panePid: 192, sessionName: "work" };
+    const response = client.terminal.tmuxAssist({ op: "start", mode: "assist", message: "list files", target });
+    const sent = findSentMessage(transport, "tmux/assist")?.parsed.message as { requestId: string };
+    expect(sent).toMatchObject({ target, message: "list files", mode: "assist" });
+    const job = { id: "a", status: "planning", revision: 1, index: 0, detail: "Reading" };
+    simulateServerResponse(transport, {
+      type: "tmux/assist/response",
+      payload: { requestId: sent.requestId, job },
+    });
+    await expect(response).resolves.toMatchObject({ job });
+    await cleanup();
+  });
+
   it("listTerminals sends list_terminals_request and resolves with terminals", async () => {
     const { client, transport, cleanup } = createConnectedClient();
 

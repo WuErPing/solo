@@ -12,6 +12,11 @@ import (
 	"github.com/WuErPing/solo/protocol"
 )
 
+func getTmuxPaneMetadata(paneID string) tmuxPaneMetadata {
+	_, meta, _ := captureTmuxPane(paneID, 0, 0)
+	return meta
+}
+
 func TestGuardedPaneInput(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("requires tmux")

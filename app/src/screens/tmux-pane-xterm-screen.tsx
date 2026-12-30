@@ -1,3 +1,9 @@
+import { useInputSeed } from "@/hooks/use-tmux-entry";
+import { TmuxLiveConsole, terminalDomProps } from "./tmux-live-console";
+import type { TmuxCapturePaneResult } from "@/hooks/use-tmux-capture-pane";
+import type { TmuxAgentOrPane } from "@/stores/tmux-agent-store";
+import { AssistantButton, AssistantPanel } from "@/components/tmux-assistant";
+import { useTmuxAssistant } from "@/hooks/use-tmux-assistant";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -33,20 +39,28 @@ export function TmuxPaneXtermScreen() {
   );
 }
 
-const TERMINAL_EMULATOR_DOM_PROPS = {
-  style: { flex: 1 },
-  matchContents: false,
-  scrollEnabled: true,
-  nestedScrollEnabled: true,
-  overScrollMode: "never" as const,
-  bounces: false,
-  automaticallyAdjustContentInsets: false,
-  contentInsetAdjustmentBehavior: "never" as const,
-};
-
 function TmuxPaneXtermScreenInner() {
-  const { theme } = useUnistyles();
   const agent = useTmuxAgentStore((s) => s.selectedAgent);
+  const capture = useTmuxCapturePane(agent?.serverId ?? "", agent?.paneId ?? "", Boolean(agent),
+    undefined, agent ? paneKey(agent) : undefined);
+  if (agent && capture.cursor && capture.paneCols) {
+    return <TmuxLiveConsole key={paneKey(agent)} agent={agent} capture={capture}
+      cursor={capture.cursor} cols={capture.paneCols} />;
+  }
+  if (agent && (capture.isLoading || capture.error || capture.supportsGrid)) {
+    return <View style={styles.container}>
+      <BackHeader title="Tmux Pane" />
+      <Pressable style={styles.centerContent} onPress={capture.refetch}>
+        <Text style={styles.emptyText}>{capture.isLoading ? "Loading pane…" : capture.error || "Grid unavailable · tap to retry"}</Text>
+      </Pressable>
+    </View>;
+  }
+  return <LegacyPane agent={agent} capture={capture} />;
+}
+
+// Hosts without physical cursor coordinates keep the docked editor.
+function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture: TmuxCapturePaneResult }) {
+  const { theme } = useUnistyles();
   const terminalRef = useRef<TerminalEmulatorHandle>(null);
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
@@ -67,9 +81,11 @@ function TmuxPaneXtermScreenInner() {
     autoRefresh,
     setAutoRefresh,
     paneCols,
-  } = useTmuxCapturePane(agent?.serverId ?? "", agent?.paneId ?? "", Boolean(agent), undefined, agent ? paneKey(agent) : undefined);
+  } = capture;
 
   const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
+  useInputSeed(setInputText);
+  const ai = useTmuxAssistant(agent, draft, content ?? "", refetch, setInputText, submit);
   const [prefixDraft, setPrefixDraft] = useState(false);
   const [hiddenSlash, setHiddenSlash] = useState<string | null>(null);
   const slashCommands = useMemo(
@@ -197,7 +213,7 @@ function TmuxPaneXtermScreenInner() {
       <View style={styles.terminalContainer}>
         <TerminalEmulator
           ref={terminalRef}
-          dom={TERMINAL_EMULATOR_DOM_PROPS}
+          dom={terminalDomProps}
           // Keep streamKey stable across Fit/1:1 toggles: changing it remounts
           // the whole xterm runtime, and the replaying snapshot effect skips
           // unchanged content — leaving the fresh terminal blank. The runtime
@@ -300,6 +316,7 @@ function TmuxPaneXtermScreenInner() {
             </ScrollView>
           )}
 
+          <AssistantPanel ai={ai} />
           <View style={styles.inputRow}>
             <TextInput
               ref={inputRef}
@@ -308,17 +325,18 @@ function TmuxPaneXtermScreenInner() {
                 styles.inputField,
                 { color: theme.colors.foreground, borderColor: theme.colors.border },
               ]}
-              placeholder="Type a command..."
+              placeholder={ai.placeholder}
               placeholderTextColor={theme.colors.foregroundMuted}
               value={inputText}
               onChangeText={changeInput}
-              onSubmitEditing={submit}
+              onSubmitEditing={ai.submit}
               accessibilityLabel="Command"
               autoCorrect={false}
               autoCapitalize="none"
               submitBehavior="submit"
               returnKeyType="send"
             />
+            <AssistantButton ai={ai} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Send command"

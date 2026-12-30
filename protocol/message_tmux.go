@@ -100,6 +100,20 @@ type TmuxCapturePaneResponse struct {
 
 func (m TmuxCapturePaneResponse) MsgType() string { return "tmux/capture_pane/response" }
 
+// TmuxCursor uses zero-based coordinates within the live pane, excluding history.
+// genzod
+type TmuxCursor struct {
+	X         int    `json:"x"`
+	Y         int    `json:"y"`
+	Rows      int    `json:"rows"`
+	Visible   bool   `json:"visible"`
+	Alternate bool   `json:"alternate"`
+	InMode    bool   `json:"inMode"`
+	Blocked   bool   `json:"blocked"`
+	Program   string `json:"program"`
+	PanePID   int    `json:"panePid"`
+}
+
 // TmuxCapturePaneResponsePayload is the payload for TmuxCapturePaneResponse.
 // Changed indicates whether content differs from the client's lastContentHash.
 // ContentHash is the hash of the current content (always set when no error).
@@ -107,13 +121,14 @@ func (m TmuxCapturePaneResponse) MsgType() string { return "tmux/capture_pane/re
 // PaneCols is the original column width of the tmux pane, useful when the
 // client wants to display content at the pane's native width.
 type TmuxCapturePaneResponsePayload struct {
-	RequestID   string  `json:"requestId"`
-	Content     string  `json:"content"`
-	Changed     *bool   `json:"changed,omitempty"`
-	ContentHash *string `json:"contentHash,omitempty"`
-	PaneCols    *int    `json:"paneCols,omitempty"`
-	PiPaging    bool    `json:"piPaging,omitempty"`
-	Error       *string `json:"error"`
+	RequestID   string      `json:"requestId"`
+	Content     string      `json:"content"`
+	Changed     *bool       `json:"changed,omitempty"`
+	ContentHash *string     `json:"contentHash,omitempty"`
+	PaneCols    *int        `json:"paneCols,omitempty"`
+	Cursor      *TmuxCursor `json:"cursor,omitempty"`
+	PiPaging    bool        `json:"piPaging,omitempty"`
+	Error       *string     `json:"error"`
 }
 
 // TmuxStatusLineRequest asks the daemon to read the tmux status line content.
@@ -220,14 +235,15 @@ type TmuxDeleteCommandHistoryResponsePayload struct {
 
 // TmuxSendInputRequest validates the live pane and writes in one tmux command.
 type TmuxSendInputRequest struct {
-	Type        string `json:"type"`
-	RequestID   string `json:"requestId"`
-	PaneID      string `json:"paneId"`
-	PanePID     int    `json:"panePid"`
-	SessionName string `json:"sessionName"`
-	Mode        string `json:"mode"`
-	Keys        string `json:"keys"`
-	SendEnter   bool   `json:"sendEnter"`
+	Type            string `json:"type"`
+	RequestID       string `json:"requestId"`
+	PaneID          string `json:"paneId"`
+	PanePID         int    `json:"panePid"`
+	SessionName     string `json:"sessionName"`
+	Mode            string `json:"mode"`
+	ExpectedProgram string `json:"expectedProgram,omitempty"`
+	Keys            string `json:"keys"`
+	SendEnter       bool   `json:"sendEnter"`
 }
 
 func (TmuxSendInputRequest) MsgType() string { return "tmux/send_input" }

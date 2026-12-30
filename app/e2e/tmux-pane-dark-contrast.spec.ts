@@ -116,7 +116,7 @@ setInterval(() => {}, 60_000);
     // Find and open the fake qodercli agent card.
     const agentCard = page.getByText(sessionName!, { exact: true }).first();
     await expect(agentCard).toBeVisible({ timeout: 15_000 });
-    await agentCard.click();
+    await page.getByTestId("tmux-pane-card").filter({ has: agentCard }).getByTestId("open-reader-button").click();
 
     // Wait for the captured pane content to render.
     const anchor = page.getByText("change-android-logo");

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/WuErPing/solo/protocol"
 )
 
 // capturePaneFunc is overridable in tests to avoid real tmux invocations.
@@ -55,24 +57,32 @@ func computeContentHash(content string) string {
 type tmuxPaneMetadata struct {
 	cols     int
 	piPaging bool
+	cursor   *protocol.TmuxCursor
 }
 
 func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMetadata, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
-	// Use -J to rejoin lines that tmux wrapped because of the host pane width.
-	// This lets the server's width-aware rewrapper produce clean breaks at the
-	// client's column count, instead of inheriting hard line breaks from a pane
-	// that is almost certainly a different width.
-	out, err := exec.CommandContext(ctx, "tmux", "capture-pane", "-t", paneID, "-p", "-e", "-J", "-S", strconv.Itoa(startLine)).Output()
+	// Read metadata and physical rows in the same tmux command queue. -J
+	// joins soft wraps and destroys the mapping from cursor_y to screen row.
+	args := []string{"display-message", "-p", "-t", paneID, gridFormat, ";", "capture-pane", "-t", paneID, "-p", "-e", "-S", strconv.Itoa(startLine)}
+	if cols > 0 {
+		args = append(args, "-J")
+	}
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
 	if err != nil {
 		return "", tmuxPaneMetadata{}, err
 	}
-	content := string(out)
+	line, content, ok := strings.Cut(string(out), "\n")
+	if !ok {
+		return "", tmuxPaneMetadata{}, fmt.Errorf("missing tmux grid")
+	}
+	meta := parseGrid(line)
 	if cols > 0 {
 		content = wrapContentToCols(content, cols)
+		meta.cursor = nil
 	}
-	return content, getTmuxPaneMetadata(paneID), nil
+	return content, meta, nil
 }
 
 // Read the screen mode in the same call as the width. A pane in copy mode
@@ -83,16 +93,38 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMe
 const piProgram = "#{||:#{==:#{pane_current_command},pi},#{&&:#{==:#{pane_current_command},node},#{m:π*,#{pane_title}}}}"
 const pageableScreen = "#{&&:#{&&:#{alternate_on},#{==:#{pane_in_mode},0}}," + piProgram + "}"
 
-func getTmuxPaneMetadata(paneID string) tmuxPaneMetadata {
-	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", paneID, "#{pane_width} "+pageableScreen).Output()
-	if err != nil {
+const gridFormat = "#{pane_width} " + pageableScreen + " #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{pane_in_mode} #{pane_dead} #{synchronize-panes} #{pane_pid} #{pane_current_command}"
+
+func parseGrid(line string) tmuxPaneMetadata {
+	fields := strings.SplitN(line, " ", 12)
+	if len(fields) < 2 {
 		return tmuxPaneMetadata{}
 	}
-	width, active, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-	cols, _ := strconv.Atoi(width)
-	return tmuxPaneMetadata{cols: cols, piPaging: active == "1"}
+	cols, _ := strconv.Atoi(fields[0])
+	meta := tmuxPaneMetadata{cols: cols, piPaging: fields[1] == "1"}
+	if len(fields) != 12 || cols < 1 {
+		return meta
+	}
+	var c protocol.TmuxCursor
+	for i, v := range map[int]*int{2: &c.Rows, 3: &c.X, 4: &c.Y, 10: &c.PanePID} {
+		n, err := strconv.Atoi(fields[i])
+		if err != nil || n < 0 {
+			return meta
+		}
+		*v = n
+	}
+	if c.Rows == 0 || c.Y >= c.Rows || c.X > cols || c.PanePID == 0 {
+		return meta
+	}
+	c.X = min(c.X, cols-1)
+	c.Visible = fields[5] == "1"
+	c.Alternate = fields[6] == "1"
+	c.InMode = fields[7] != "0"
+	c.Blocked = fields[8] != "0" || fields[9] != "0"
+	c.Program = fields[11]
+	c.Blocked = c.Blocked || !programName.MatchString(c.Program)
+	meta.cursor = &c
+	return meta
 }
 
 const tabWidth = 8

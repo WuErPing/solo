@@ -348,31 +348,31 @@ describe("TmuxDashboardScreen", () => {
     fireEvent.click(claudeElements[1]);
 
     expect(mockSetSelectedAgent).toHaveBeenCalledWith(mockAgents[0]);
-    expect(mockPush).toHaveBeenCalledWith("/tmux-pane");
-  });
-
-  it("opens the xterm pane entry for an agent card", () => {
-    agentsOverride = mockAgents;
-    renderScreen();
-
-    const xtermButtons = screen.getAllByLabelText("Open in xterm pane");
-    fireEvent.click(xtermButtons[0]);
-
-    expect(mockSetSelectedAgent).toHaveBeenCalledWith(mockAgents[0]);
     expect(mockPush).toHaveBeenCalledWith("/tmux-pane-xterm");
   });
 
-  it("opens the xterm pane entry for a non-agent pane card", () => {
+  it("opens the text reader for an agent card", () => {
+    agentsOverride = mockAgents;
+    renderScreen();
+
+    const readerButtons = screen.getAllByLabelText("Open text reader");
+    fireEvent.click(readerButtons[0]);
+
+    expect(mockSetSelectedAgent).toHaveBeenCalledWith(mockAgents[0]);
+    expect(mockPush).toHaveBeenCalledWith("/tmux-pane");
+  });
+
+  it("opens the text reader for a non-agent pane card", () => {
     agentsOverride = [];
     otherPanesOverride = [mockOtherPanes[0]];
     renderScreen();
 
     fireEvent.click(screen.getByText(/Other Panes/));
-    const xtermButton = screen.getByLabelText("Open in xterm pane");
-    fireEvent.click(xtermButton);
+    const readerButton = screen.getByLabelText("Open text reader");
+    fireEvent.click(readerButton);
 
     expect(mockSetSelectedAgent).toHaveBeenCalledWith(mockOtherPanes[0]);
-    expect(mockPush).toHaveBeenCalledWith("/tmux-pane-xterm");
+    expect(mockPush).toHaveBeenCalledWith("/tmux-pane");
   });
 
   it("renders agent session name badge and detail line", () => {

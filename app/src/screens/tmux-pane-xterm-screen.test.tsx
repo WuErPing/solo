@@ -104,6 +104,7 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
   paneColsRef: { current: null as number | null },
   hookArgsRef: { current: { cols: undefined as number | undefined } },
   mockEmulatorHandle: {
+    requestFocus: vi.fn(async () => {}),
     writeOutput: vi.fn(),
     clear: vi.fn(),
   },
@@ -123,6 +124,7 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
   },
 }));
 
+const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false }));
 vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   useTmuxCapturePane: (
     _serverId: string,
@@ -132,7 +134,12 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   ) => {
     hookArgsRef.current.cols = cols;
     return {
-      content: contentRef.current,
+      content: liveState.password ? "Password:\n" : contentRef.current,
+      supportsGrid: liveState.active,
+      cursor: liveState.active && !liveState.unavailable ? {
+        visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: "claude",
+        alternate: false, inMode: false, blocked: false,
+      } : undefined,
       isLoading: false,
       isLoadingMore: false,
       error: null,
@@ -151,9 +158,12 @@ const guarded = vi.hoisted(() => ({
   enabled: false, send: vi.fn(), input: (_data: string) => {}, list: vi.fn(),
 }));
 
+vi.mock("@/utils/focus-terminal", () => ({ requestTerminalFocus: mockEmulatorHandle.requestFocus }));
+
 vi.mock("@/components/terminal-emulator", () => ({
   default: function MockTerminalEmulator({
     onInput,
+    onGridTap,
     snapshotText,
     streamKey,
     forceCols,
@@ -162,6 +172,7 @@ vi.mock("@/components/terminal-emulator", () => ({
     dom,
   }: {
     onInput: (data: string) => void;
+    onGridTap?: () => void;
     snapshotText?: string;
     streamKey?: string;
     forceCols?: number;
@@ -188,7 +199,7 @@ vi.mock("@/components/terminal-emulator", () => ({
       mockEmulatorHandle.writeOutput(snapshotText);
     }, [snapshotText]);
 
-    return React.createElement("div", { "data-testid": "tmux-xterm-surface" }, "xterm");
+    return React.createElement("div", { "data-testid": "tmux-xterm-surface", onClick: onGridTap }, "xterm");
   },
 }));
 
@@ -254,6 +265,7 @@ import { TmuxPaneXtermScreen } from "./tmux-pane-xterm-screen";
 
 describe("TmuxPaneXtermScreen", () => {
   afterEach(() => {
+    liveState.active = false; liveState.password = false; liveState.unavailable = false;
     guarded.enabled = false;
     cleanup();
     useTmuxRecoveryStore.setState({ drafts: {} });
@@ -263,6 +275,51 @@ describe("TmuxPaneXtermScreen", () => {
     paneColsRef.current = null;
     hookArgsRef.current.cols = undefined;
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
+  });
+
+  it("expands at the prompt and keeps the draft isolated from terminal keystrokes", async () => {
+    liveState.active = true;
+    paneColsRef.current = 64;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    expect(screen.queryByTestId("tmux-xterm-input")).toBeNull();
+    fireEvent.click(screen.getByTestId("tmux-xterm-surface"));
+    const input = screen.getByTestId("tmux-xterm-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "review docs" } });
+    guarded.input("x");
+    expect(mockSendKeys).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Terminal tools" }));
+    fireEvent.click(screen.getByTestId("tmux-xterm-slash-menu"));
+    fireEvent.click(screen.getByText("/compact"));
+    expect(input.value).toBe("/compact review docs");
+    liveState.password = true;
+    rerender(<TmuxPaneXtermScreen />);
+    expect(screen.queryByTestId("tmux-xterm-input")).toBeNull();
+    expect(screen.queryByText("Compose")).toBeNull();
+    expect(screen.getByText(/Private input/)).toBeDefined();
+    liveState.password = false;
+    rerender(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByTestId("tmux-xterm-surface"));
+    expect((screen.getByTestId("tmux-xterm-input") as HTMLInputElement).value).toBe("/compact review docs");
+  });
+
+  it("requests native WebView focus for direct typing only", () => {
+    liveState.active = true;
+    paneColsRef.current = 64;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    expect(mockEmulatorHandle.requestFocus).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Type directly in terminal" }));
+    expect(mockEmulatorHandle.requestFocus).toHaveBeenCalledOnce();
+    rerender(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    expect(mockEmulatorHandle.requestFocus).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a grid-capable host read-only when metadata is unavailable", () => {
+    liveState.active = true;
+    liveState.unavailable = true;
+    render(<TmuxPaneXtermScreen />);
+    expect(screen.getByText(/Grid unavailable/)).toBeDefined();
+    expect(screen.queryByTestId("tmux-xterm-input")).toBeNull();
   });
 
   it("does not replace a draft when opening or selecting a slash command", () => {

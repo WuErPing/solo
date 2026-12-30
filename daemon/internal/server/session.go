@@ -17,6 +17,7 @@ import (
 	"github.com/WuErPing/solo/daemon/internal/push"
 	"github.com/WuErPing/solo/daemon/internal/schedule"
 	"github.com/WuErPing/solo/daemon/internal/terminal"
+	"github.com/WuErPing/solo/daemon/internal/tmuxassist"
 	"github.com/WuErPing/solo/daemon/internal/workspace"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -29,6 +30,7 @@ type PlantUMLRenderer interface {
 
 // Session represents a single client WebSocket connection.
 type Session struct {
+	tmuxAssist       *tmuxassist.Service
 	previews         previewTransfers
 	center           *agentCenter
 	clientID         string

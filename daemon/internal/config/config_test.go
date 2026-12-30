@@ -593,3 +593,23 @@ func TestLoad_PersistedConfig_TimelineMaxRowsPerAgent_IgnoresZero(t *testing.T) 
 		t.Errorf("zero TimelineMaxRowsPerAgent should fall back to default: got %d, want %d", cfg.TimelineMaxRowsPerAgent, DefaultTimelineMaxRowsPerAgent)
 	}
 }
+
+func TestTmuxAssistantModelConfigRoundTrip(t *testing.T) {
+	t.Setenv("SOLO_HOME", t.TempDir())
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TmuxAssistant != nil {
+		t.Fatal("unexpected default provider")
+	}
+	models := TmuxAssistantConfig{LocalURL: "http://127.0.0.1:1234/v1", LocalModel: "qwen", ReasoningEffort: "high", PiBackupProvider: "kimi-coding", PiBackupModel: "k3.2-flash"}
+	cfg.TmuxAssistant = &models
+	if err = cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil || got.TmuxAssistant == nil || *got.TmuxAssistant != models || len(got.LLMProviders) != 0 {
+		t.Fatalf("assistant config lost or leaked into general LLM providers: %v", err)
+	}
+}

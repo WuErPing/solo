@@ -1,0 +1,158 @@
+import type { Terminal } from "@xterm/xterm";
+import { cursorRow, gridAnchor, gridLines, gridWrite, isTap, type TmuxGrid, type GridAnchor } from "./tmux-grid";
+
+interface Input {
+  grid: TmuxGrid;
+  text: string;
+  onTap?: () => void;
+  onPaste?: (text: string) => void;
+  onAnchor?: (anchor: GridAnchor | null) => void;
+}
+
+// This runs in the DOM surface. Only changes to the measured caret position
+// cross the WebView bridge. Drafts and IME composition stay native.
+export function connectGrid(root: HTMLElement, term: Terminal, write: (text: string, done: () => void) => void) {
+  const android = /Android/i.test(navigator.userAgent);
+  let input: Input | undefined;
+  let lines: string[] = [];
+  let painted = "";
+  let lastAnchor = "";
+  let disposed = false;
+  let frame = 0;
+  let pointer: { id: number; x: number; y: number; time: number } | undefined;
+  const marker = document.createElement("div");
+  marker.setAttribute("aria-hidden", "true");
+  marker.style.cssText = "position:absolute;pointer-events:none;width:2px;z-index:3;display:none";
+  root.appendChild(marker);
+
+  function measure() {
+    frame = 0;
+    if (!input || disposed) return;
+    const screen = term.element?.querySelector(".xterm-screen");
+    const { grid } = input;
+    const buffer = term.buffer.active;
+    const row = cursorRow(lines.length, grid.cursor, term.rows) + buffer.baseY - buffer.viewportY;
+    const anchor = screen && term.cols === grid.cols && lines.length >= grid.cursor.rows ?
+      gridAnchor(grid, row, term.rows, screen.getBoundingClientRect(), root.getBoundingClientRect()) : null;
+    marker.style.display = anchor && (!grid.editing || grid.mode === "terminal") ? "block" : "none";
+    if (anchor) {
+      marker.style.left = (anchor.x + root.scrollLeft) + "px";
+      marker.style.top = anchor.y + "px";
+      marker.style.height = anchor.height + "px";
+      marker.style.background = term.options.theme?.cursor || "#76dcff";
+    }
+    const key = JSON.stringify(anchor);
+    if (key !== lastAnchor) {
+      lastAnchor = key;
+      input.onAnchor?.(anchor);
+    }
+  }
+  function schedule() {
+    if (!frame && !disposed) frame = requestAnimationFrame(measure);
+  }
+  function follow() {
+    if (!input || disposed) return;
+    const { grid } = input;
+    const buffer = term.buffer.active;
+    const offset = cursorRow(lines.length, grid.cursor, term.rows);
+    if (grid.editing && grid.cursor.visible && offset < 0) {
+      term.scrollToLine(Math.max(0, buffer.baseY + offset - Math.floor(term.rows / 2)));
+    }
+    schedule();
+  }
+  function render(force = false) {
+    if (!input || disposed) return;
+    const { grid } = input;
+    const key = [term.cols, term.rows, grid.cursor.x, grid.cursor.y, grid.cursor.rows].join("/");
+    if (force || key !== painted || lines !== previous) {
+      const output = gridWrite(force ? null : previous, lines, term.rows, grid.cursor);
+      previous = lines;
+      painted = key;
+      write(output, follow);
+    } else schedule();
+  }
+  let previous: string[] | null = null;
+  function setInput(enabled: boolean) {
+    if (term.options.disableStdin === !enabled) return;
+    if (enabled && android && term.textarea === document.activeElement) term.blur();
+    term.options.disableStdin = !enabled;
+    if (!enabled) term.blur();
+  }
+  function down(event: PointerEvent) {
+    pointer = undefined;
+    if (!event.isPrimary || event.button !== 0 || !input || input.grid.blocked) return;
+    if (event.target instanceof Element && event.target.closest("a,[role=scrollbar]")) return;
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp };
+  }
+  function move(event: PointerEvent) {
+    if (pointer && !isTap(event.clientX - pointer.x, event.clientY - pointer.y, event.timeStamp - pointer.time)) {
+      pointer = undefined;
+    }
+  }
+  function cancel() { pointer = undefined; }
+  function up(event: PointerEvent) {
+    move(event);
+    const start = pointer;
+    cancel();
+    if (!input || input.grid.blocked || !start || start.id !== event.pointerId || term.hasSelection()) return;
+    if (term.buffer.active.viewportY < term.buffer.active.baseY && !input.grid.editing) return;
+    // On Android the synthesized mouse event can focus xterm's read-only
+    // textarea before the WebView has an input connection. Let the native
+    // focus request run after the editable props arrive instead.
+    if (input.grid.mode === "terminal" && (!android || input.grid.editing)) {
+      setInput(true);
+      term.focus();
+    }
+    input.onTap?.();
+  }
+  // Clipboard data never goes through xterm's raw keystroke path. A
+  // multi-line paste can otherwise become several shell submissions.
+  function paste(event: ClipboardEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    input?.onPaste?.(event.clipboardData?.getData("text/plain") ?? "");
+  }
+  function shortcut(event: KeyboardEvent) {
+    if (event.ctrlKey && event.key.toLowerCase() === "v") {
+      // Keep the browser's paste event and bypass the generic Ctrl+V handler.
+      event.stopPropagation();
+    }
+  }
+  root.addEventListener("paste", paste, true);
+  root.addEventListener("keydown", shortcut, true);
+  root.addEventListener("pointerdown", down, true);
+  root.addEventListener("pointermove", move, true);
+  root.addEventListener("pointercancel", cancel, true);
+  root.addEventListener("pointerup", up, true);
+  root.addEventListener("scroll", schedule);
+  const scroll = term.onScroll(schedule);
+  const resize = term.onResize(() => render(true));
+  const observer = new ResizeObserver(schedule);
+  observer.observe(root);
+  return {
+    update(next: Input) {
+      const opening = !input?.grid.editing && next.grid.editing;
+      if (input?.text !== next.text) lines = gridLines(next.text);
+      input = next;
+      setInput(next.grid.mode === "terminal" && next.grid.editing && !next.grid.blocked);
+      if (opening) term.scrollToBottom();
+      render();
+      if (opening) follow();
+    },
+    dispose() {
+      disposed = true;
+      if (frame) cancelAnimationFrame(frame);
+      marker.remove();
+      observer.disconnect();
+      root.removeEventListener("paste", paste, true);
+      root.removeEventListener("keydown", shortcut, true);
+      scroll.dispose();
+      resize.dispose();
+      root.removeEventListener("pointerdown", down, true);
+      root.removeEventListener("pointermove", move, true);
+      root.removeEventListener("pointercancel", cancel, true);
+      root.removeEventListener("pointerup", up, true);
+      root.removeEventListener("scroll", schedule);
+    },
+  };
+}

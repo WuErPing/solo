@@ -769,6 +769,9 @@ func (s *Session) handleSetDaemonConfig(m *protocol.SetDaemonConfigRequest) {
 	if llmProvidersRaw, ok := m.Config["llmProviders"]; ok {
 		if providers, ok := llmProvidersRaw.([]interface{}); ok {
 			s.cfg.LLMProviders = parseLLMProviders(providers)
+			if s.tmuxAssist != nil {
+				s.tmuxAssist.SetProviders(s.cfg.LLMProviders, s.cfg.TmuxAssistant)
+			}
 			if err := s.cfg.Save(); err != nil {
 				s.sendRPCError(m.RequestID, "set_daemon_config_request", "failed to persist config: "+err.Error(), nil)
 				return

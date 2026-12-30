@@ -73,6 +73,7 @@ import { settingsStyles } from "@/styles/settings";
 import { HostPage, HostRenameButton } from "@/screens/settings/host-page";
 import { ProvidersSection } from "@/screens/settings/providers-section";
 import { LlmProvidersSection } from "@/screens/settings/llm-providers-section";
+import { AssistantSettings } from "@/screens/settings/tmux-assistant-settings";
 import { TmuxAgentsSection } from "@/screens/settings/tmux-agents-section";
 
 import ProjectsScreen from "@/screens/projects-screen";
@@ -94,7 +95,7 @@ import { goBackOrReplace } from "@/utils/home-navigation";
 export type SettingsView =
   | { kind: "root" }
   | { kind: "section"; section: SettingsSectionSlug }
-  | { kind: "host"; serverId: string }
+  | { kind: "host"; serverId: string; assistant?: boolean }
   | { kind: "projects" }
   | { kind: "project"; projectKey: string };
 
@@ -232,6 +233,13 @@ function ThemeMenuItem({
   );
 }
 
+function AssistantSections({ serverId }: { serverId: string }) {
+  return <>
+    <LlmProvidersSection serverId={serverId} />
+    <AssistantSettings serverId={serverId} />
+  </>;
+}
+
 function GeneralSection({
   settings,
   serverId: candidate,
@@ -319,7 +327,7 @@ function GeneralSection({
       {isNative ? <NotificationSettings /> : null}
       {host && <Text style={settingsStyles.rowHint}>Host settings · {host.label}</Text>}
       {serverId ? <ProvidersSection serverId={serverId} /> : null}
-      {serverId ? <LlmProvidersSection serverId={serverId} /> : null}
+      {serverId ? <AssistantSections key={serverId} serverId={serverId} /> : null}
       {serverId ? <TmuxAgentsSection serverId={serverId} /> : null}
     </>
   );
@@ -891,6 +899,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
 
   const content = (() => {
     if (view.kind === "host") {
+      if (view.assistant) return <AssistantSections key={view.serverId} serverId={view.serverId} />;
       return <HostPage serverId={view.serverId} onHostRemoved={handleHostRemoved} />;
     }
     if (view.kind === "projects") {

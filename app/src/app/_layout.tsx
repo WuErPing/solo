@@ -45,6 +45,7 @@ import {
   useSidebarAnimation,
 } from "@/contexts/sidebar-animation-context";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
+import { TmuxAssistantNotices } from "@/components/tmux-assistant-notices";
 import { ToastProvider } from "@/contexts/toast-context";
 import { initializeHostRuntime, type StartupNavigationContext, type StartupNavigationTarget } from "@/runtime/host-runtime-bootstrap";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
@@ -963,6 +964,7 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
       <PushNotificationRouter />
       <SidebarCalloutProvider>
         <ToastProvider>
+          <TmuxAssistantNotices />
           <ProvidersWrapper>{children}</ProvidersWrapper>
         </ToastProvider>
       </SidebarCalloutProvider>

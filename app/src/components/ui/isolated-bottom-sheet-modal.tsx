@@ -4,7 +4,7 @@ import {
   type BottomSheetModalProps,
 } from "@gorhom/bottom-sheet";
 import { Portal } from "@gorhom/portal";
-import React, { createContext, useContext, forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ElementRef } from "react";
 
 type GorhomBottomSheetModalMethods = ElementRef<typeof GorhomBottomSheetModal>;
@@ -98,14 +98,16 @@ export function useIsolatedBottomSheetVisibility({
     return () => clearTimeout(timerId);
   }, [attached, isEnabled, visible]);
 
-  const handleSheetChange = useCallback(
-    (index: number) => {
-      if (index === -1 && visible) {
-        onClose();
-      }
-    },
-    [onClose, visible],
-  );
+  // A native close animation may finish with the callback captured before
+  // a sibling sheet opened. Only the currently visible sheet can close it.
+  const closeVisibleSheet = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    closeVisibleSheet.current = visible && isEnabled !== false ? onClose : null;
+    return () => { closeVisibleSheet.current = null; };
+  }, [isEnabled, onClose, visible]);
+  const handleSheetChange = useCallback((index: number) => {
+    if (index === -1) closeVisibleSheet.current?.();
+  }, []);
 
   return {
     sheetRef,

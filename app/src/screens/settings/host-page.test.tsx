@@ -9,6 +9,8 @@ import type { HostProfile } from "@/types/host-connection";
 import { HostPage } from "@/screens/settings/host-page";
 
 const CONNECTION_ID = "relay:relay.example.com";
+const push = vi.fn();
+vi.mock("expo-router", () => ({ router: { push: (route: unknown) => push(route) } }));
 const SPEED_TEST_BUTTON_TESTID = `connection-speed-test-${CONNECTION_ID}`;
 const SPEED_TEST_PANEL_TESTID = `speed-test-panel-${CONNECTION_ID}`;
 
@@ -303,6 +305,16 @@ describe("HostPage speed test", () => {
     expect(speedTestButton()).not.toBeNull();
     expect(container?.textContent).toContain("Relay (relay.example.com)");
     expect(container?.textContent).toContain("42ms");
+  });
+
+  it("opens assistant settings for the viewed host even when the terminal button is hidden", async () => {
+    await renderPage();
+    const row = container?.querySelector('[data-testid="host-page-assistant"]');
+    expect(row).toBeTruthy();
+    click(row!);
+    expect(push).toHaveBeenCalledWith({
+      pathname: "/settings/hosts/[serverId]", params: { serverId: "server-1", section: "assistant" },
+    });
   });
 
   it("renders the Operations section for the viewed host", async () => {

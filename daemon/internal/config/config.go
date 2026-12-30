@@ -30,8 +30,9 @@ type Config struct {
 	CustomModels                 map[string][]CustomModelConfig    // key = provider ID
 	ProviderSettings             map[string]ProviderSettingsConfig // key = provider ID
 	LLMProviders                 []LLMProviderConfig               // user-configured LLM API providers
-	TmuxAgentNames               []string                          // additional tmux agent names (merged with built-in defaults)
-	TimelineMaxRowsPerAgent      int                               // hard upper bound for in-memory timeline rows per agent
+	TmuxAssistant                *TmuxAssistantConfig
+	TmuxAgentNames               []string // additional tmux agent names (merged with built-in defaults)
+	TimelineMaxRowsPerAgent      int      // hard upper bound for in-memory timeline rows per agent
 	Memory                       MemoryConfig
 	PlantUML                     PlantUMLConfig
 }
@@ -62,15 +63,16 @@ type PersistedConfig struct {
 }
 
 type DaemonConfig struct {
-	Listen                  *string             `json:"listen,omitempty"`
-	Hostnames               []string            `json:"hostnames,omitempty"`
-	MCP                     *MCPConfig          `json:"mcp,omitempty"`
-	CORS                    *CORSConfig         `json:"cors,omitempty"`
-	Relay                   *RelayConfig        `json:"relay,omitempty"`
-	Providers               *ProvidersConfig    `json:"providers,omitempty"`
-	LLMProviders            []LLMProviderConfig `json:"llmProviders,omitempty"`
-	TmuxAgentNames          []string            `json:"tmuxAgentNames,omitempty"`
-	TimelineMaxRowsPerAgent *int                `json:"timelineMaxRowsPerAgent,omitempty"`
+	Listen                  *string              `json:"listen,omitempty"`
+	Hostnames               []string             `json:"hostnames,omitempty"`
+	MCP                     *MCPConfig           `json:"mcp,omitempty"`
+	CORS                    *CORSConfig          `json:"cors,omitempty"`
+	Relay                   *RelayConfig         `json:"relay,omitempty"`
+	Providers               *ProvidersConfig     `json:"providers,omitempty"`
+	LLMProviders            []LLMProviderConfig  `json:"llmProviders,omitempty"`
+	TmuxAssistant           *TmuxAssistantConfig `json:"tmuxAssistant,omitempty"`
+	TmuxAgentNames          []string             `json:"tmuxAgentNames,omitempty"`
+	TimelineMaxRowsPerAgent *int                 `json:"timelineMaxRowsPerAgent,omitempty"`
 }
 
 type ProvidersConfig struct {
@@ -82,6 +84,15 @@ type ProviderSettingsConfig struct {
 	Enabled     *bool  `json:"enabled,omitempty"`
 	Label       string `json:"label,omitempty"`
 	Description string `json:"description,omitempty"`
+}
+
+// TmuxAssistantConfig is host-only. Pi manages its own provider credentials.
+type TmuxAssistantConfig struct {
+	LocalURL         string `json:"localURL,omitempty"`
+	LocalModel       string `json:"localModel,omitempty"`
+	ReasoningEffort  string `json:"reasoningEffort,omitempty"`
+	PiBackupProvider string `json:"piBackupProvider,omitempty"`
+	PiBackupModel    string `json:"piBackupModel,omitempty"`
 }
 
 // LLMProviderConfig holds a user-configured LLM API provider.
@@ -194,7 +205,16 @@ func Load() (*Config, error) {
 		}
 	}
 
-	// Overlay environment variables
+	applyEnvironment(cfg)
+	// Generate or load server ID
+	if err := ensureServerID(cfg); err != nil {
+		return nil, fmt.Errorf("cannot ensure server ID: %w", err)
+	}
+
+	return cfg, nil
+}
+
+func applyEnvironment(cfg *Config) {
 	if v := os.Getenv("SOLO_LISTEN"); v != "" {
 		cfg.Listen = v
 	}
@@ -229,13 +249,6 @@ func Load() (*Config, error) {
 	if v := os.Getenv("SOLO_MCP_ENABLED"); v != "" {
 		cfg.MCPEnabled = v != "false" && v != "0"
 	}
-
-	// Generate or load server ID
-	if err := ensureServerID(cfg); err != nil {
-		return nil, fmt.Errorf("cannot ensure server ID: %w", err)
-	}
-
-	return cfg, nil
 }
 
 func applyPersistedConfig(cfg *Config, pc *PersistedConfig) { //nolint:gocyclo // grandfathered CC=22
@@ -279,6 +292,7 @@ func applyPersistedConfig(cfg *Config, pc *PersistedConfig) { //nolint:gocyclo /
 				cfg.ProviderSettings = pc.Daemon.Providers.ProviderSettings
 			}
 		}
+		cfg.TmuxAssistant = pc.Daemon.TmuxAssistant
 		if len(pc.Daemon.LLMProviders) > 0 {
 			cfg.LLMProviders = pc.Daemon.LLMProviders
 		}
@@ -333,6 +347,7 @@ func (c *Config) Save() error {
 		pc.Daemon = &DaemonConfig{}
 	}
 	pc.Daemon.TmuxAgentNames = c.TmuxAgentNames
+	pc.Daemon.TmuxAssistant = c.TmuxAssistant
 
 	if len(c.CustomModels) > 0 || len(c.ProviderSettings) > 0 {
 		if pc.Daemon.Providers == nil {

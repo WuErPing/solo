@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { TmuxAgentOrPane } from "@/hooks/use-tmux-agents";
@@ -21,6 +22,22 @@ export async function resolveLivePane(client: DaemonClient, target: PaneTarget) 
   );
   if (!pane) throw new Error("Pane changed or closed. Choose a pane to continue.");
   return pane;
+}
+
+function checkLegacyInput(mode: string, data: string) {
+  if (mode === "key" && ["PageUp", "PageDown", "C-End"].includes(data)) {
+    throw new Error("Reconnect to a host that supports guarded Pi paging.");
+  }
+  // Older daemons interpret single words such as "Enter" as keys.
+  // Keep their live identity check and fail closed for ambiguous text.
+  if (
+    mode !== "key" &&
+    /^(?:-|.*[;]$|[CMS]-|F\d+$|Enter$|Tab$|BTab$|Escape$|Up$|Down$|Left$|Right$|Home$|End$|BSpace$|Space$|Delete$|Insert$|PageUp$|PageDown$)/i.test(
+      data,
+    )
+  ) {
+    throw new Error("Update this host to send this input literally.");
+  }
 }
 
 function failureState(error: unknown, dispatched: boolean, raw: boolean) {
@@ -67,7 +84,15 @@ function createPaneWriter(target: string) {
   };
 }
 
-export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => void) {
+interface LiveInput {
+  program: string;
+  guard: string;
+  blocked: boolean;
+}
+
+export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => void, live?: LiveInput) {
+  const expectedProgram = live?.program;
+  const permitted = !live?.blocked;
   const verified = useContext(TmuxPaneVerified);
   const key = agent ? paneKey(agent) : "";
   const write = useMemo(() => createPaneWriter(key), [key]);
@@ -77,11 +102,11 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
   // interruption must still expire, even if the first receipt arrives late.
   const active = useRef<{ key: string } | null>(null);
   useLayoutEffect(() => {
-    active.current = verified ? { key } : null;
+    active.current = verified && permitted ? { key } : null;
     return () => {
       active.current = null;
     };
-  }, [key, verified]);
+  }, [key, verified, expectedProgram, permitted, live?.guard]);
 
   const setInputText = useCallback((text: string) => update(key, { text }), [key, update]);
   const dismiss = useCallback(
@@ -110,22 +135,13 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
           const receipt = await withLiveTmuxClient(
             agent.serverId,
             async (client) => {
-              const guarded = client.getLastServerInfoMessage?.()?.capabilities?.guardedTmuxInput;
-              const mode = raw ? "raw" : sendEnter ? "text" : "key";
+              const capabilities = client.getLastServerInfoMessage?.()?.capabilities;
+              const guarded = capabilities?.guardedTmuxInput;
+              const paste = !!expectedProgram && source === "draft" && /[\r\n]/.test(data);
+              const mode = paste ? "paste" : raw ? "raw" : sendEnter ? "text" : "key";
+              if (expectedProgram && (!guarded || !capabilities?.tmuxGrid)) throw new Error("Reconnect to this host before sending.");
               if (!guarded) {
-                if (mode === "key" && ["PageUp", "PageDown", "C-End"].includes(data)) {
-                  throw new Error("Reconnect to a host that supports guarded Pi paging.");
-                }
-                // Older daemons interpret single words such as "Enter" as keys.
-                // Keep their live identity check and fail closed for ambiguous text.
-                if (
-                  mode !== "key" &&
-                  /^(?:-|.*[;]$|[CMS]-|F\d+$|Enter$|Tab$|BTab$|Escape$|Up$|Down$|Left$|Right$|Home$|End$|BSpace$|Space$|Delete$|Insert$|PageUp$|PageDown$)/i.test(
-                    data,
-                  )
-                ) {
-                  throw new Error("Update this host to send this input literally.");
-                }
+                checkLegacyInput(mode, data);
                 await resolveLivePane(client, agent);
               }
               if (active.current !== session) throw new Error("Pane connection changed before sending.");
@@ -136,7 +152,8 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
                   paneId,
                   panePid,
                   sessionName,
-                  keys: data,
+                  keys: paste ? data.replace(/\r\n?/g, "\n") : data,
+                  ...(expectedProgram ? { expectedProgram } : {}),
                   sendEnter,
                   mode,
                 });
@@ -164,12 +181,27 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
         if (active.current === session) void refetch();
       });
     },
-    [agent, key, update, refetch, write],
+    [agent, key, update, refetch, write, expectedProgram],
   );
 
   const submit = useCallback(() => {
-    if (draft.text.trim()) void sendKeys(draft.text, true, "draft");
-  }, [draft.text, sendKeys]);
-  const disabled = !verified || !draft.text.trim() || draft.status === "sending" || draft.status === "unknown";
+    if (!draft.text.trim()) return;
+    if (!expectedProgram || !/[\n\r]/.test(draft.text)) {
+      void sendKeys(draft.text, true, "draft");
+      return;
+    }
+    const session = active.current;
+    void confirmDialog({
+      title: "Send multiple lines?",
+      message: "Programs without bracketed paste may execute each line separately.",
+      confirmLabel: "Paste and send",
+    }).then((ok) => {
+      if (ok && session && active.current === session &&
+        useTmuxRecoveryStore.getState().drafts[key]?.revision === draft.revision) {
+        void sendKeys(draft.text, true, "draft");
+      }
+    });
+  }, [draft.text, draft.revision, sendKeys, expectedProgram, key]);
+  const disabled = !permitted || !verified || !draft.text.trim() || draft.status === "sending" || draft.status === "unknown";
   return { draft, inputText: draft.text, setInputText, sendKeys, submit, disabled, dismiss };
 }

@@ -4,9 +4,10 @@ import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-bo
 import SettingsScreen from "@/screens/settings-screen";
 
 export default function SettingsHostRoute() {
-  const params = useLocalSearchParams<{ serverId?: string }>();
+  const params = useLocalSearchParams<{ serverId?: string; section?: string }>();
   const serverId = typeof params.serverId === "string" ? params.serverId.trim() : "";
-  const view = useMemo(() => ({ kind: "host" as const, serverId }), [serverId]);
+  const assistant = params.section === "assistant";
+  const view = useMemo(() => ({ kind: "host" as const, serverId, assistant }), [serverId, assistant]);
 
   return (
     <HostRouteBootstrapBoundary>

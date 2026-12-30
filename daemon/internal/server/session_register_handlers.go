@@ -128,6 +128,7 @@ func (s *Session) registerHandlers() {
 	// --- Tmux handlers (session_tmux.go) ---
 	r.Register("tmux/list_agents", typeHandler(s.handleTmuxListAgents))
 	r.Register("tmux/capture_pane", typeHandler(s.handleTmuxCapturePane))
+	r.Register("tmux/assist", typeHandler(s.handleTmuxAssist))
 	r.Register("tmux/send_input", typeHandler(s.handleTmuxSendInput))
 	r.Register("tmux/send_keys", typeHandler(s.handleTmuxSendKeys))
 	r.Register("tmux/new_session", typeHandler(s.handleTmuxNewSession))

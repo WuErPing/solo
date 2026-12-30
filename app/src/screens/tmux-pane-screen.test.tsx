@@ -21,9 +21,7 @@ const { mockSendKeys, mockRefetch, mockLoadMoreHistory, mockSetAutoRefresh, mock
       primary: "#0af",
       border: "#333",
       destructive: "#f00",
-      terminal: {
-        background: "#000", foreground: "#fff",
-      },
+      terminal: { background: "#000", foreground: "#fff" },
     },
   },
 }));
@@ -50,31 +48,18 @@ vi.mock("lucide-react-native", () => {
     Component.displayName = `Icon(${name})`;
     return Component;
   };
-  return {
-    Check: icon("Check"),
-    ArrowLeft: icon("ArrowLeft"),
-    EllipsisVertical: icon("EllipsisVertical"),
-    RefreshCw: icon("RefreshCw"),
-    Send: icon("Send"),
-    Palette: icon("Palette"),
-    TextSelect: icon("TextSelect"),
-    Clock: icon("Clock"),
-    ChevronDown: icon("ChevronDown"),
-    ChevronUp: icon("ChevronUp"),
-    ArrowDownToLine: icon("ArrowDownToLine"),
-    MoreHorizontal: icon("MoreHorizontal"),
-    Play: icon("Play"),
-  };
+  const names = [
+    "Check", "ArrowLeft", "EllipsisVertical", "RefreshCw", "Send", "Palette", "TextSelect",
+    "Clock", "ChevronDown", "ChevronUp", "ArrowDownToLine", "MoreHorizontal", "Play",
+  ];
+  return Object.fromEntries(names.map((name) => [name, icon(name)]));
 });
 
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: vi.fn(async () => false) }));
 
 vi.mock("expo-router", () => ({
   useFocusEffect: vi.fn(),
-  router: {
-    back: vi.fn(),
-    push: vi.fn(),
-  },
+  router: { back: vi.fn(), push: vi.fn(), replace: vi.fn() },
 }));
 
 vi.mock("@/components/headers/back-header", () => ({
@@ -143,7 +128,8 @@ vi.mock("@/utils/ansi-parser", () => ({
   parseAnsi: (input: string) => mockParseAnsi(input),
 }));
 
-const { autoRefreshRef, contentRef, terminalThemeRef } = vi.hoisted(() => ({
+const { autoRefreshRef, contentRef, terminalThemeRef, gridHost } = vi.hoisted(() => ({
+  gridHost: { current: false },
   autoRefreshRef: { current: true },
   contentRef: { current: "$ ls\nfile1.txt\nfile2.txt\n$ _" },
   terminalThemeRef: { current: "light" as string },
@@ -151,6 +137,7 @@ const { autoRefreshRef, contentRef, terminalThemeRef } = vi.hoisted(() => ({
 
 vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   useTmuxCapturePane: () => ({
+    supportsGrid: gridHost.current,
     content: contentRef.current,
     isLoading: false,
     isLoadingMore: false,
@@ -273,11 +260,21 @@ describe("TmuxPaneScreen", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     autoRefreshRef.current = true;
+    gridHost.current = false;
     contentRef.current = "$ ls\nfile1.txt\nfile2.txt\n$ _";
     terminalThemeRef.current = "light";
     historyRef.current = { commandHistory: [], inputHistory: [] };
     seedRef.current = null;
     agentRef.current = mockAgent;
+  });
+
+  it("keeps the reader read-only if a grid host omits the cursor", () => {
+    gridHost.current = true;
+    render(<TmuxPaneScreen />);
+    expect(screen.queryByRole("button", { name: "Send command" })).toBeNull();
+    expect(screen.queryByTestId("tmux-continue-button")).toBeNull();
+    fireEvent.click(screen.getByText(/Grid unavailable/));
+    expect(mockRefetch).toHaveBeenCalledOnce();
   });
 
   it("labels controls, protects Clear and leaves IME confirmation local", async () => {

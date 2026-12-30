@@ -413,6 +413,85 @@ export const TerminalStateSchema = z.object({
 });
 export type TerminalState = z.infer<typeof TerminalStateSchema>;
 
+export const TmuxAssistActionSchema = z.object({
+  kind: z.string(),
+  value: z.string().optional(),
+  pane: z.string().optional(),
+  onFailure: z.boolean().optional(),
+  includeOutput: z.boolean().optional(),
+});
+export type TmuxAssistAction = z.infer<typeof TmuxAssistActionSchema>;
+
+export const TmuxAssistTargetSchema = z.object({
+  paneId: z.string(),
+  panePid: z.number(),
+  sessionName: z.string(),
+});
+export type TmuxAssistTarget = z.infer<typeof TmuxAssistTargetSchema>;
+
+export const TmuxAssistJobSchema = z.object({
+  id: z.string(),
+  revision: z.number(),
+  status: z.string(),
+  detail: z.string(),
+  index: z.number(),
+  actions: z.array(TmuxAssistActionSchema).optional(),
+  destination: TmuxAssistTargetSchema.nullable().optional(),
+  program: z.string().optional(),
+  model: z.string().optional(),
+});
+export type TmuxAssistJob = z.infer<typeof TmuxAssistJobSchema>;
+
+export const TmuxAssistModelSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  role: z.string().optional(),
+});
+export type TmuxAssistModel = z.infer<typeof TmuxAssistModelSchema>;
+
+export const TmuxAssistPayloadSchema = z.object({
+  requestId: z.string(),
+  error: z.string().optional(),
+  job: TmuxAssistJobSchema,
+  history: z.array(z.string()).optional(),
+  models: z.array(TmuxAssistModelSchema).optional(),
+});
+export type TmuxAssistPayload = z.infer<typeof TmuxAssistPayloadSchema>;
+
+export const TmuxAssistRequestSchema = z.object({
+  type: z.string(),
+  requestId: z.string(),
+  target: TmuxAssistTargetSchema,
+  op: z.string(),
+  runId: z.string().optional(),
+  revision: z.number().optional(),
+  message: z.string().optional(),
+  mode: z.string().optional(),
+  model: z.string().optional(),
+  lines: z.number().optional(),
+  maxSteps: z.number().optional(),
+});
+export type TmuxAssistRequest = z.infer<typeof TmuxAssistRequestSchema>;
+
+export const TmuxAssistResponseSchema = z.object({
+  type: z.string(),
+  payload: TmuxAssistPayloadSchema,
+});
+export type TmuxAssistResponse = z.infer<typeof TmuxAssistResponseSchema>;
+
+export const TmuxCursorSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  rows: z.number(),
+  visible: z.boolean(),
+  alternate: z.boolean(),
+  inMode: z.boolean(),
+  blocked: z.boolean(),
+  program: z.string(),
+  panePid: z.number(),
+});
+export type TmuxCursor = z.infer<typeof TmuxCursorSchema>;
+
 export const UsagePlanSchema = z.object({
   name: z.string(),
   tier: z.string().optional(),

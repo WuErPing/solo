@@ -11,5 +11,6 @@ type TmuxPaneChangedNotification struct {
 func (m *TmuxPaneChangedNotification) MsgType() string { return "tmux/pane_changed" }
 
 type TmuxPaneChangedPayload struct {
-	PaneIDs []string `json:"paneIds"`
+	AssistantStatus string   `json:"assistantStatus,omitempty"`
+	PaneIDs         []string `json:"paneIds"`
 }

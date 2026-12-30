@@ -106,9 +106,61 @@ Open a workspace file ending in `.html` or `.htm`. **Source** shows the original
 
 ### Tmux dashboard
 
-**Agents** shows detected coding tools. **Other Panes** lists shells, editors, and other processes. Each tab keeps its own search and filters. Open a pane for text output or use the monitor icon for xterm. **History** lists detected agent launch commands across the host, even when you opened Tmux from a project. Review the host and command before choosing **Run** to start a new session.
+**Agents** shows detected coding tools. **Other Panes** lists shells, editors, and other processes. Each tab keeps its own search and filters. Tap a pane to open the interactive xterm console. Tap **Aa** to open the text reader for selection, long output or Pi transcript paging. **History** lists detected agent launch commands across the host, even when you opened Tmux from a project. Review the host and command before choosing **Run** to start a new session.
 
 Solo checks the pane identity before restoring an input draft or sending text. If you see **Delivery unknown**, inspect the pane before choosing **I checked** and deciding whether to resend. [Tmux controls and recovery](../architecture/tmux-pane-content-loading.md)
+
+#### Type in the terminal
+
+On an updated host, tap the live terminal or choose an input mode on the bottom bar. Drag to review output without opening the keyboard. If you are reading history, return to the latest output first. Use **•••** for shortcuts, command history, older output and the text reader.
+
+| Input | How to use it |
+| --- | --- |
+| **Terminal** | Type directly into the foreground program. Each key goes to the host. This is the default for shells and editors. |
+| **Compose** | Edit a local draft by the cursor. Press Return for a new line and tap the arrow to submit. This is the default for detected coding agents and saved drafts. |
+| **✦ AI** | Enter a goal and tap **✦ AI** in the editor. To analyze an existing draft, tap **✦ AI** on the bar. Hold the button for settings. |
+
+The editor moves to the bottom of the console if the cursor is hidden, outside the viewport or too close to the right edge. Hide the keyboard to return to browsing. Clipboard pastes in Terminal open a draft for inspection. Confirm multi-line submissions carefully because some programs can execute each line individually.
+
+When Solo detects a sensitive prompt it hides the draft and AI controls. Use Terminal for private input. Detection is best effort. Avoid leaving credentials in drafts or sending them for analysis. Hosts without grid support retain the separate input box.
+
+#### AI terminal assistant
+
+In the text reader and on older hosts with AI support, the keyboard mode below controls Enter. In the inline editor Return adds a line. The arrow sends the text directly, and the AI button uses the chosen review policy.
+
+| Keyboard mode | What Enter does |
+| --- | --- |
+| **Direct** | Sends the original text. Tap **✦ AI** for a one-off plan. |
+| **Assist** | Shows a preview before each change to a pane. |
+| **Auto** (default) | Can execute a small set of recognized local actions, such as `pwd`, listing files, checking Git status, paging supported screens or continuing an idle agent. Model-proposed input always requires review. |
+
+With **Local rules only**, no model receives terminal context. Try “查看当前目录” in a shell, “停止” or “继续” with an agent, or “切到 Codex”. When multiple panes match, use an explicit target such as “切到 %3”. A switch changes tmux selection. Use **Open pane** on the receipt to view the destination in Solo.
+
+For free-form goals, a new device uses the host’s configured local model when available. Otherwise it starts with **Local rules only**. An explicit device choice takes priority, including **Local rules only**. Pick a model in **Choose model**. If the list is empty, tap **Configure providers** to add or enable a model on the pane’s host, then return to the pane. Selecting a model saves it for that host on this device and keeps the draft. Tap **✦ AI** to submit the draft. To change the model or return to **Local rules only**, hold **✦ AI** or tap the model selector while editing an AI request.
+
+Selecting a model permits sending the instruction, filtered recent terminal output, pane IDs, window numbers, program names and recent action labels to the selected provider. Filtering can miss sensitive data. Keep local rules selected on sensitive panes. Suggestions are generated locally and only run when tapped. To re-enable the assistant or set the mode, context limit, step limit and suggestion preference, open **Settings**, choose the host, then tap **AI Terminal Assistant**.
+
+To set a host default for the terminal assistant, add the following block under `daemon` in `$SOLO_HOME/config.json` and restart the host. Keep existing daemon settings. This example uses a locally loaded LM Studio model and an optional Pi backup. Schedule and other LLM provider settings stay independent.
+
+```json
+{
+  "tmuxAssistant": {
+    "localURL": "http://127.0.0.1:1234/v1",
+    "localModel": "qwen4-35b-a3b-splash",
+    "reasoningEffort": "high",
+    "piBackupProvider": "kimi-coding",
+    "piBackupModel": "k3.2-flash"
+  }
+}
+```
+
+Use a literal loopback IP for the local HTTP endpoint. The backup uses the host’s Pi login. If the local request fails to connect or complete, **Use … once** lets you send the current draft and pane context to the backup for one request. The next request uses the local model again. To omit the backup, leave out both `piBackup` fields.
+
+For example, ask “运行测试，如果失败，把错误发给 Codex 帮我修复”. Review the proposed command and its destination. Commands run in a separate `sh` process in the current directory, so directory and environment changes do not persist in the interactive shell. If the command fails, review the filtered output and target agent before sending. **Edit** creates a new preview. Permission choices, unrecognized shell commands, output forwarding and other high-risk actions require a second confirmation. Approvals expire after five minutes.
+
+The preview names the verified recipient of the current step and shows the exact message or command separately. Use **Show details** to check the tmux session, pane ID and process ID before confirming. Opening details never sends input. Later steps show the known destination until Solo verifies the foreground program.
+
+**Take over** stops the remaining automation. It does not interrupt a command already running. Use the terminal controls to interrupt the process if needed. **Delivered** confirms that tmux accepted the input. **Succeeded** confirms an observed exit code of zero or a matched output condition. If the result is unknown, inspect the pane before retrying. Reopen the same pane to recover a pending review or result. Under **History**, use **Clear history** once the job has stopped.
 
 ## Automation
 

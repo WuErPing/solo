@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  TmuxCursorSchema,
+  TmuxAssistRequestSchema as AssistRequest,
+  TmuxAssistResponseSchema as AssistResponse,
+} from "../../generated/protocol-schemas.js";
+
+export const TmuxAssistRequestSchema = AssistRequest.extend({ type: z.literal("tmux/assist") });
+export const TmuxAssistResponseSchema = AssistResponse.extend({ type: z.literal("tmux/assist/response") });
 
 export const TmuxPaneInfoSchema = z.object({
   sessionName: z.string(),
@@ -77,6 +85,7 @@ export const TmuxCapturePaneResponseSchema = z.object({
     changed: z.boolean().optional(),
     contentHash: z.string().optional(),
     paneCols: z.number().int().optional(),
+    cursor: TmuxCursorSchema.optional(),
     piPaging: z.boolean().optional(),
     error: z.string().nullable(),
   }),
@@ -87,7 +96,8 @@ export const TmuxSendInputRequestSchema = z.object({
   paneId: z.string(),
   panePid: z.number().int().positive(),
   sessionName: z.string(),
-  mode: z.enum(["text", "key", "raw"]),
+  mode: z.enum(["text", "key", "raw", "paste"]),
+  expectedProgram: z.string().optional(),
   keys: z.string(),
   sendEnter: z.boolean(),
   requestId: z.string(),
@@ -175,5 +185,6 @@ export const TmuxPaneChangedNotificationSchema = z.object({
   type: z.literal("tmux/pane_changed"),
   payload: z.object({
     paneIds: z.array(z.string()),
+    assistantStatus: z.string().optional(),
   }),
 });

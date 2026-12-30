@@ -218,6 +218,8 @@ export const ServerCapabilitiesSchema = z
     agentCenter: z.boolean().optional(),
     taskControl: z.boolean().optional(),
     taskRecovery: z.boolean().optional(),
+    tmuxAssistant: z.boolean().optional(),
+    tmuxGrid: z.boolean().optional(),
     guardedTmuxInput: z.boolean().optional(),
     agentMessageReceipts: z.boolean().optional(),
   })

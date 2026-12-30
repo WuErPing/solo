@@ -80,6 +80,18 @@ afterEach(async () => {
 });
 
 describe("useTmuxCapturePane", () => {
+  it("refreshes the remote cursor on a content hash hit", async () => {
+    const cursor = { x: 1, y: 4, rows: 20, visible: true, alternate: false, inMode: false,
+      blocked: false, program: "bash", panePid: 9 };
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "$ text", contentHash: "x", cursor });
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.cursor?.x).toBe(1));
+    mockClient.tmuxCapturePane.mockResolvedValue({ changed: false, content: "", cursor: { ...cursor, x: 2 } });
+    act(() => { result.current.refetch(); });
+    await waitFor(() => expect(result.current.cursor?.x).toBe(2));
+    expect(result.current.content).toBe("$ text");
+  });
+
   it("fetches pane content from the live store client", async () => {
     const { result } = renderCapturePaneHook();
 

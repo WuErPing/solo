@@ -1,0 +1,124 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Terminal } from "@xterm/xterm";
+import { connectGrid } from "./tmux-grid-view";
+import type { TmuxGrid } from "./tmux-grid";
+
+const grid: TmuxGrid = {
+  mode: "terminal", cols: 40, editing: false, blocked: false,
+  cursor: { x: 4, y: 1, rows: 3, visible: true, alternate: false, inMode: false,
+    blocked: false, program: "vim", panePid: 12 },
+};
+
+function setup() {
+  const root = document.createElement("div");
+  const screen = document.createElement("div");
+  root.append(screen);
+  screen.className = "xterm-screen";
+  root.getBoundingClientRect = () => new DOMRect(0, 0, 320, 120);
+  screen.getBoundingClientRect = () => new DOMRect(-root.scrollLeft, 0, 400, 120);
+  let frame = () => {};
+  let resize = () => {};
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => { frame = fn; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const term = {
+    element: root, options: { disableStdin: false }, rows: 6, cols: 40, buffer: { active: { baseY: 0, viewportY: 0 } },
+    focus: vi.fn(), blur: vi.fn(), scrollToLine: vi.fn(), scrollToBottom: vi.fn(), hasSelection: () => false,
+    onScroll: () => ({ dispose: vi.fn() }),
+    onResize: (fn: () => void) => { resize = fn; return { dispose: vi.fn() }; },
+  };
+  const write = vi.fn((_text: string, done: () => void) => done());
+  const view = connectGrid(root, term as unknown as Terminal, write);
+  const input = { grid, text: "ready\n$   \n\n", onTap: vi.fn(), onPaste: vi.fn(), onAnchor: vi.fn() };
+  view.update(input);
+  function pointer(name: string, x = 0) {
+    const event = new MouseEvent("pointer" + name, { clientX: x, bubbles: true });
+    Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
+    screen.dispatchEvent(event);
+  }
+  return { root, term, view, write, input, pointer, frame: () => frame(), resize: () => resize() };
+}
+
+describe("tmux grid interaction", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not focus on a drag, copy selection, or when viewing history", () => {
+    const { pointer, term, view, input } = setup();
+    expect(term.options.disableStdin).toBe(true);
+    pointer("down"); pointer("move", 15); pointer("up");
+    pointer("down"); pointer("cancel"); pointer("up");
+    term.buffer.active.baseY = 3;
+    pointer("down"); pointer("up");
+    term.buffer.active.viewportY = 3;
+    term.hasSelection = () => true;
+    pointer("down"); pointer("up");
+    expect(input.onTap).not.toHaveBeenCalled();
+    term.hasSelection = () => false;
+    pointer("down"); pointer("up");
+    expect(input.onTap).toHaveBeenCalledOnce();
+    expect(term.focus).toHaveBeenCalledOnce();
+    expect(term.options.disableStdin).toBe(false);
+    view.dispose();
+    pointer("down"); pointer("up");
+    expect(input.onTap).toHaveBeenCalledOnce();
+  });
+
+  it("lets the native focus request open Android input after the first tap", () => {
+    vi.stubGlobal("navigator", { userAgent: "Android; wv" });
+    const { input, view, term, pointer } = setup();
+    pointer("down"); pointer("up");
+    expect(input.onTap).toHaveBeenCalledOnce();
+    expect(term.focus).not.toHaveBeenCalled();
+    expect(term.options.disableStdin).toBe(true);
+    // Android can synthesize mousedown on xterm's still-read-only input.
+    const textarea = document.createElement("textarea");
+    textarea.readOnly = true;
+    document.body.append(textarea);
+    Object.assign(term, { textarea });
+    textarea.focus();
+    term.blur.mockClear();
+    view.update({ ...input, grid: { ...grid, editing: true } });
+    expect(term.blur).toHaveBeenCalledOnce();
+    expect(term.options.disableStdin).toBe(false);
+    textarea.remove();
+    view.dispose();
+  });
+
+  it("tracks cursor-only changes and resizes without refocusing or re-emitting the same anchor", () => {
+    const { input, view, root, frame, resize, write, term } = setup();
+    frame();
+    expect(input.onAnchor).toHaveBeenLastCalledWith({ x: 40, y: 20, height: 20 });
+    view.update(input);
+    frame();
+    expect(input.onAnchor).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
+    view.update({ ...input, grid: { ...grid, cursor: { ...grid.cursor, x: 15 } } });
+    frame();
+    expect(input.onAnchor).toHaveBeenLastCalledWith({ x: 150, y: 20, height: 20 });
+    term.rows = 1;
+    resize();
+    frame();
+    expect(input.onAnchor).toHaveBeenLastCalledWith(null);
+    view.update({ ...input, grid: { ...grid, editing: true } });
+    expect(term.scrollToLine).toHaveBeenCalled();
+    expect(term.focus).not.toHaveBeenCalled();
+    view.dispose();
+    expect(root.querySelector("[aria-hidden]")).toBeNull();
+  });
+
+  it("keeps clipboard events local and filters terminal queries from redraws", () => {
+    const { input, view, root, write } = setup();
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "echo 1\necho 2" } });
+    root.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    expect(input.onPaste).toHaveBeenCalledWith("echo 1\necho 2");
+    view.update({ ...input, text: "ready\n\x1b[6n\x1b[34mblue\n\n" });
+    expect(write.mock.calls.at(-1)?.[0]).not.toContain("\x1b[6n");
+    expect(write.mock.calls.at(-1)?.[0]).toContain("\x1b[34mblue");
+    view.dispose();
+  });
+});

@@ -506,6 +506,10 @@ export function buildSettingsHostRoute(serverId: string) {
   return `/settings/hosts/${encodeSegment(normalized)}` as const;
 }
 
+export function buildAssistantSettingsRoute(serverId: string) {
+  return { pathname: "/settings/hosts/[serverId]", params: { serverId, section: "assistant" } } as const;
+}
+
 export function buildProjectsSettingsRoute() {
   return "/settings/projects" as const;
 }

@@ -73,7 +73,7 @@ All tmux operations are proxied through the existing WebSocket session infrastru
 │  Layer 4: Daemon (Go)                                               │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────────┐  │
 │  │  Session WS     │  │  scanTmuxAgents │  │ captureTmuxPane     │  │
-│  │   Handlers      │  │   (3 layers)    │  │ (-p -e -J -S -200)  │  │
+│  │   Handlers      │  │   (3 layers)    │  │ (-p -e -S -200)     │  │
 │  └────────┬────────┘  └────────┬────────┘  └──────────┬──────────┘  │
 │           │                    │                       │              │
 │  ┌────────▼────────────────────▼───────────────────────▼──────────┐  │
@@ -178,7 +178,7 @@ useTmuxCapturePane(paneId)
                    captureTmuxPane(paneID, startLine, cols)
                           │
                           ▼
-                   tmux capture-pane -t {paneId} -p -e -J -S -200
+                   tmux capture-pane -t {paneId} -p -e -S -200
                           │
                           ▼
                    Return content string (with ANSI codes)
@@ -187,19 +187,25 @@ useTmuxCapturePane(paneId)
 ### 4.2 Capture Command Parameters
 
 ```
-tmux capture-pane -t {paneId} -p -e -J -S {startLine}
+tmux capture-pane -t {paneId} -p -e -S {startLine}
 ```
 
 | Flag | Meaning |
 |---|---|
 | `-p` | Print captured content to stdout instead of pasting to a buffer |
 | `-e` | Preserve ANSI escape sequences (colors, styles) |
-| `-J` | Join wrapped lines, producing one output line per logical line |
+| `-J` | Only when rewrapping to a requested width. Native grid captures preserve physical lines. |
 | `-S {startLine}` | Start capture from this line (negative = scrollback from bottom; e.g. `-S -200` = last 200 lines) |
 
 **Default**: `-200` (last 200 lines). When the user scrolls up and requests more history, the app sends progressively larger negative values (`-400`, `-600`, … up to `-5000`).
 
 The request also carries an optional `lastContentHash` (daemon skips returning content when the hash matches — response `changed: false`) and an optional `cols` (daemon rewraps the captured content to the client's column width via `wrapContentToCols`).
+
+#### Remote cursor and geometry
+
+A host advertising `tmuxGrid` obtains the pane metadata and physical rows in the same tmux command queue. The optional `cursor` object contains zero-based cell coordinates, pane height, cursor visibility, alternate screen and copy mode flags, foreground program, pane PID and a flag that blocks input for unusable or synchronized panes. The response carries metadata even on a content hash hit. Rewrapped captures have no cursor. A legacy host keeps the docked composer. A grid-capable host with a failed capture must refresh before accepting input.
+
+`tmux-grid-view.ts` maps the live cell to the xterm viewport, accounting for scrollback, horizontal pan and the scale applied by Fit mode. It measures the DOM screen after writes and resizes and sends changed coordinates to the native editor. A bounded native multiline field retains the IME composition while the underlying terminal changes. Only short taps on the live view start input. The native field stays local until explicit submission. Sensitive prompts hide the composer and AI controls.
 
 #### Fullscreen Pi transcripts
 
@@ -344,7 +350,7 @@ The notification is a server-push message (no `requestId`); clients correlate by
 
 ### 6.5 Incremental Terminal Repaint (Snapshot Diff)
 
-Each refetch returns the full captured pane text. To avoid repainting the entire xterm buffer on every update (which wastes work and can flicker), `TerminalEmulator` diffs the new snapshot against the previous one line-by-line via `diffSnapshots()`:
+A changed capture returns the full captured pane text. The grid renderer strips non-SGR controls before writing and addresses only rows in the live viewport. Cursor-only changes update the caret without rewriting text. To avoid repainting the entire xterm buffer on every update (which wastes work and can flicker), `TerminalEmulator` diffs the new snapshot against the previous one line-by-line via `diffSnapshots()`:
 
 | Condition | Action |
 |---|---|
@@ -583,6 +589,23 @@ Draft text has no additional application-level encryption. Avoid leaving secrets
 | Dispatch started but no receipt arrived | **Delivery unknown** blocks further sends. Inspect the remote pane, then select **I checked** to unlock input. This button sends nothing. Restored in-flight drafts also start in this state. |
 
 The **Interrupt (Ctrl+C)** shortcut is separate from **Clear**, which asks for confirmation before sending `/clear`. Creating a new session also disables automatic retries. If creation is unconfirmed, inspect the session list before trying again.
+
+### 13.3 Inline input guards
+
+`useTmuxEntry` chooses Terminal for shells and editors, Compose for coding agents, and AI on explicit request. Switching foreground programs, entering a sensitive prompt, changing screen modes or losing verification invalidates queued input and pending paste confirmations. Live sends require both `guardedTmuxInput` and `tmuxGrid`. The daemon checks the expected program, session, pane PID, synchronized input, copy mode and pane liveness in the tmux command queue.
+
+A clipboard paste goes to the local composer. Confirmed multi-line submissions use `tmux/send_input` mode `paste` with a temporary named buffer. The host uses `paste-buffer -p -r` so applications requesting bracketed paste receive delimiters. It deletes the buffer and excludes the text from command history. Plain keystrokes continue to use ordered raw input.
+
+### 13.4 AI-assisted input
+
+Both terminal views share `useTmuxAssistant`. The `tmuxAssistant` capability gates the new `tmux/assist` RPC. The app uses the existing verified target and requests status when the pane reconnects. The operation can be `models`, `status`, `start`, `edit`, `confirm`, `cancel` or `clear`. Acknowledgements are correlated by request ID. The host owns each run independently of the socket and publishes status changes via `tmux/pane_changed` without sending terminal contents. The open view polls while work is pending. Connected clients display in-app notices.
+
+1. The host checks live pane identity and asks local rules for a plan. An explicitly selected provider can make one structured planning call for unrecognized requests. The model selection is bound to the provider ID, endpoint URL and model ID. The host sends at most the selected 10–100 recent lines, capped at 6,000 characters, plus the goal, program metadata, opaque pane IDs and recent action labels. It never sends another pane's capture for planning.
+2. The host validates at most eight actions. A run can answer a question, request clarification, submit text to an identified agent, run a command in a shell, send an allowed key, select a visible option, switch panes or windows, or wait for output. An optional final handoff can depend on the previous command failing. The approval request must match the run ID and revision. The host rechecks the destination, program, menu and recent prompt immediately before execution. Copy mode, dead panes and synchronized input block operations.
+3. Before writing, the host checkpoints the intent in the task database. Shell commands get random start and end delimiters with a numeric exit status. The host only offers filtered output between matching delimiters for review. If needed it reads up to 2,000 lines locally to find the start. A missing boundary blocks forwarding. Agent or key delivery alone does not establish completion. Terminal observations expire after 24 hours. Cancellation and manual input invalidate outstanding work, including handoffs targeting that pane.
+4. On restart the host resumes observation of pending receipts and retains unexpired reviews. Interrupted planning and uncertain writes without a verifiable receipt stop with an unknown outcome. The host never automatically resends input. Recovery requires the same tmux server and live pane. A host reboot that destroys the pane cannot restore its process.
+
+The SQLite journal keeps at most 32 pane records with 20 recent event labels each. Active plans include their proposed input and any filtered handoff excerpt. Completion removes the plan and retains the most recent result or answer. Raw screen snapshots and model credentials are excluded. Clearing an inactive history also removes its displayed result. Model-free suggestions use only the already displayed output on the device.
 
 ## 14. Protocol Message Definitions
 
@@ -828,6 +851,10 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 | File | Role |
 |---|---|
 | `app/src/app/tmux-dashboard.tsx` | Dashboard screen — entry point for agent discovery |
+| `app/src/screens/tmux-live-console.tsx` | Interactive xterm and folding controls |
+| `app/src/hooks/use-tmux-entry.ts` | Entry modes and input guards |
+| `app/src/components/tmux-inline-editor.tsx` | Native draft, slash commands and history |
+| `app/src/terminal/runtime/tmux-grid-view.ts` | DOM cursor, tap and clipboard handling |
 | `app/src/app/tmux-pane.tsx` | Pane screen — content rendering and input |
 | `app/src/stores/tmux-agent-store.ts` | Current live pane selection |
 | `app/src/stores/tmux-recovery-store.ts` | Draft revisions, pane identity and persisted recovery state |

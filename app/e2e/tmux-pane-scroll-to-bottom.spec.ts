@@ -75,7 +75,7 @@ process.stdin.on("data", () => process.stdout.write("REPLY-MARKER\\r\\n"));
 
     const agentCard = page.getByText(sessionName ?? "", { exact: true }).first();
     await expect(agentCard).toBeVisible({ timeout: 15_000 });
-    await agentCard.click();
+    await page.getByTestId("tmux-pane-card").filter({ has: agentCard }).getByTestId("open-reader-button").click();
 
     // Wait for the captured pane content to render.
     const anchor = page.getByText("BOTTOM-MARKER");
@@ -136,7 +136,7 @@ process.stdin.on("data", () => process.stdout.write("REPLY-MARKER\\r\\n"));
     // Click the floating scroll-to-bottom button overlaid on the content.
     const scrollButton = page.getByTestId("tmux-scroll-to-bottom");
     await expect(scrollButton).toBeVisible({ timeout: 10_000 });
-    const input = page.getByPlaceholder("Type a command...");
+    const input = page.getByRole("textbox", { name: "Command" });
     await input.fill("ping");
     await expectMountedAfterResume(input);
     await expect(input).toBeFocused();

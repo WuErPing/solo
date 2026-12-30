@@ -1,3 +1,4 @@
+import { connectGrid } from "./tmux-grid-view";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -508,6 +509,7 @@ export class TerminalEmulatorRuntime {
         return true;
       }
 
+      if (!this.callbacks.onTerminalKey) return true;
       const normalizedKey = normalizeDomTerminalKey(event.key);
       if (!normalizedKey || isTerminalModifierDomKey(event.key)) {
         return true;
@@ -729,6 +731,14 @@ export class TerminalEmulatorRuntime {
     }
 
     this.refreshVisibleRows();
+  }
+
+  scrollToBottom(): void { this.terminal?.scrollToBottom(); }
+
+  attachTmuxGrid(root: HTMLElement) {
+    return this.terminal && connectGrid(root, this.terminal, (text, onCommitted) => {
+      this.write({ text, onCommitted });
+    });
   }
 
   focus(): void {

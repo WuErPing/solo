@@ -116,7 +116,7 @@ describe("useCommandCenter", () => {
     act(() => {
       enter(false);
     });
-    expect(router.push).toHaveBeenCalledWith("/tmux-pane");
+    expect(router.push).toHaveBeenCalledWith("/tmux-pane-xterm");
     expect(useTmuxAgentStore.getState().selectedAgent?.serverId).toBe("host2");
   });
 

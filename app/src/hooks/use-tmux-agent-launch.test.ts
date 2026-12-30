@@ -109,7 +109,7 @@ describe("useTmuxAgentLaunch", () => {
       serverId: "server-1",
       serverLabel: "Host 1",
     });
-    expect(mockRouter.push).toHaveBeenCalledWith("/tmux-pane");
+    expect(mockRouter.push).toHaveBeenCalledWith("/tmux-pane-xterm");
     expect(useTmuxAgentStore.getState().paneInputSeed).toBeNull();
     expect(result.current.isLaunching).toBe(false);
   });
@@ -125,7 +125,7 @@ describe("useTmuxAgentLaunch", () => {
 
     expect(outcome).toEqual({ ok: true });
     expect(useTmuxAgentStore.getState().selectedAgent).toMatchObject({ paneId: "%2" });
-    expect(mockRouter.push).toHaveBeenCalledWith("/tmux-pane");
+    expect(mockRouter.push).toHaveBeenCalledWith("/tmux-pane-xterm");
   });
 
   it("surfaces the daemon error when creation fails", async () => {

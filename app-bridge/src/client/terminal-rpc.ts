@@ -9,6 +9,7 @@ import type {
   KillTerminalResponse,
   CaptureTerminalResponse,
 } from "../shared/messages.js";
+import type { TmuxAssistRequest } from "../generated/protocol-schemas.js";
 import type { TerminalStreamEvent } from "./daemon-client.js";
 import type { ConnectionManager } from "./connection-manager.js";
 import { getDefaultLogger, toErrorInfo } from "../shared/logger.js";
@@ -21,10 +22,6 @@ import {
   type TerminalStreamFrame,
 } from "../shared/terminal-stream-protocol.js";
 import { encodeUtf8String } from "./daemon-client-transport.js";
-
-// ============================================================================
-// Type aliases (not exported from daemon-client.ts)
-// ============================================================================
 
 type SetVoiceModePayload = Extract<
   SessionOutboundMessage,
@@ -562,11 +559,21 @@ export class TerminalRpc {
     });
   }
 
+  async tmuxAssist(
+    input: Omit<TmuxAssistRequest, "type" | "requestId">,
+  ): Promise<TmuxPayload<"assist">> {
+    return this.client.sendCorrelatedSessionRequest({
+      message: { type: "tmux/assist", ...input },
+      responseType: "tmux/assist/response",
+      timeout: 10000,
+    });
+  }
+
   async tmuxSendInput(input: {
     paneId: string;
     panePid: number;
     sessionName: string;
-    mode: "text" | "key" | "raw";
+    mode: "text" | "key" | "raw" | "paste"; expectedProgram?: string;
     keys: string;
     sendEnter: boolean;
   }): Promise<TmuxSendKeysPayload> {

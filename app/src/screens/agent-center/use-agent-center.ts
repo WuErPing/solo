@@ -107,7 +107,7 @@ async function openTerminal(client: DaemonClient, row: Row, check: () => void) {
   useTmuxAgentStore
     .getState()
     .setSelectedAgent({ ...pane, serverId: row.serverId, serverLabel: row.host });
-  router.push("/tmux-pane");
+  router.push("/tmux-pane-xterm");
 }
 
 // Revalidate the connection across every await.

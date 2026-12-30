@@ -190,6 +190,7 @@ func init() {
 	RegisterInbound("usage/quota/list", func() SessionInboundMessage { return &UsageQuotaListRequest{} })
 	RegisterInbound("tmux/list_agents", func() SessionInboundMessage { return &TmuxListAgentsRequest{} })
 	RegisterInbound("tmux/capture_pane", func() SessionInboundMessage { return &TmuxCapturePaneRequest{} })
+	RegisterInbound("tmux/assist", func() SessionInboundMessage { return &TmuxAssistRequest{} })
 	RegisterInbound("tmux/send_input", func() SessionInboundMessage { return &TmuxSendInputRequest{} })
 	RegisterInbound("tmux/send_keys", func() SessionInboundMessage { return &TmuxSendKeysRequest{} })
 	RegisterInbound("tmux/new_session", func() SessionInboundMessage { return &TmuxNewSessionRequest{} })
