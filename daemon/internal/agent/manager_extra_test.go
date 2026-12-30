@@ -805,3 +805,69 @@ func TestProviderActivityOnlyUpdatesStallMonitor(t *testing.T) {
 		t.Fatal("provider activity should only refresh stall detection")
 	}
 }
+
+func TestModelSelectionSurvivesRestartWithoutSending(t *testing.T) {
+	m := createTestManagerWithMock(t)
+	old := "retired"
+	ag, err := m.CreateAgent(t.Context(), &protocol.AgentSessionConfig{
+		Provider: "mock", Cwd: t.TempDir(), Model: &old,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetAgentModel(ag.ID, "available"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := ag.GetSession().GetRuntimeInfo(t.Context()); err != nil || info.Model == nil || *info.Model != "available" {
+		t.Fatalf("live selection: %+v, %v", info, err)
+	}
+	restored := NewAgentManager(m.storage, m.registry, slog.Default())
+	if err := restored.Initialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		a := restored.GetAgent(ag.ID)
+		if a.GetSession() != nil || a.Config.Model == nil || *a.Config.Model != want ||
+			a.RuntimeInfo.Model == nil || *a.RuntimeInfo.Model != want || a.Persistence.Metadata["model"] != want {
+			t.Fatalf("model mismatch after restore: config=%+v runtime=%+v persistence=%+v", a.Config, a.RuntimeInfo, a.Persistence)
+		}
+	}
+	check("available")
+	if err := restored.SetAgentModel(ag.ID, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	check("replacement")
+	if err := restored.SetAgentModel(ag.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	r := restored.storage.Get(ag.ID)
+	if r.Config.Model != nil || r.Persistence.Metadata["model"] != nil || r.RuntimeInfo.Model != nil {
+		t.Fatal("clearing a selection must discard the previous model")
+	}
+}
+
+func TestRestoreLastUserMessageAt(t *testing.T) {
+	const timestamp = "2025-01-02T10:20:30+08:00"
+	for _, tc := range []struct {
+		name string
+		at   *string
+	}{
+		{"saved", strPtr(timestamp)},
+		{"missing", nil},
+		{"invalid", strPtr("bad date")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ag := recordToManagedAgent(&StoredAgentRecord{LastUserMessageAt: tc.at})
+			if tc.name != "saved" {
+				if ag.LastUserMessageAt != nil {
+					t.Fatal("missing or invalid time should remain unset")
+				}
+				return
+			}
+			if ag.LastUserMessageAt == nil || ag.LastUserMessageAt.Format(time.RFC3339) != timestamp {
+				t.Fatal("restoring a session lost the last user message time")
+			}
+		})
+	}
+}

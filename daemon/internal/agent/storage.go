@@ -197,6 +197,11 @@ func (s *AgentStorage) Remove(agentID string) error {
 
 // ApplySnapshot projects a ManagedAgent into a StoredAgentRecord and upserts it.
 func (s *AgentStorage) ApplySnapshot(agent *ManagedAgent, opts ...SnapshotOption) error {
+	// A stream update must not commit an older snapshot after a model change.
+	// Keep agent.mu available to readers during disk I/O.
+	agent.snapshotMu.Lock()
+	defer agent.snapshotMu.Unlock()
+
 	options := &snapshotOptions{}
 	for _, o := range opts {
 		o(options)

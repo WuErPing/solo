@@ -510,3 +510,17 @@ func TestFinishForegroundTurn_EmitsTurnCompleted(t *testing.T) {
 		t.Fatal("timed out waiting for TurnCompletedStreamEvent from dispatcher")
 	}
 }
+
+func TestClearModelSelection(t *testing.T) {
+	s := newOpenCodeSession("http://127.0.0.1:0", "test", &protocol.AgentSessionConfig{Cwd: t.TempDir()}, slog.Default(), func() {}, nil)
+	defer s.Close()
+	if err := s.SetModel("provider/old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetModel(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.base.CurrentModel(); got != "" {
+		t.Fatalf("cleared model still overrides the next turn: %q", got)
+	}
+}

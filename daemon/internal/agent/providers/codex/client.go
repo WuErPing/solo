@@ -14,10 +14,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/WuErPing/solo/daemon/internal/agent"
 	"github.com/WuErPing/solo/daemon/internal/agent/base"
 	"github.com/WuErPing/solo/daemon/internal/agent/providers/streamevents"
 	"github.com/WuErPing/solo/protocol"
+	codexcli "github.com/WuErPing/solo/usage/provider/codex"
 )
 
 // processManager abstracts process lifecycle for testability.
@@ -100,8 +103,43 @@ func (c *Client) ResumeSession(ctx context.Context, handle *protocol.AgentPersis
 	return session, nil
 }
 
-func (c *Client) ListModels(_ context.Context, _ string) ([]protocol.AgentModelDefinition, error) {
-	return codexModels(), nil
+func (c *Client) ListModels(ctx context.Context, _ string) ([]protocol.AgentModelDefinition, error) {
+	list, err := codexcli.ListModels(ctx, c.binaryPath)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil && c.logger != nil {
+		c.logger.Warn("Codex model discovery failed, using CLI default", "error", err)
+	}
+	models := make([]protocol.AgentModelDefinition, 0, len(list))
+	seen := make(map[string]bool)
+	hasDefault := false
+	for _, m := range list {
+		// The preset ID can differ from the model accepted by codex exec.
+		id := strings.TrimSpace(m.Slug)
+		if id == "" {
+			id = strings.TrimSpace(m.ID)
+		}
+		if m.Hidden || id == "" || id == "auto" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		label := strings.TrimSpace(m.DisplayName)
+		if label == "" {
+			label = id
+		}
+		models = append(models, protocol.AgentModelDefinition{
+			Provider: codexProviderName, ID: id, Label: label, Description: m.Description,
+			IsDefault: m.IsDefault && !hasDefault,
+		})
+		hasDefault = hasDefault || m.IsDefault
+	}
+	if !hasDefault {
+		models = append([]protocol.AgentModelDefinition{{
+			Provider: codexProviderName, ID: "auto", Label: "Codex default", IsDefault: true,
+		}}, models...)
+	}
+	return models, nil
 }
 
 func (c *Client) ListModes(_ context.Context, _ string) ([]protocol.AgentMode, error) {
@@ -113,17 +151,6 @@ func (c *Client) ListClientCommands(_ context.Context, _ string) ([]protocol.Age
 }
 
 // --- Models & Modes ---
-
-func codexModels() []protocol.AgentModelDefinition {
-	return []protocol.AgentModelDefinition{
-		{Provider: codexProviderName, ID: "gpt-5.5", Label: "GPT-5.5", Description: "Latest default model", IsDefault: true},
-		{Provider: codexProviderName, ID: "gpt-5.5-pro", Label: "GPT-5.5 Pro", Description: "Maximum reasoning quality"},
-		{Provider: codexProviderName, ID: "gpt-5.4", Label: "GPT-5.4", Description: "Previous default, most capable"},
-		{Provider: codexProviderName, ID: "gpt-5.4-mini", Label: "GPT-5.4 Mini", Description: "Lower-cost testing and lighter workflows"},
-		{Provider: codexProviderName, ID: "gpt-5.3-codex", Label: "GPT-5.3 Codex", Description: "Agentic coding and tool-heavy workflows"},
-		{Provider: codexProviderName, ID: "gpt-5.2", Label: "GPT-5.2", Description: "Coding-optimized model"},
-	}
-}
 
 func codexModes() []protocol.AgentMode {
 	return []protocol.AgentMode{
@@ -288,7 +315,7 @@ func (s *codexSession) buildArgs(prompt string, sessionID string) []string {
 	if s.base.Config().Extra["persistSession"] != true {
 		args = append(args, "--ephemeral")
 	}
-	if model := s.base.CurrentModel(); model != "" {
+	if model := s.base.CurrentModel(); model != "" && model != "auto" {
 		args = append(args, "--model", model)
 	}
 	return append(args, "--", prompt)
@@ -410,8 +437,41 @@ func (s *codexSession) ListCommands(_ context.Context) ([]protocol.AgentSlashCom
 	return nil, nil
 }
 
-func (s *codexSession) StreamHistory(_ context.Context) ([]agent.AgentStreamEvent, error) {
-	return nil, nil
+func (s *codexSession) StreamHistory(ctx context.Context) ([]agent.AgentStreamEvent, error) {
+	threadID := s.base.SessionID()
+	if s.base.Config().Extra["persistSession"] != true || threadID == "" {
+		return nil, nil
+	}
+	if uuid.Validate(threadID) != nil {
+		return nil, fmt.Errorf("invalid Codex thread ID")
+	}
+	turns, err := codexcli.ListTurns(ctx, s.binaryPath, threadID)
+	if err != nil {
+		if len(turns) == 0 || ctx.Err() != nil {
+			return nil, err
+		}
+		s.base.Logger().Warn("Codex history truncated to recent turns", "turns", len(turns), "error", err)
+	}
+	var events []agent.AgentStreamEvent
+	for _, turn := range turns {
+		for i, msg := range turn.Messages {
+			at := turn.CompletedAt
+			item := protocol.TimelineItem{Type: "assistant_message", Text: msg.Text}
+			if msg.Role == "user" {
+				at = turn.StartedAt
+				item.Type = "user_message"
+				item.MessageID = turn.ID + ":" + msg.ID
+				if msg.ID == "" {
+					item.MessageID = fmt.Sprintf("%s:%d", turn.ID, i)
+				}
+			}
+			events = append(events, agent.AgentStreamEvent{
+				Event:     protocol.TimelineStreamEvent{Provider: codexProviderName, TurnID: turn.ID, Item: item},
+				Timestamp: at,
+			})
+		}
+	}
+	return events, nil
 }
 
 // --- Translator ---

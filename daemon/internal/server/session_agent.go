@@ -603,9 +603,7 @@ func (s *Session) handleSetAgentModel(m *protocol.SetAgentModelRequest) {
 	if m.ModelID != nil {
 		modelID = *m.ModelID
 	}
-	err := s.agentMgr.UpdateSettings(m.AgentID, func(session agent.AgentSession) error {
-		return session.SetModel(modelID)
-	})
+	err := s.agentMgr.SetAgentModel(m.AgentID, modelID)
 	if err != nil {
 		s.sendRPCError(m.RequestID, "set_agent_model_request", err.Error(), nil)
 		return

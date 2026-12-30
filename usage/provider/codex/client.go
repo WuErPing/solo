@@ -40,63 +40,76 @@ func (client) Fetch(ctx context.Context) (*provider.Snapshot, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	var data json.RawMessage
+	err = withServer(ctx, home, bin, func(in io.Writer, lines *bufio.Scanner) error {
+		if _, err := fmt.Fprintln(in, `{"id":2,"method":"account/rateLimits/read"}`); err == nil {
+			data = response(lines, 2)
+			if data != nil {
+				return nil
+			}
+		}
+		return errors.New("codex: rate limits unavailable, check connectivity and ChatGPT login with codex login status")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return snapshot(data, time.Now())
+}
+
+type readQuery func(io.Writer, *bufio.Scanner) error
+
+func withServer(ctx context.Context, home, bin string, query readQuery) error {
 	cmd := localcli.Command(ctx, home, bin, "app-server", "--listen", "stdio://")
 	if dir := os.Getenv("CODEX_HOME"); dir != "" {
 		if !filepath.IsAbs(dir) {
-			return nil, errors.New("codex: CODEX_HOME must be an absolute path")
+			return errors.New("codex: CODEX_HOME must be an absolute path")
 		}
 		cmd.Env = append(cmd.Env, "CODEX_HOME="+dir)
 	}
 	input, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, errors.New("codex: cannot open CLI input")
+		return errors.New("codex: cannot open CLI input")
 	}
 	defer func() { _ = input.Close() }()
 	output, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, errors.New("codex: cannot open CLI output")
+		return errors.New("codex: cannot open CLI output")
 	}
 	if err := cmd.Start(); err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
-		return nil, errors.New("codex: cannot start the local CLI")
+		return errors.New("codex: cannot start the local CLI")
 	}
 	// An inherited stdout descriptor can survive the wrapper process.
 	// Unblock the reader on cancellation even if the pipe never reaches EOF.
 	stop := context.AfterFunc(ctx, func() { _ = output.Close() })
-	data, readErr := readLimits(input, output)
+	readErr := readServer(input, output, query)
 	stop()
 	// EOF shuts down this private app-server. No thread or turn was started.
 	_ = input.Close()
 	_ = output.Close()
 	_ = cmd.Wait()
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("codex: rate limit query interrupted: %w", ctx.Err())
+		return fmt.Errorf("codex: CLI query interrupted: %w", ctx.Err())
 	}
-	if readErr != nil {
-		return nil, readErr
-	}
-	return snapshot(data, time.Now())
+	return readErr
 }
 
 // The stdio protocol is newline-delimited JSON-RPC. Ignore notifications
 // and never include server messages, account details or stderr in errors.
-func readLimits(in io.Writer, out io.Reader) (json.RawMessage, error) {
+func readServer(in io.Writer, out io.Reader, query readQuery) error {
 	lines := bufio.NewScanner(io.LimitReader(out, 4<<20))
 	lines.Buffer(make([]byte, 4096), 1<<20)
 	const initialize = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"solo_usage","title":"Solo Usage","version":"1.0"}}}`
 	const ready = `{"method":"initialized","params":{}}`
-	const read = `{"id":2,"method":"account/rateLimits/read"}`
 	if _, err := fmt.Fprintln(in, initialize); err != nil || response(lines, 1) == nil {
-		return nil, errors.New("codex: cannot initialize app-server, check the installed CLI version")
+		return errors.New("codex: cannot initialize app-server, check the installed CLI version")
 	}
-	if _, err := fmt.Fprintln(in, ready+"\n"+read); err == nil {
-		if data := response(lines, 2); data != nil {
-			return data, nil
-		}
+	if _, err := fmt.Fprintln(in, ready); err != nil {
+		return errors.New("codex: cannot finish app-server handshake")
 	}
-	return nil, errors.New("codex: rate limits unavailable, check connectivity and ChatGPT login with codex login status")
+	return query(in, lines)
 }
 
 func response(lines *bufio.Scanner, id int) json.RawMessage {

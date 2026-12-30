@@ -39,32 +39,44 @@ func TestRetainedSessionResumesPersistedThread(t *testing.T) {
 // -----------------------------------------------------------------------
 
 func TestCodexModels(t *testing.T) {
-	models := codexModels()
-	if len(models) == 0 {
-		t.Fatal("codexModels() returned empty")
+	if os.PathSeparator != '/' {
+		t.Skip("shell fixture")
 	}
+	bin := t.TempDir() + "/codex"
+	script := `#!/bin/sh
+set -eu
+[ "$1" = "app-server" ] && [ "$2" = "--listen" ] && [ "$3" = "stdio://" ] || exit 1
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r request
+case "$request" in *'"model/list"'*) ;; *) exit 1 ;; esac
+echo '{"method":"event"}'
+echo '{"id":2,"result":{"data":[{"id":"first","displayName":"One"},{"id":"secret","hidden":true},{"id":"first"}],"nextCursor":"more"}}'
+read -r request
+case "$request" in *'"cursor":"more"'*) ;; *) exit 1 ;; esac
+echo '{"id":3,"result":{"data":[{"id":"preset","model":"live","displayName":"Live","isDefault":true,"description":"For this account"},{"id":""}]}}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	models, err := NewClient(bin, slog.Default()).ListModels(t.Context(), "")
+	if err != nil || len(models) != 2 || models[0].ID != "first" || models[0].IsDefault ||
+		models[1].ID != "live" || !models[1].IsDefault || models[1].Label != "Live" ||
+		models[1].Description != "For this account" || models[1].Provider != "codex" {
+		t.Fatalf("unexpected models: %+v, %v", models, err)
+	}
+}
 
-	ids := make(map[string]bool)
-	for _, m := range models {
-		ids[m.ID] = true
+func TestCodexNoCatalogUsesCLIDefault(t *testing.T) {
+	client := NewClient(t.TempDir()+"/missing", slog.Default())
+	models, err := client.ListModels(t.Context(), "")
+	if err != nil || len(models) != 1 || models[0].ID != "auto" || !models[0].IsDefault {
+		t.Fatalf("unexpected fallback: %+v, %v", models, err)
 	}
-
-	expectedIDs := []string{"gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2"}
-	for _, id := range expectedIDs {
-		if !ids[id] {
-			t.Errorf("missing model %q", id)
-		}
-	}
-
-	// Verify exactly one default
-	defaults := 0
-	for _, m := range models {
-		if m.IsDefault {
-			defaults++
-		}
-	}
-	if defaults != 1 {
-		t.Errorf("expected 1 default model, got %d", defaults)
+	s := newCodexSession("codex", &protocol.AgentSessionConfig{Model: &models[0].ID}, slog.Default())
+	for _, id := range []string{"", "existing"} {
+		assertNotContains(t, s.buildArgs("hello", id), "--model")
 	}
 }
 

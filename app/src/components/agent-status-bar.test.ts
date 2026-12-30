@@ -166,3 +166,21 @@ describe("resolveAgentModelSelection", () => {
     expect(selection.displayThinking).toBe("Low");
   });
 });
+
+it("does not mark a new default as selected when the session still uses a retired model", () => {
+  const models = [{ provider: "codex" as const, id: "new", label: "New", isDefault: true }];
+  const selection = resolveAgentModelSelection({
+    models,
+    configuredModelId: "retired",
+    runtimeModelId: "retired",
+    explicitThinkingOptionId: null,
+  });
+  expect(selection.activeModelId).toBe("retired");
+  expect(selection.selectedModel).toBeNull();
+  expect(resolveDisplayModel({
+    provider: "codex",
+    modelOptions: models,
+    isModelLoading: false,
+    selectedModelId: selection.activeModelId ?? undefined,
+  })).toBe("retired · Select model");
+});

@@ -631,6 +631,52 @@ func (m *AgentManager) RestoreArchivedAgent(ctx context.Context, agentID string)
 	return ag, nil
 }
 
+// SetAgentModel updates both the live provider and the next resume. Restored
+// agents have no session until their history is opened or a turn is submitted.
+func (m *AgentManager) SetAgentModel(agentID, modelID string) error {
+	ag, err := m.lockAgent(agentID)
+	if err != nil {
+		return err
+	}
+	defer ag.submitMu.Unlock()
+
+	var info *protocol.AgentRuntimeInfo
+	if session := ag.GetSession(); session != nil {
+		if err := session.SetModel(modelID); err != nil {
+			return err
+		}
+		info, _ = session.GetRuntimeInfo(context.Background())
+	}
+
+	ag.mu.Lock()
+	config := cloneAgentConfig(ag.Config, ag.Provider, ag.Cwd)
+	config.Model = nil
+	if modelID != "" {
+		config.Model = &modelID
+	}
+	if info == nil {
+		info = ag.RuntimeInfo
+	}
+	runtime := protocol.AgentRuntimeInfo{Provider: ag.Provider}
+	if info != nil {
+		runtime = *info
+	}
+	runtime.Model = config.Model
+	ag.settingsRevision++
+	ag.RuntimeInfo = &runtime
+	ag.Config = config
+	ag.Persistence = attachPersistenceMetadata(ag.Persistence, ag.Cwd, config)
+	if ag.Persistence != nil && modelID == "" {
+		delete(ag.Persistence.Metadata, "model")
+	}
+	ag.UpdatedAt = time.Now()
+	ag.mu.Unlock()
+
+	err = m.storage.ApplySnapshot(ag)
+	m.emitState(ag)
+	return err
+}
+
 // UpdateSettings serializes provider changes with admission and removal.
 // Publish a fresh snapshot without changing data held by previous readers.
 func (m *AgentManager) UpdateSettings(agentID string, apply func(AgentSession) error) error {
@@ -1092,6 +1138,13 @@ func (m *AgentManager) refreshTurnMetadata(ctx context.Context, agent *ManagedAg
 		return
 	}
 	if persistence != nil {
+		if revision != agent.settingsRevision && agent.Config != config {
+			// Keep a newly learned thread ID without restoring a stale model.
+			persistence = attachPersistenceMetadata(persistence, agent.Cwd, agent.Config)
+			if agent.Config.Model == nil {
+				delete(persistence.Metadata, "model")
+			}
+		}
 		agent.Persistence = persistence
 	}
 	if revision == agent.settingsRevision && riErr == nil && ri != nil {
@@ -1245,8 +1298,6 @@ func attachPersistenceMetadata(handle *protocol.AgentPersistenceHandle, cwd stri
 
 // HydrateTimeline loads history from the provider into the given store for an agent.
 // It is idempotent: a second call is a no-op if history was already loaded.
-// The caller passes in the timeline store so that the agent package does not
-// depend on the server package.
 func (m *AgentManager) HydrateTimeline(ctx context.Context, agentID string, store TimelineAppender) error {
 	agent, err := m.lockAgent(agentID)
 	if err != nil {
@@ -1280,6 +1331,14 @@ func (m *AgentManager) HydrateTimeline(ctx context.Context, agentID string, stor
 		return nil // non-fatal; return empty timeline
 	}
 
+	// A provider with ordered, identified turns can restore the original
+	// sequence, including identical text sent in different turns.
+	if len(events) > 0 {
+		if first, ok := events[0].Event.(protocol.TimelineStreamEvent); ok && first.TurnID != "" {
+			store.RestoreTurns(agentID, events)
+			return nil
+		}
+	}
 	for _, evt := range events {
 		switch e := evt.Event.(type) {
 		case protocol.TimelineStreamEvent:
@@ -1293,9 +1352,9 @@ func (m *AgentManager) HydrateTimeline(ctx context.Context, agentID string, stor
 	return nil
 }
 
-// TimelineAppender is implemented by InMemoryTimelineStore (server layer).
-// It allows the agent package to populate history without importing server.
+// TimelineAppender supports ordered native turns and legacy item streams.
 type TimelineAppender interface {
+	RestoreTurns(agentID string, events []AgentStreamEvent)
 	AppendFromHistory(agentID string, item interface{})
 }
 
@@ -1678,6 +1737,13 @@ func recordToManagedAgent(r *StoredAgentRecord) *ManagedAgent {
 	createdAt, _ := time.Parse(time.RFC3339, r.CreatedAt)
 	updatedAt, _ := time.Parse(time.RFC3339, r.UpdatedAt)
 
+	var lastUserMessageAt *time.Time
+	if r.LastUserMessageAt != nil {
+		if ts, err := time.Parse(time.RFC3339, *r.LastUserMessageAt); err == nil {
+			lastUserMessageAt = &ts
+		}
+	}
+
 	var attention AttentionState
 	if r.RequiresAttention && r.AttentionReason != nil {
 		attention = AttentionState{
@@ -1708,22 +1774,23 @@ func recordToManagedAgent(r *StoredAgentRecord) *ManagedAgent {
 	}
 
 	return &ManagedAgent{
-		ID:            r.ID,
-		Provider:      r.Provider,
-		Cwd:           r.Cwd,
-		Config:        config,
-		RuntimeInfo:   storedToRuntimeInfo(r.RuntimeInfo),
-		CreatedAt:     createdAt,
-		UpdatedAt:     updatedAt,
-		Lifecycle:     protocol.AgentStatus(r.LastStatus),
-		CurrentModeID: r.LastModeID,
-		Features:      r.Features,
-		Persistence:   r.Persistence,
-		LastError:     r.LastError,
-		Attention:     attention,
-		Internal:      r.Internal,
-		Labels:        r.Labels,
-		ArchivedAt:    r.ArchivedAt,
+		ID:                r.ID,
+		Provider:          r.Provider,
+		Cwd:               r.Cwd,
+		Config:            config,
+		RuntimeInfo:       storedToRuntimeInfo(r.RuntimeInfo),
+		CreatedAt:         createdAt,
+		UpdatedAt:         updatedAt,
+		LastUserMessageAt: lastUserMessageAt,
+		Lifecycle:         protocol.AgentStatus(r.LastStatus),
+		CurrentModeID:     r.LastModeID,
+		Features:          r.Features,
+		Persistence:       r.Persistence,
+		LastError:         r.LastError,
+		Attention:         attention,
+		Internal:          r.Internal,
+		Labels:            r.Labels,
+		ArchivedAt:        r.ArchivedAt,
 		// Session is nil until the agent is resumed
 		pendingPermissions: make(map[string]pendingApproval),
 		subscribers:        make(map[uint64]AgentEventFunc),

@@ -27,7 +27,9 @@ export function resolveDisplayModel(input: {
   if (isModelLoading && (!modelOptions || modelOptions.length === 0)) {
     return "Loading models...";
   }
-  return modelOptions?.find((option) => option.id === selectedModelId)?.label ?? "Select model";
+  const model = modelOptions?.find((option) => option.id === selectedModelId);
+  if (model) return model.label;
+  return selectedModelId ? `${selectedModelId} · Select model` : "Select model";
 }
 
 export function normalizeModelId(modelId: string | null | undefined): string | null {
@@ -80,10 +82,8 @@ function pickSelectedModel(
   preferredModelId: string | null,
   fallbackModel: AgentModelDefinition | null,
 ): AgentModelDefinition | null {
-  if (!models || !preferredModelId) {
-    return fallbackModel;
-  }
-  return findModelById(models, preferredModelId) ?? fallbackModel;
+  // A refreshed catalog does not change the model saved on an existing session.
+  return preferredModelId ? findModelById(models, preferredModelId) : fallbackModel;
 }
 
 function resolveThinkingId(

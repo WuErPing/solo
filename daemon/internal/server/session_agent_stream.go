@@ -49,8 +49,7 @@ func (s *Session) handleStreamEvent(evt agent.AgentStreamEvent) {
 	switch e := evt.Event.(type) {
 	case protocol.TimelineStreamEvent:
 		if !s.coalescer.Handle(evt.AgentID, e.StreamEventType(), e.Item, e.Provider, e.TurnID) {
-			row := s.timelineStore.Append(evt.AgentID, e.Item)
-			epoch := s.timelineStore.GetEpoch(evt.AgentID)
+			row, epoch := s.timelineStore.AppendWithEpoch(evt.AgentID, e.Item)
 			seq := row.Seq
 			s.sendAgentStream(evt.AgentID, e, time.Now(), &seq, &epoch)
 		}
@@ -117,9 +116,7 @@ func (s *Session) handleStreamEvent(evt agent.AgentStreamEvent) {
 }
 
 func (s *Session) handleCoalescedFlush(p agent.FlushPayload) {
-	row := s.timelineStore.Append(p.AgentID, p.Item)
-
-	epoch := s.timelineStore.GetEpoch(p.AgentID)
+	row, epoch := s.timelineStore.AppendWithEpoch(p.AgentID, p.Item)
 	seq := row.Seq
 	evt := protocol.TimelineStreamEvent{
 		Item:     p.Item,

@@ -105,7 +105,7 @@ const {
     sessions: Record<
       string,
       {
-        agents: Map<string, { status: string; lastUsage: null }>;
+        agents: Map<string, { status: string; lastUsage: null; lastError?: string }>;
         serverInfo: {
           serverId: string;
           hostname: string | null;
@@ -682,6 +682,24 @@ function countMessageInputRenders(): number {
     ([componentId]) => componentId === "MessageInput",
   ).length;
 }
+
+describe("Composer errors", () => {
+  it("shows the complete provider error on demand without retrying the message", () => {
+    const message = "The selected model is not supported when using Codex with a ChatGPT account.";
+    mockSessionState.sessions.server.agents.set("agent", { status: "error", lastUsage: null, lastError: message });
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    try {
+      renderComposer();
+      const details = document.querySelector('[aria-label="Show full error"]');
+      expect(details).not.toBeNull();
+      click(details!);
+      expect(alert).toHaveBeenCalledWith(message);
+      expect(mockClient.sendAgentMessage).not.toHaveBeenCalled();
+    } finally {
+      alert.mockRestore();
+    }
+  });
+});
 
 describe("Composer keyboard shortcuts", () => {
   it("keeps the next message paused and re-enables stop on a failed interrupt", async () => {

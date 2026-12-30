@@ -355,3 +355,80 @@ func TestTimelineStoreMetrics_DroppedRowsCounted(t *testing.T) {
 		t.Errorf("expected 1 dropped row counted, got %f", after-before)
 	}
 }
+
+func TestRestoreTurnsPreservesLiveRows(t *testing.T) {
+	s := NewInMemoryTimelineStoreWithLimit(3)
+	defer s.Delete("agent")
+	s.Append("agent", TimelineItem{Type: "user_message", Text: "new", MessageID: "live"})
+	before := s.states["agent"]
+	previousEpoch := before.Epoch
+	when, err := time.Parse(time.RFC3339, before.Rows[0].Timestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter := make(chan struct{})
+	s.waiters["agent"] = []chan struct{}{waiter}
+	history := func(turnID, kind, text string, offset time.Duration) AgentStreamEvent {
+		return AgentStreamEvent{
+			Event:     protocol.TimelineStreamEvent{TurnID: turnID, Item: TimelineItem{Type: kind, Text: text}},
+			Timestamp: when.Add(offset),
+		}
+	}
+	s.RestoreTurns("agent", []AgentStreamEvent{
+		history("oldest", "assistant_message", "expired", -time.Hour),
+		history("old", "user_message", "new", -time.Minute),
+		history("old", "assistant_message", "earlier", -time.Second),
+		history("current", "user_message", "new", 0),
+		history("current", "assistant_message", "later", time.Second),
+	})
+	state := s.states["agent"]
+	if len(state.Rows) != 3 || state.Epoch == previousEpoch || state.NextSeq != 4 ||
+		state.Rows[0].Item.Text != "new" || state.Rows[1].Item.Text != "earlier" ||
+		state.Rows[2].Item.MessageID != "live" || state.Rows[2].Seq != 3 {
+		t.Fatalf("incorrect history/live boundary: %+v", state)
+	}
+	select {
+	case <-waiter:
+		t.Fatal("history triggered a live completion")
+	default:
+	}
+	if row := s.Append("agent", TimelineItem{Type: "assistant_message", Text: "later"}); row.Seq != 4 {
+		t.Fatalf("unexpected next sequence %d", row.Seq)
+	}
+	select {
+	case <-waiter:
+	default:
+		t.Fatal("missed live completion")
+	}
+}
+
+func TestRestoreTurnsAtLiveBoundary(t *testing.T) {
+	s := NewInMemoryTimelineStore()
+	defer s.Delete("agent")
+	first, epoch := s.AppendWithEpoch("agent", TimelineItem{Type: "user_message", Text: "retry", MessageID: "local"})
+	when, err := time.Parse(time.RFC3339, first.Timestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := func(id, role, text string, at time.Time) AgentStreamEvent {
+		return AgentStreamEvent{
+			Event:     protocol.TimelineStreamEvent{TurnID: id, Item: TimelineItem{Type: role, Text: text}},
+			Timestamp: at,
+		}
+	}
+	s.RestoreTurns("agent", []AgentStreamEvent{
+		history("unknown", "user_message", "early", time.Time{}),
+		history("previous", "user_message", "first", when.Add(-time.Minute)),
+		history("previous", "assistant_message", "answer", when),
+		history("current", "user_message", "retry", when.Add(-time.Second)),
+		history("current", "assistant_message", "answer", when.Add(time.Second)),
+	})
+	result := s.Fetch("agent", "after", &protocol.AgentTimelineCursor{Epoch: epoch, Seq: first.Seq}, 0)
+	if !result.Reset || result.Epoch == epoch || len(result.Rows) != 4 || result.Rows[2].Item.Text != "answer" || result.Rows[3].Item.MessageID != "local" {
+		t.Fatalf("unexpected turn boundary or stale cursor: %+v", result)
+	}
+	row, newEpoch := s.AppendWithEpoch("agent", TimelineItem{Type: "user_message", Text: "retry", MessageID: "local"})
+	if newEpoch != result.Epoch || row.Seq != 3 {
+		t.Fatalf("duplicate has stale cursor: %s/%d", newEpoch, row.Seq)
+	}
+}

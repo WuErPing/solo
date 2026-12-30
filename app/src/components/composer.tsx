@@ -4,6 +4,7 @@ import {
   Pressable,
   Text,
   ActivityIndicator,
+  Alert,
   Image,
   StyleSheet as RNStyleSheet,
 } from "react-native";
@@ -153,6 +154,26 @@ function runningLabel(age: number) {
   return "Online · Running";
 }
 
+function AgentError({ message }: { message?: string | null }) {
+  return (
+    <View style={styles.progressRow}>
+      <Text numberOfLines={3} style={[styles.progressText, styles.progressError]}>
+        {message || "Agent stopped with an error"}
+      </Text>
+      {message ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Show full error"
+          hitSlop={6}
+          onPress={() => isWeb ? window.alert(message) : Alert.alert("Agent error", message)}
+        >
+          <Text style={styles.errorDetails}>Details</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 function AgentProgress({ serverId, agentId, connected, stopping, showStop, onStop, hidden }: {
   hidden: boolean;
   serverId: string;
@@ -181,7 +202,7 @@ function AgentProgress({ serverId, agentId, connected, stopping, showStop, onSto
   if (!connected) label = availabilityLabel[availability];
   else if (stopping) label = "Stopping…";
   else if (pending) label = "Waiting for approval";
-  else if (status === "error") label = lastError || "Agent stopped with an error";
+  else if (status === "error") return <AgentError message={lastError} />;
   else if (status === "closed") label = "Session closed · Send to resume";
   else if (status === "initializing") label = "Starting agent…";
   else if (status === "running") label = runningLabel(age);
@@ -1588,6 +1609,8 @@ const styles = StyleSheet.create((theme: Theme) => ({
     minHeight: 26,
     paddingHorizontal: theme.spacing[2],
   },
+  progressError: { color: theme.colors.destructive, paddingVertical: theme.spacing[1] },
+  errorDetails: { color: theme.colors.accent, marginLeft: theme.spacing[2], fontSize: theme.fontSize.sm },
   progressText: { flex: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   stopLabel: { color: theme.colors.destructive, fontSize: theme.fontSize.sm, fontWeight: "600" },
   queueContainer: {

@@ -101,6 +101,13 @@ func (s *InMemoryTimelineStore) Delete(agentID string) {
 // only the first call creates a row; subsequent calls with an identical
 // item return the existing row.
 func (s *InMemoryTimelineStore) Append(agentID string, item TimelineItem) TimelineRow {
+	row, _ := s.AppendWithEpoch(agentID, item)
+	return row
+}
+
+// AppendWithEpoch snapshots the row and its epoch under the same lock.
+// A history restore may move live rows to a new epoch after this returns.
+func (s *InMemoryTimelineStore) AppendWithEpoch(agentID string, item TimelineItem) (TimelineRow, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -114,11 +121,11 @@ func (s *InMemoryTimelineStore) Append(agentID string, item TimelineItem) Timeli
 	if len(state.Rows) > 0 {
 		last := state.Rows[len(state.Rows)-1]
 		if timelineItemsEqual(last.Item, item) {
-			return last
+			return last, state.Epoch
 		}
 	}
 
-	return s.appendLocked(state, agentID, item)
+	return s.appendLocked(state, agentID, item), state.Epoch
 }
 
 // getOrCreateStateLocked returns the timeline state for agentID, creating one
@@ -399,6 +406,84 @@ func (s *InMemoryTimelineStore) WaitForAssistantMessage(agentID string, timeout 
 		s.mu.Unlock()
 		return nil
 	}
+}
+
+// beforeLive returns a prefix of complete turns. Codex timestamps have
+// second precision and the CLI may emit the local echo after a turn starts.
+// A previous answer in that same second still belongs to the previous turn.
+func beforeLive(events []AgentStreamEvent, live TimelineRow) []AgentStreamEvent {
+	start, err := time.Parse(time.RFC3339, live.Timestamp)
+	if err != nil {
+		return nil
+	}
+	for i := 0; i < len(events); {
+		first := events[i]
+		e, ok := first.Event.(protocol.TimelineStreamEvent)
+		if !ok {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(events) {
+			next, ok := events[j].Event.(protocol.TimelineStreamEvent)
+			if !ok || next.TurnID != e.TurnID {
+				break
+			}
+			j++
+		}
+		if !first.Timestamp.Before(start) {
+			return events[:i]
+		}
+		// A delayed local echo can fall inside the first live turn. Do not
+		// treat text alone as identity: earlier turns may repeat the prompt.
+		if e.Item.Type == live.Item.Type && e.Item.Text == live.Item.Text &&
+			!events[j-1].Timestamp.Before(start) &&
+			(j == len(events) || events[j].Timestamp.After(start)) {
+			return events[:i]
+		}
+		i = j
+	}
+	return events
+}
+
+// RestoreTurns seeds the timeline from ordered native history without
+// notifying live waiters. A first fetch may race with an already posted turn.
+// Keep the live suffix, including its local message IDs and tool events.
+func (s *InMemoryTimelineStore) RestoreTurns(agentID string, events []AgentStreamEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := s.getOrCreateStateLocked(agentID)
+	if len(state.Rows) > 0 {
+		events = beforeLive(events, state.Rows[0])
+	}
+	rows := make([]TimelineRow, 0, len(events)+len(state.Rows))
+	now := time.Now().UTC()
+	for _, evt := range events {
+		e, ok := evt.Event.(protocol.TimelineStreamEvent)
+		if !ok || e.Item.Type == "" {
+			continue
+		}
+		at := evt.Timestamp
+		if at.IsZero() {
+			at = now
+		}
+		rows = append(rows, TimelineRow{Seq: len(rows), Timestamp: at.UTC().Format(time.RFC3339), Item: e.Item})
+	}
+	if len(rows) == 0 {
+		return
+	}
+	daemonmetrics.TimelineRowsTotal.Add(float64(len(rows)))
+	if len(state.Rows) > 0 {
+		// Existing sequence numbers move, so invalidate old client cursors.
+		state.Epoch = uuid.New().String()
+		for _, row := range state.Rows {
+			row.Seq = len(rows)
+			rows = append(rows, row)
+		}
+	}
+	state.Rows = rows
+	state.NextSeq = len(rows)
+	s.enforceLimitLocked(state, agentID)
 }
 
 // AppendFromHistory appends a history item to the timeline without notifying waiters.

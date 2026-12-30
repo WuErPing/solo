@@ -60,6 +60,7 @@ type ManagedAgent struct {
 	taskReservation  bool
 	settingsRevision uint64             // guarded by mu, invalidates stale metadata reads
 	runDone          chan struct{}      // closed when the provider has released its turn guard
+	snapshotMu       sync.Mutex         // serialize snapshot capture and persistence
 	submitMu         sync.Mutex         // serialize admission and turn finalization
 	interrupted      bool               // guarded by submitMu
 	cancelRun        context.CancelFunc // published before launching Run, guarded by submitMu

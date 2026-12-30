@@ -687,7 +687,9 @@ func (s *openCodeSession) SetMode(modeID string) error {
 func (s *openCodeSession) SetModel(modelID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.base.SetCurrentModel(modelID)
+	if err := s.base.SetModel(modelID); err != nil {
+		return err
+	}
 	// Update context window tracking (matches Solo)
 	if modelID != "" {
 		if cw, ok := s.modelContextWindows[modelID]; ok && cw > 0 {
