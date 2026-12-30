@@ -22,7 +22,16 @@ export interface PaneDraft {
   scroll?: { offset: number; lines: number; fromEnd?: boolean } | null;
 }
 
+export const paneWidths = ["wrap", "original", "fit"] as const;
+export type PaneWidth = typeof paneWidths[number];
+
+function recentWidths(widths: Record<string, PaneWidth>) {
+  return Object.fromEntries(Object.entries(widths).filter(([, mode]) => paneWidths.includes(mode)).slice(-20));
+}
+
 interface RecoveryState {
+  widths: Record<string, PaneWidth>;
+  setWidth: (key: string, mode: PaneWidth) => void;
   target: PaneTarget | null;
   drafts: Record<string, PaneDraft>;
   select: (target: PaneTarget | null) => void;
@@ -59,6 +68,13 @@ export const useTmuxRecoveryStore = create<RecoveryState>()(
   persist(
     (set) => ({
       target: null,
+      widths: {},
+      setWidth: (key, mode) => set(({ widths }) => {
+        const next = { ...widths };
+        delete next[key];
+        next[key] = mode;
+        return { widths: recentWidths(next) };
+      }),
       drafts: {},
       select: (target) => set({ target: target && paneTarget(target) }),
       update: (key, patch) => set(({ drafts }) => {
@@ -75,8 +91,8 @@ export const useTmuxRecoveryStore = create<RecoveryState>()(
       storage: createJSONStorage(() => storage),
       // Don't retain terminal output, raw keystrokes, error details, or sent
       // commands. A lost in-flight receipt must require manual review on resume.
-      partialize: ({ target, drafts }) => ({
-        target,
+      partialize: ({ target, drafts, widths }) => ({
+        target, widths,
         drafts: Object.fromEntries(Object.entries(drafts)
           .filter(([, draft]) => draft.text || draft.scroll || ["sending", "unknown"].includes(draft.status))
           .slice(-20)
@@ -87,13 +103,14 @@ export const useTmuxRecoveryStore = create<RecoveryState>()(
           }])),
       }),
       merge: (saved, current) => {
-        const { target, drafts } = (saved ?? {}) as Partial<RecoveryState>;
+        const { target, drafts, widths } = (saved ?? {}) as Partial<RecoveryState>;
         const valid = target && typeof target.serverId === "string" &&
           typeof target.sessionName === "string" && typeof target.paneId === "string" &&
           Number.isInteger(target.panePid);
         return {
           ...current,
           target: current.target ?? (valid ? paneTarget(target) : null),
+          widths: recentWidths({ ...widths, ...current.widths }),
           drafts: {
             ...Object.fromEntries(Object.entries(drafts ?? {}).filter(([, draft]) =>
               typeof draft?.text === "string" && ["idle", "unknown"].includes(draft.status))),

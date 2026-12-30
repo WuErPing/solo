@@ -269,7 +269,7 @@ describe("TmuxPaneXtermScreen", () => {
     liveState.active = false; liveState.password = false; liveState.unavailable = false;
     guarded.enabled = false;
     cleanup();
-    useTmuxRecoveryStore.setState({ drafts: {} });
+    useTmuxRecoveryStore.setState({ drafts: {}, widths: {} });
     vi.clearAllMocks();
     contentRef.current = "$ ls\nfile1.txt\n$ _";
     autoRefreshRef.current = true;
@@ -373,7 +373,7 @@ describe("TmuxPaneXtermScreen", () => {
     paneColsRef.current = 120;
     render(<TmuxPaneXtermScreen />);
     expect(hookArgsRef.current.cols).toBeUndefined();
-    fireEvent.click(screen.getByTestId("tmux-xterm-width-toggle-button"));
+    fireEvent.click(screen.getByTestId("tmux-width-original"));
     expect(hookArgsRef.current.cols).toBeUndefined();
   });
 
@@ -519,27 +519,47 @@ describe("TmuxPaneXtermScreen", () => {
       liveState.active = live;
       paneColsRef.current = 170;
       const { rerender } = render(<TmuxPaneXtermScreen />);
-      const button = screen.getByTestId("tmux-xterm-width-toggle-button");
+      const button = (id: string) => screen.getByTestId("tmux-width-" + id);
       const key = emulatorPropsRef.current.streamKey;
       expect(key).toBeTruthy();
-      for (const [label, cols, scale, pan] of [
-        ["Wrap", undefined, false, false], ["1:1", 170, false, true],
-        ["Fit", 170, true, false], ["Wrap", undefined, false, false],
+      expect(button("wrap").getAttribute("aria-selected")).toBe("true");
+      for (const [id, cols, scale, pan] of [
+        ["fit", 170, true, false], ["wrap", undefined, false, false], ["original", 170, false, true],
       ] as const) {
-        expect(button.textContent).toBe(label);
+        fireEvent.click(button(id));
+        expect(button(id).getAttribute("aria-selected")).toBe("true");
+        expect(screen.getAllByRole("tab", { selected: true }).filter((el) =>
+          el.dataset.testid?.startsWith("tmux-width-"))).toHaveLength(1);
         expect(hookArgsRef.current.cols).toBeUndefined();
         expect(emulatorPropsRef.current).toMatchObject({
           streamKey: key, forceCols: cols, fitToWidth: scale, allowHorizontalScroll: pan,
           dom: { scrollEnabled: true, style: { flex: 1 } },
         });
-        fireEvent.click(button);
       }
       size.mockReturnValue({ width: 785, height: 360, scale: 2, fontScale: 1 });
       rerender(<TmuxPaneXtermScreen />);
-      expect(button.textContent).toBe("1:1");
+      expect(button("original").getAttribute("aria-selected")).toBe("true");
       expect(mockSendKeys).not.toHaveBeenCalled();
     } finally {
       size.mockRestore();
+    }
+  });
+
+  it("remembers a manual mode only for that pane and process, including with the keyboard hidden", () => {
+    paneColsRef.current = 170;
+    const first = render(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByTestId("tmux-xterm-hide-input-button"));
+    fireEvent.click(screen.getByTestId("tmux-width-original"));
+    first.unmount();
+    const second = render(<TmuxPaneXtermScreen />);
+    expect(emulatorPropsRef.current.allowHorizontalScroll).toBe(true);
+    agentRef.current = { ...mockAgent, panePid: 9876 };
+    try {
+      second.rerender(<TmuxPaneXtermScreen />);
+      expect(emulatorPropsRef.current.allowHorizontalScroll).toBe(false);
+      expect(mockSendKeys).not.toHaveBeenCalled();
+    } finally {
+      agentRef.current = mockAgent;
     }
   });
 
@@ -548,7 +568,7 @@ describe("TmuxPaneXtermScreen", () => {
     try {
       paneColsRef.current = 120;
       render(<TmuxPaneXtermScreen />);
-      expect(screen.getByTestId("tmux-xterm-width-toggle-button").textContent).toBe("Fit");
+      expect(screen.getByTestId("tmux-width-fit").getAttribute("aria-selected")).toBe("true");
       expect(emulatorPropsRef.current).toMatchObject({ forceCols: 120, fitToWidth: true, allowHorizontalScroll: false });
     } finally {
       size.mockRestore();

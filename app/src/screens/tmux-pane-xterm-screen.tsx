@@ -1,3 +1,4 @@
+import { TmuxConsoleHeader } from "@/components/tmux-console-header";
 import { useTmuxWidth } from "@/hooks/use-tmux-width";
 import { useInputSeed } from "@/hooks/use-tmux-entry";
 import { TmuxLiveConsole, terminalDomProps } from "./tmux-live-console";
@@ -65,7 +66,7 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
   const terminalRef = useRef<TerminalEmulatorHandle>(null);
   const [inputPanelHidden, setInputPanelHidden] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
-  const width = useTmuxWidth(capture.paneCols);
+  const width = useTmuxWidth(agent, capture.paneCols);
   const inputRef = useRef<TextInputInstance>(null);
   const agentName = agent && "agentName" in agent ? agent.agentName : undefined;
   const {
@@ -120,44 +121,6 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
 
   const title = agent && "agentName" in agent ? agent.agentName : agent?.currentCmd ?? "Tmux Pane";
 
-  const autoRefreshToggle = (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityLabel="Automatically refresh pane"
-      accessibilityState={{ checked: autoRefresh }}
-      onPress={() => setAutoRefresh(!autoRefresh)}
-      style={({ pressed }) => [styles.toggleButton, pressed ? { opacity: 0.7 } : null]}
-    >
-      <Text
-        style={[
-          styles.toggleText,
-          { color: autoRefresh ? theme.colors.primary : theme.colors.foregroundMuted },
-        ]}
-      >
-        Auto
-      </Text>
-      <View
-        style={[
-          styles.toggleIndicator,
-          {
-            backgroundColor: autoRefresh ? theme.colors.primary : theme.colors.surface1,
-            borderColor: autoRefresh ? theme.colors.primary : theme.colors.border,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.toggleKnob,
-            {
-              backgroundColor: theme.colors.background,
-              transform: [{ translateX: autoRefresh ? 12 : 0 }],
-            },
-          ]}
-        />
-      </View>
-    </Pressable>
-  );
-
   if (!agent) {
     return (
       <View style={styles.container}>
@@ -174,36 +137,21 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <BackHeader
-        title={title}
-        titleAccessory={
-          <Text style={styles.subtitleText}>
-            {agent.sessionName} / {agent.windowName}
-          </Text>
-        }
-        rightContent={
-          <View style={styles.headerRightRow}>
-            {autoRefreshToggle}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
-              testID="tmux-xterm-hide-input-button"
-              onPress={() => setInputPanelHidden((prev) => !prev)}
-              style={({ pressed }) => [
-                styles.iconButton,
-                inputPanelHidden ? { backgroundColor: theme.colors.primary } : null,
-                pressed ? { opacity: 0.7 } : null,
-              ]}
-            >
-              {inputPanelHidden ? (
-                <ChevronUp size={16} color={theme.colors.background} />
-              ) : (
-                <ChevronDown size={16} color={theme.colors.foregroundMuted} />
-              )}
-            </Pressable>
-          </View>
-        }
-      />
+      <TmuxConsoleHeader title={title} subtitle={agent.sessionName + " / " + agent.windowName} width={width}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={inputPanelHidden ? "Show input" : "Hide input"}
+          testID="tmux-xterm-hide-input-button"
+          onPress={() => setInputPanelHidden((prev) => !prev)}
+          style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.7 }]}
+        >
+          {inputPanelHidden ? (
+            <ChevronUp size={16} color={theme.colors.foregroundMuted} />
+          ) : (
+            <ChevronDown size={16} color={theme.colors.foregroundMuted} />
+          )}
+        </Pressable>
+      </TmuxConsoleHeader>
 
       <View style={styles.terminalContainer}>
         <TerminalEmulator
@@ -260,11 +208,10 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
                 testID: "tmux-xterm-continue-button",
               },
               {
-                key: "width",
-                label: width.label,
-                onPress: width.cycle,
-                variant: width.terminal.allowHorizontalScroll ? "active" : "default",
-                testID: "tmux-xterm-width-toggle-button",
+                key: "auto",
+                label: "Auto",
+                onPress: () => setAutoRefresh(!autoRefresh),
+                variant: autoRefresh ? "active" : "default",
               },
               {
                 key: "refresh",
@@ -377,10 +324,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: 14,
   },
-  subtitleText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: 12,
-  },
   terminalContainer: {
     flex: 1,
     minHeight: 0,
@@ -414,39 +357,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 14,
     textAlign: "center",
   },
-  headerRightRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  toggleButton: {
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  toggleText: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  toggleIndicator: {
-    width: 28,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 1,
-    justifyContent: "center",
-    paddingHorizontal: 2,
-  },
-  toggleKnob: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
   iconButton: {
-    minHeight: 48,
-    minWidth: 48,
+    minHeight: 44,
+    minWidth: 40,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,

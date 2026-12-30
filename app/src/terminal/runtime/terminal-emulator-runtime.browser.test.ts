@@ -302,10 +302,10 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(viewport).not.toBeNull();
     expect(viewport!.style.touchAction).toBe("pan-y");
 
-    mounted.runtime.setFitToWidth({ fitToWidth: false });
+    mounted.runtime.setPaneSize({ forceCols: 120, fitToWidth: false });
     expect(viewport!.style.touchAction).toBe("pan-x pan-y");
 
-    mounted.runtime.setFitToWidth({ fitToWidth: true });
+    mounted.runtime.setPaneSize({ forceCols: 120, fitToWidth: true });
     expect(viewport!.style.touchAction).toBe("pan-y");
   });
 
@@ -353,7 +353,7 @@ describe("terminal emulator runtime in a real browser", () => {
 
     expect(mounted.host.style.width).not.toBe("100%");
 
-    mounted.runtime.setForceCols({});
+    mounted.runtime.setPaneSize({ fitToWidth: false });
     await nextFrame();
 
     expect(mounted.host.style.width).toBe("100%");

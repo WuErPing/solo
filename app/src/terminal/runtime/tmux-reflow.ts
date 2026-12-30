@@ -48,15 +48,56 @@ function appendRow(out: string[], text: string, cols: number, caret: number) {
   return position;
 }
 
-export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number) {
+export type GridLayout = { lines: string[]; grid: TmuxGrid; starts?: number[] };
+export type ReadingPosition = { line: number; column: number };
+
+// Relate the first visible line to the original capture. One entry per
+// physical row is enough, even if a line has many continuations.
+export function readPosition(layout: GridLayout, row: number): ReadingPosition {
+  if (!layout.starts) return { line: row, column: 0 };
+  const line = Math.max(0, layout.starts.findLastIndex((start) => start <= row));
+  return { line, column: (row - layout.starts[line]) * layout.grid.cols };
+}
+
+export function displayRow({ starts, grid, lines }: GridLayout, pos: ReadingPosition) {
+  if (!starts) return pos.line;
+  const start = starts[pos.line] ?? lines.length;
+  const end = starts[pos.line + 1] ?? lines.length;
+  return Math.min(end - 1, start + Math.floor(pos.column / grid.cols));
+}
+
+// A new capture can prepend history or drop older rows. Use neighboring
+// lines to disambiguate repeated text without saving a copy of the pane.
+export function relocateReading(before: string[], after: string[], pos: ReadingPosition): ReadingPosition {
+  const text = before[pos.line];
+  let line = Math.min(pos.line, after.length - 1);
+  let best = -1;
+  for (let i = 0; i < after.length; i++) {
+    if (after[i] !== text) continue;
+    let score = 0;
+    for (const n of [-2, -1, 1, 2]) {
+      if (before[pos.line + n] !== undefined && before[pos.line + n] === after[i + n]) score++;
+    }
+    if (score > best || (score === best && Math.abs(i - pos.line) < Math.abs(line - pos.line))) {
+      best = score;
+      line = i;
+    }
+    if (score === 4 && i >= pos.line) break;
+  }
+  return { line, column: pos.column };
+}
+
+export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number): GridLayout {
   if (cols < 2 || cols === grid.cols) return { lines, grid };
   if (cols > grid.cols) return { lines, grid: { ...grid, cols } };
   const { cursor } = grid;
   const first = lines.length - cursor.rows;
   const output: string[] = [];
+  const starts: number[] = [];
   let history = 0;
   let position: { row: number; x: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
+    starts.push(output.length);
     if (i === first) history = output.length;
     const caret = cursor.visible && i === first + cursor.y ? cursor.x : -1;
     const at = appendRow(output, lines[i], cols, caret);
@@ -64,5 +105,5 @@ export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number) {
   }
   const visual = { ...cursor, rows: output.length - history,
     x: position?.x ?? 0, y: (position?.row ?? history) - history, visible: !!position && first >= 0 };
-  return { lines: output, grid: { ...grid, cols, cursor: visual } };
+  return { lines: output, starts, grid: { ...grid, cols, cursor: visual } };
 }

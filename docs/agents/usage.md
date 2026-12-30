@@ -108,7 +108,15 @@ Open a workspace file ending in `.html` or `.htm`. **Source** shows the original
 
 **Agents** shows detected coding tools. **Other Panes** lists shells, editors, and other processes. Each tab keeps its own search and filters. Tap a pane to open the interactive xterm console. Tap **Aa** to open the text reader for selection, long output or Pi transcript paging. **History** lists detected agent launch commands across the host, even when you opened Tmux from a project. Review the host and command before choosing **Run** to start a new session.
 
-The width button shows the current mode. Phones open in **Wrap** (换行). Long lines wrap locally at the original font size, including after rotation. Tap the button to switch to **1:1** (原宽) for horizontally scrolling tables and full-screen tools, then **Fit** (缩放) for a scaled overview, then back to **Wrap**. Larger screens start in **Fit**. Switching keeps your draft and leaves the host window size unchanged.
+Tap a display mode at the top of the terminal. Solo highlights the active mode and remembers your choice for that pane on this device.
+
+| Mode | When to use it |
+|---|---|
+| **Wrap** (换行) | Read long lines at the original font size. Phones start here. |
+| **1:1** (原宽) | Scroll sideways through tables, code and full-screen tools. Switching back restores the horizontal position. |
+| **Fit** (缩放) | See the full width at once. Larger screens start here. |
+
+Switching modes keeps your draft and leaves the host window size unchanged. On hosts with live cursor support, Solo follows the line you were reading across display modes and rotation. Tap **Jump to latest output** to return to the bottom.
 
 Solo checks the pane identity before restoring an input draft or sending text. If you see **Delivery unknown**, inspect the pane before choosing **I checked** and deciding whether to resend. [Tmux controls and recovery](../architecture/tmux-pane-content-loading.md)
 

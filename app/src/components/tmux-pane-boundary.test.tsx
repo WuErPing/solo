@@ -157,6 +157,24 @@ describe("TmuxPaneBoundary", () => {
     expect(screen.getByText(/pane changed/i)).toBeDefined();
   });
 
+  it("persists recent width choices separately from drafts and ignores invalid settings", async () => {
+    await recoveryReady;
+    const store = useTmuxRecoveryStore;
+    store.setState({ widths: {} });
+    for (let i = 0; i < 24; i++) store.getState().setWidth("pane-" + i, "wrap");
+    store.getState().setWidth(key, "original");
+    expect(Object.keys(store.getState().widths)).toHaveLength(20);
+    const saved = JSON.parse(sessionStorage.getItem("tmux-pane-recovery-v1")!);
+    expect(saved.state.drafts[key]).toBeUndefined();
+    saved.state.widths["pane-23"] = "invalid";
+    store.setState({ widths: {} });
+    sessionStorage.setItem("tmux-pane-recovery-v1", JSON.stringify(saved));
+    await store.persist.rehydrate();
+    expect(store.getState().widths[key]).toBe("original");
+    expect(store.getState().widths["pane-23"]).toBeUndefined();
+    store.setState({ widths: {} });
+  });
+
   it("validates the persisted pane and restores unconfirmed input without sending", async () => {
     await recoveryReady;
     useTmuxRecoveryStore.getState().select(target);

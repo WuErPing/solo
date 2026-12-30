@@ -1,22 +1,19 @@
 import { useState } from "react";
 import { Dimensions } from "react-native";
+import { paneKey, useTmuxRecoveryStore, type PaneTarget, type PaneWidth } from "@/stores/tmux-recovery-store";
 
-type Width = "wrap" | "original" | "fit";
-const next: Record<Width, Width> = { wrap: "original", original: "fit", fit: "wrap" };
-const labels = { wrap: "Wrap", original: "1:1", fit: "Fit" };
-const chinese = { wrap: "换行", original: "原宽", fit: "缩放" };
-
-export function useTmuxWidth(paneCols?: number | null) {
-  // Only choose a default when entering the pane. Keep the user's choice
-  // through keyboard, rotation and split-screen layout changes.
-  const [mode, setMode] = useState<Width>(() => {
+export function useTmuxWidth(target: PaneTarget | null, paneCols?: number | null) {
+  const key = target ? paneKey(target) : "";
+  const saved = useTmuxRecoveryStore((s) => s.widths[key]);
+  const setWidth = useTmuxRecoveryStore((s) => s.setWidth);
+  const [initial] = useState<PaneWidth>(() => {
     const { width, height } = Dimensions.get("window");
     return Math.min(width, height) < 600 ? "wrap" : "fit";
   });
-  const [names] = useState(() => Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh") ? chinese : labels);
+  const mode = saved ?? initial;
   return {
-    label: names[mode],
-    cycle: () => setMode((current) => next[current]),
+    mode,
+    select: (next: PaneWidth) => { if (key && next !== saved) setWidth(key, next); },
     terminal: {
       forceCols: mode === "wrap" ? undefined : paneCols ?? undefined,
       fitToWidth: mode === "fit",

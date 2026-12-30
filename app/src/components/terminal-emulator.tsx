@@ -263,6 +263,7 @@ export default function TerminalEmulator({
   const [isScrollVisible, setIsScrollVisible] = useState(false);
   const [isScrollActive, setIsScrollActive] = useState(false);
 
+  const view = useRef<ReturnType<TerminalEmulatorRuntime["attachTmuxGrid"]>>(null);
   useDOMImperativeHandle(
     ref as Ref<DOMImperativeFactory>,
     () =>
@@ -277,7 +278,8 @@ export default function TerminalEmulator({
           runtimeRef.current?.clear();
         },
         scrollToBottom: () => {
-          runtimeRef.current?.scrollToBottom?.();
+          if (view.current) view.current.jumpToLatest();
+          else runtimeRef.current?.scrollToBottom?.();
           const viewportElement = viewportRef.current;
           if (viewportElement) {
             viewportElement.scrollTop = viewportElement.scrollHeight;
@@ -478,15 +480,10 @@ export default function TerminalEmulator({
   }, [pendingModifiers]);
 
   useEffect(() => {
-    runtimeRef.current?.setForceCols({ forceCols });
-  }, [forceCols]);
-
-  useEffect(() => {
-    runtimeRef.current?.setFitToWidth({ fitToWidth });
-  }, [fitToWidth]);
+    runtimeRef.current?.setPaneSize({ forceCols, fitToWidth });
+  }, [forceCols, fitToWidth]);
 
   const hasGrid = Boolean(tmuxGrid);
-  const view = useRef<ReturnType<TerminalEmulatorRuntime["attachTmuxGrid"]>>(null);
   useEffect(() => {
     const root = rootRef.current;
     const runtime = runtimeRef.current;

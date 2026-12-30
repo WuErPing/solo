@@ -21,13 +21,14 @@ function setup() {
   screen.getBoundingClientRect = () => new DOMRect(-root.scrollLeft, 0, 400, 120);
   let frame = () => {};
   let resize = () => {};
+  let scroll = () => {};
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (fn: () => void) => { frame = fn; return 1; });
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   const term = {
     element: root, options: { disableStdin: false }, rows: 6, cols: 40, buffer: { active: { baseY: 0, viewportY: 0 } },
-    focus: vi.fn(), blur: vi.fn(), scrollToLine: vi.fn(), scrollToBottom: vi.fn(), hasSelection: () => false,
-    onScroll: () => ({ dispose: vi.fn() }),
+    focus: vi.fn(), blur: vi.fn(), scrollToLine: vi.fn((_line: number) => {}), scrollToBottom: vi.fn(), hasSelection: () => false,
+    onScroll: (fn: () => void) => { scroll = fn; return { dispose: vi.fn() }; },
     onResize: (fn: () => void) => { resize = fn; return { dispose: vi.fn() }; },
   };
   const write = vi.fn((_text: string, done: () => void) => done());
@@ -39,7 +40,7 @@ function setup() {
     Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
     screen.dispatchEvent(event);
   }
-  return { root, term, view, write, input, pointer, frame: () => frame(), resize: () => resize() };
+  return { root, term, view, write, input, pointer, frame: () => frame(), resize: () => resize(), scroll: () => scroll() };
 }
 
 describe("tmux grid interaction", () => {
@@ -124,6 +125,87 @@ describe("tmux grid interaction", () => {
     expect(write.mock.calls.at(-1)?.[0]).toContain("1234567890\r\n> abcdefghijk");
     expect(input.onAnchor).toHaveBeenLastCalledWith({ x: 110, y: 20, height: 20 });
     expect(input.onTap).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
+  it("holds the same history line across widths and follows the bottom after jumping back", () => {
+    const { term, input, view, resize, scroll } = setup();
+    const buffer = term.buffer.active;
+    const text = Array.from({ length: 20 }, (_, row) => String(row).padStart(12, "0")).join("\n");
+    view.update({ ...input, text });
+    buffer.baseY = 14;
+    buffer.viewportY = 4;
+    scroll();
+    term.cols = 6;
+    buffer.baseY = 34;
+    resize();
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(8);
+    buffer.viewportY = 9; // Second visual line of physical row 4.
+    scroll();
+    term.cols = 40;
+    buffer.baseY = 14;
+    resize();
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(4);
+    buffer.viewportY = 4;
+    term.cols = 6;
+    buffer.baseY = 34;
+    resize();
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(9);
+    buffer.viewportY = buffer.baseY;
+    scroll();
+    term.scrollToLine.mockClear();
+    term.cols = 40;
+    resize();
+    expect(term.scrollToLine).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
+  it("keeps the same content when older lines are added or scrollback advances", () => {
+    const { term, input, view, scroll } = setup();
+    const lines = Array.from({ length: 24 }, (_, i) => "line " + i);
+    const update = (from: number) => {
+      term.buffer.active.baseY = 18 - from;
+      view.update({ ...input, text: lines.slice(from).join("\n") });
+    };
+    update(5);
+    term.buffer.active.viewportY = 3;
+    scroll();
+    update(0);
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(8);
+    term.buffer.active.viewportY = 8;
+    view.update({ ...input, text: [...lines.slice(3), "a", "b", "c"].join("\n") });
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(5);
+    view.dispose();
+  });
+
+  it("clears reading intent even when Fit already shows the whole pane", () => {
+    const { term, input, view, resize, scroll } = setup();
+    view.update({ ...input, text: "abc\n".repeat(18) });
+    term.buffer.active = { viewportY: 3, baseY: 12 };
+    scroll();
+    term.rows = 30;
+    term.buffer.active = { viewportY: 0, baseY: 0 };
+    resize();
+    view.jumpToLatest();
+    term.rows = 6;
+    term.buffer.active = { viewportY: 12, baseY: 12 };
+    resize();
+    expect(term.scrollToLine).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
+  it("does not mistake automatic caret tracking for reading history", () => {
+    const { term, input, view, scroll } = setup();
+    term.buffer.active = { viewportY: 16, baseY: 16 };
+    term.scrollToLine.mockImplementation((line) => {
+      term.buffer.active.viewportY = line;
+      scroll();
+    });
+    for (const y of [2, 4]) {
+      view.update({ ...input, text: "abc\n".repeat(22), grid: { ...grid, editing: true,
+        cursor: { ...grid.cursor, rows: 20, y } } });
+    }
+    expect(term.scrollToLine).toHaveBeenLastCalledWith(3);
     view.dispose();
   });
 

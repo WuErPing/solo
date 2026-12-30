@@ -1,8 +1,9 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View, type ViewInstance } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
+import { ArrowDownToLine } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
-import { BackHeader } from "@/components/headers/back-header";
+import { TmuxConsoleHeader } from "@/components/tmux-console-header";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
 import { TmuxKeyBar } from "@/components/tmux-key-bar";
 import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
@@ -136,21 +137,22 @@ function statusHint(entry: TmuxEntry) {
 }
 
 export function TmuxLiveConsole(props: ConsoleProps) {
+  const { theme } = useUnistyles();
   const entry = useTmuxEntry(props);
   const { agent, input, ai } = entry;
-  const width = useTmuxWidth(entry.grid.cols);
+  const width = useTmuxWidth(agent, entry.grid.cols);
   const terminal = useRef<TerminalEmulatorHandle>(null);
   const hint = statusHint(entry);
   return <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-    <BackHeader
-      titleAccessory={<View style={styles.identity}>
-        <Text numberOfLines={1} style={styles.title}>{entry.agentName ?? props.cursor.program}</Text>
-        <Text numberOfLines={1} ellipsizeMode="middle" style={styles.subtitle}>{agent.sessionName} / {agent.windowName}</Text>
-      </View>}
-      rightContent={<View style={styles.row}>
-        <ConsoleKey testID="tmux-xterm-width-toggle-button" label={width.label} action={width.cycle} />
-        <ConsoleKey label="↧" name="Jump to latest output" action={() => terminal.current?.scrollToBottom()} />
-      </View>} />
+    <TmuxConsoleHeader title={entry.agentName ?? props.cursor.program}
+      subtitle={agent.sessionName + " / " + agent.windowName} width={width}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest output"
+        onPointerDown={Platform.OS === "web" ? (event) => event.preventDefault() : undefined}
+        onPress={() => terminal.current?.scrollToBottom()}
+        style={({ pressed }) => [styles.jump, pressed && styles.pressed]}>
+        <ArrowDownToLine size={18} color={theme.colors.foregroundMuted} />
+      </Pressable>
+    </TmuxConsoleHeader>
     <Surface entry={entry} width={width.terminal} terminal={terminal} />
     <TmuxSendFeedback draft={input.draft} dismiss={input.dismiss} />
     {hint && <Text style={styles.hint}>{hint}</Text>}
@@ -163,11 +165,10 @@ export function TmuxLiveConsole(props: ConsoleProps) {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  jump: { width: 38, height: 44, alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.68 },
   container: { flex: 1, backgroundColor: theme.colors.background },
   terminal: { flex: 1, minHeight: 0, backgroundColor: theme.colors.terminal.background },
-  identity: { flexShrink: 1, minWidth: 0, gap: 2 },
-  title: { fontSize: 16, fontWeight: "600", color: theme.colors.foreground },
-  subtitle: { fontSize: 12, color: theme.colors.foregroundMuted },
   hint: { fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 3 },
   bar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6, paddingVertical: 4, borderTopWidth: 1,
     borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 },

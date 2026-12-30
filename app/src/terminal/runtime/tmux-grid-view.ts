@@ -1,4 +1,4 @@
-import { reflowGrid } from "./tmux-reflow";
+import { reflowGrid, readPosition, relocateReading, displayRow, type ReadingPosition, type GridLayout } from "./tmux-reflow";
 import type { Terminal } from "@xterm/xterm";
 import { cursorRow, gridAnchor, gridLines, gridWrite, isTap, type TmuxGrid, type GridAnchor } from "./tmux-grid";
 
@@ -16,7 +16,10 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
   const android = /Android/i.test(navigator.userAgent);
   let input: Input | undefined;
   let source: string[] = [];
-  let layout: ReturnType<typeof reflowGrid> | undefined;
+  let layout: GridLayout | undefined;
+  let reading: ReadingPosition | null = null;
+  let painting = false;
+  let visibleRows = term.rows;
   let painted = "";
   let lastAnchor = "";
   let disposed = false;
@@ -52,13 +55,41 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
   function schedule() {
     if (!frame && !disposed) frame = requestAnimationFrame(measure);
   }
+  // xterm emits scroll events while resizing and clearing the buffer as
+  // well as on user input. Only save a position for a committed layout.
+  function remember() {
+    schedule();
+    if (painting || !layout || term.cols !== layout.grid.cols || term.rows !== visibleRows) return;
+    const { baseY, viewportY } = term.buffer.active;
+    const skipped = Math.max(0, layout.lines.length - term.rows - baseY);
+    reading = viewportY < baseY ? readPosition(layout, skipped + viewportY) : null;
+  }
+  function commit(paintedLayout: GridLayout) {
+    if (disposed || layout !== paintedLayout) return;
+    if (reading) {
+      const buffer = term.buffer.active;
+      const skipped = Math.max(0, layout.lines.length - term.rows - buffer.baseY);
+      const target = Math.max(0, Math.min(buffer.baseY, displayRow(layout, reading) - skipped));
+      if (target !== buffer.viewportY) term.scrollToLine(target);
+    }
+    painting = false;
+    follow();
+  }
+  function jumpToLatest() {
+    reading = null;
+    term.scrollToBottom();
+    schedule();
+  }
   function follow() {
     if (!input || !layout || disposed) return;
     const { lines, grid } = layout;
     const buffer = term.buffer.active;
     const offset = cursorRow(lines.length, grid.cursor, term.rows);
-    if (input.grid.editing && grid.cursor.visible && offset < 0) {
+    if (!reading && input.grid.editing && grid.cursor.visible && offset < 0) {
+      const pending = painting;
+      painting = true;
       term.scrollToLine(Math.max(0, buffer.baseY + offset - Math.floor(term.rows / 2)));
+      painting = pending;
     }
     schedule();
   }
@@ -71,7 +102,10 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
       layout = reflowGrid(source, grid, term.cols);
       const output = gridWrite(force ? null : previous, layout.lines, term.rows, layout.grid.cursor);
       painted = key;
-      write(output, follow);
+      visibleRows = term.rows;
+      painting = true;
+      const current = layout;
+      write(output, () => commit(current));
     } else schedule();
   }
   function setInput(enabled: boolean) {
@@ -127,18 +161,23 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
   root.addEventListener("pointercancel", cancel, true);
   root.addEventListener("pointerup", up, true);
   root.addEventListener("scroll", schedule);
-  const scroll = term.onScroll(schedule);
+  const scroll = term.onScroll(remember);
   const resize = term.onResize(() => render(true));
   const observer = new ResizeObserver(schedule);
   observer.observe(root);
   return {
+    jumpToLatest,
     update(next: Input) {
       const opening = !input?.grid.editing && next.grid.editing;
       const changed = input?.text !== next.text;
-      if (changed) source = gridLines(next.text);
+      if (changed) {
+        const lines = gridLines(next.text);
+        if (reading) reading = relocateReading(source, lines, reading);
+        source = lines;
+      }
       input = next;
       setInput(next.grid.mode === "terminal" && next.grid.editing && !next.grid.blocked);
-      if (opening) term.scrollToBottom();
+      if (opening) jumpToLatest();
       render(false, changed);
       if (opening) follow();
     },

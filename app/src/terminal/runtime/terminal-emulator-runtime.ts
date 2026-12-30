@@ -180,28 +180,20 @@ export class TerminalEmulatorRuntime {
     this.pendingModifiers = input.pendingModifiers;
   }
 
-  setForceCols(input: { forceCols?: number }): void {
-    const next = typeof input.forceCols === "number" && input.forceCols > 0 ? input.forceCols : undefined;
-    if (this.forceCols === next) {
-      return;
-    }
-    this.forceCols = next;
+  setPaneSize({ forceCols, fitToWidth }: { forceCols?: number; fitToWidth: boolean }): void {
+    const cols = forceCols && forceCols > 0 ? forceCols : undefined;
+    if (this.forceCols === cols && this.fitToWidth === fitToWidth) return;
+    // Apply both settings before resizing. A second, intermediate resize can
+    // erase the scrollback and reposition the editor for the wrong width.
+    this.forceCols = cols;
+    this.fitToWidth = fitToWidth;
+    const viewport = this.terminal?.element?.querySelector<HTMLElement>(".xterm-viewport");
+    if (viewport) viewport.style.touchAction = this.viewportGestures();
     this.fitAndEmitResize?.(true);
   }
 
-  setFitToWidth(input: { fitToWidth: boolean }): void {
-    if (this.fitToWidth === input.fitToWidth) {
-      return;
-    }
-    this.fitToWidth = input.fitToWidth;
-    // Mount-time applyViewportTouchStyles set this once; keep it in sync when
-    // the mode changes without a remount (1:1 pans horizontally, fit does not).
-    const viewportElement =
-      this.terminal?.element?.querySelector<HTMLElement>(".xterm-viewport");
-    if (viewportElement) {
-      viewportElement.style.touchAction = this.fitToWidth ? "pan-y" : "pan-x pan-y";
-    }
-    this.fitAndEmitResize?.(true);
+  private viewportGestures() {
+    return this.forceCols && !this.fitToWidth ? "pan-x pan-y" : "pan-y";
   }
 
   mount(input: TerminalEmulatorRuntimeMountInput): void {
@@ -334,6 +326,17 @@ export class TerminalEmulatorRuntime {
     this.fitAddon = fitAddon;
     window.__soloTerminal = terminal;
 
+    let originalLeft = 0;
+    let wasOriginal = false;
+    let appliedWidth = 0;
+    // A wider viewport can temporarily clamp a horizontal offset to zero.
+    // Keep the last deliberate pan until the user scrolls again.
+    const rememberPan = () => {
+      if (!wasOriginal || appliedWidth !== input.root.clientWidth) return;
+      const max = Math.max(0, input.root.scrollWidth - input.root.clientWidth);
+      if (input.root.scrollLeft !== Math.min(max, originalLeft)) originalLeft = input.root.scrollLeft;
+    };
+    input.root.addEventListener("scroll", rememberPan);
     const fitAndEmitResize = (force: boolean): void => {
       const currentTerminal = this.terminal;
       const currentFitAddon = this.fitAddon;
@@ -356,111 +359,43 @@ export class TerminalEmulatorRuntime {
         }
       }
 
-      let nextRows = currentTerminal.rows;
-      let nextCols = currentTerminal.cols;
       const forcedCols = this.forceCols;
-      if (typeof forcedCols === "number" && forcedCols > 0) {
-        // Fit to the container first so we can measure the real cell size at
-        // the current font size, then lay the host out at the native pane width.
-        try {
-          currentFitAddon.fit();
-        } catch {
-          return;
-        }
-        const fittedCols = currentTerminal.cols;
-        const fittedRows = currentTerminal.rows;
-        const fittedElement = currentTerminal.element;
-        // offsetWidth/offsetHeight are layout sizes and are NOT affected by the
-        // CSS transform we apply for fit-to-width. getBoundingClientRect would
-        // return the scaled rect and corrupt the cell-size measurement.
-        const fittedElementWidth = fittedElement?.offsetWidth ?? 0;
-        const fittedElementHeight = fittedElement?.offsetHeight ?? 0;
-        const cellWidth =
-          fittedCols > 0 && fittedElementWidth > 0
-            ? fittedElementWidth / fittedCols
-            : currentRootWidth / Math.max(1, fittedCols);
-        const cellHeight =
-          fittedRows > 0 && fittedElementHeight > 0
-            ? fittedElementHeight / fittedRows
-            : currentRootHeight / Math.max(1, fittedRows);
-        const desiredHostWidth = Math.max(1, Math.ceil(cellWidth * forcedCols));
-
-        // fitToWidth shrinks the native-width render so the whole pane is
-        // visible without rewrapping. Never upscale: if the pane already fits,
-        // render at 1:1.
-        const scale = this.fitToWidth ? Math.min(1, currentRootWidth / desiredHostWidth) : 1;
-
-        if (scale < 1) {
-          // CSS transforms leave the original scrollable area in place.
-          input.root.scrollLeft = 0;
-          // Each scaled row is shorter, so show more rows to fill the height.
-          const fitRows = Math.max(1, Math.floor(currentRootHeight / (cellHeight * scale)));
-          try {
-            currentTerminal.resize(forcedCols, fitRows);
-          } catch {
-            try {
-              currentFitAddon.fit();
-            } catch {
-              return;
-            }
-          }
-          nextRows = currentTerminal.rows;
-          nextCols = currentTerminal.cols;
-          input.host.style.width = `${desiredHostWidth}px`;
+      const original = !!forcedCols && !this.fitToWidth;
+      if (wasOriginal && !original) rememberPan();
+      if (!original) input.root.scrollLeft = 0;
+      input.root.style.minWidth = "";
+      input.root.style.width = "100%";
+      input.root.style.overflowX = original ? "auto" : "hidden";
+      input.root.style.overflowY = "hidden";
+      try {
+        if (forcedCols) {
+          // Measure unscaled cell dimensions without fitting to a temporary
+          // grid. The ruler is a fixed gutter, not part of the cell width.
+          const screen = currentTerminal.element?.querySelector<HTMLElement>(".xterm-screen");
+          if (!screen?.offsetWidth || !screen.offsetHeight) return;
+          const cellWidth = (parseFloat(screen.style.width) || screen.offsetWidth) / currentTerminal.cols;
+          const cellHeight = (parseFloat(screen.style.height) || screen.offsetHeight) / currentTerminal.rows;
+          const nativeWidth = Math.ceil(cellWidth * forcedCols) + (currentTerminal.options.overviewRuler?.width ?? 0);
+          const scale = this.fitToWidth ? Math.min(1, currentRootWidth / nativeWidth) : 1;
+          input.host.style.width = nativeWidth + "px";
           input.host.style.flex = "0 0 auto";
-          input.host.style.transform = `scale(${scale})`;
-          input.host.style.transformOrigin = "top left";
-          // Root stays at container size (set by the component); the scaled
-          // host visually fits within it. Clear any 1:1 width overrides.
-          input.root.style.minWidth = "";
-          input.root.style.width = "100%";
-          input.root.style.overflow = "hidden";
+          input.host.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
+          input.host.style.transformOrigin = scale < 1 ? "top left" : "";
+          currentTerminal.resize(forcedCols, Math.max(1, Math.floor(currentRootHeight / (cellHeight * scale))));
+          if (original && (!wasOriginal || appliedWidth !== input.root.clientWidth)) input.root.scrollLeft = originalLeft;
         } else {
-          // 1:1 native width. The root div is the horizontal scroller: it stays
-          // at container width (100%, overflow-x: auto) and the host is laid
-          // out at the full native width so the root can pan to reveal it.
-          // The scroller must live INSIDE the DOM component (iframe/WebView)
-          // because pointer events inside it cannot reach an outer RN
-          // ScrollView.
-          const nativeRows = Math.max(1, Math.floor(currentRootHeight / cellHeight));
-          try {
-            currentTerminal.resize(forcedCols, nativeRows);
-          } catch {
-            try {
-              currentFitAddon.fit();
-            } catch {
-              return;
-            }
-          }
-          nextRows = currentTerminal.rows;
-          nextCols = currentTerminal.cols;
-          input.host.style.width = `${desiredHostWidth}px`;
-          input.host.style.flex = "0 0 auto";
+          input.host.style.width = "100%";
+          input.host.style.flex = "1";
           input.host.style.transform = "";
           input.host.style.transformOrigin = "";
-          input.root.style.minWidth = "";
-          input.root.style.width = "100%";
-          input.root.style.overflowX = "auto";
-          input.root.style.overflowY = "hidden";
-        }
-      } else {
-        input.root.scrollLeft = 0;
-        input.host.style.width = "100%";
-        input.host.style.flex = "1";
-        input.host.style.transform = "";
-        input.host.style.transformOrigin = "";
-        input.root.style.minWidth = "";
-        input.root.style.width = "100%";
-        input.root.style.overflow = "hidden";
-        try {
           currentFitAddon.fit();
-        } catch {
-          return;
         }
-        nextRows = currentTerminal.rows;
-        nextCols = currentTerminal.cols;
+      } catch {
+        return;
       }
-
+      wasOriginal = original;
+      appliedWidth = input.root.clientWidth;
+      const { rows: nextRows, cols: nextCols } = currentTerminal;
       const previous = this.lastSize;
       if (!force && previous && previous.rows === nextRows && previous.cols === nextCols) {
         return;
@@ -660,6 +595,7 @@ export class TerminalEmulatorRuntime {
     };
 
     this.cleanup = () => {
+      input.root.removeEventListener("scroll", rememberPan);
       disposables.disposeInput();
       disposables.disconnectResizeObserver();
       disposables.removeWindowResize();
@@ -955,12 +891,8 @@ export class TerminalEmulatorRuntime {
 
     if (viewportElement) {
       viewportElement.style.overscrollBehavior = "none";
-      // overflow-x is always hidden: the viewport must never scroll
-      // horizontally (no competing inner scroller). touch-action follows the
-      // mode: 1:1 (fitToWidth false) allows pan-x so horizontal touch drags
-      // reach the outer RN ScrollView; fit (fitToWidth true) has no outer
-      // horizontal scroller, so pan-y is enough.
-      viewportElement.style.touchAction = this.fitToWidth ? "pan-y" : "pan-x pan-y";
+      // Only original width accepts horizontal drags on the outer root.
+      viewportElement.style.touchAction = this.viewportGestures();
       viewportElement.style.overflowY = "auto";
       viewportElement.style.overflowX = "hidden";
       viewportElement.style.pointerEvents = "auto";

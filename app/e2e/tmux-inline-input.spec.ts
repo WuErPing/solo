@@ -31,11 +31,12 @@ process.stdin.on("data", (data) => fs.appendFileSync(process.argv[2], data));
     await surface.click({ position: { x: 60, y: 25 } });
     await expect(editor).toBeFocused();
     await editor.fill("保留中文草稿");
-    const width = page.getByTestId("tmux-xterm-width-toggle-button");
-    for (const mode of ["1:1", "Fit", "Wrap"]) {
-      await width.click();
-      await expect(width).toHaveText(mode);
+    for (const mode of ["fit", "original", "wrap"]) {
+      const choice = page.getByTestId("tmux-width-" + mode);
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-selected", "true");
       await expect(editor).toHaveValue("保留中文草稿");
+      await expect(editor).toBeFocused();
     }
     expect(await readFile(file, "utf8")).toBe("");
     await page.setViewportSize({ width: 390, height: 490 });
@@ -49,6 +50,8 @@ process.stdin.on("data", (data) => fs.appendFileSync(process.argv[2], data));
     await expect(editor).toHaveValue("");
     await page.getByRole("button", { name: "Type directly in terminal" }).click();
     const raw = surface.locator("textarea");
+    await expect(raw).toBeFocused();
+    await page.getByTestId("tmux-width-original").click();
     await expect(raw).toBeFocused();
     await page.keyboard.type("hello");
     await expect.poll(() => readFile(file, "utf8")).toBe("保留中文草稿\rhello");

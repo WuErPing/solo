@@ -1,8 +1,7 @@
 /**
- * E2E test: Verify horizontal scroll toggle on the tmux pane xterm screen.
+ * E2E test: Verify display modes on the tmux pane xterm screen.
  *
- * Creates a tmux session with wide content, opens the xterm view, and tests
- * that the Width toggle button cycles through wrap, original and scaled modes.
+ * Exercises wrap, original and scaled modes on a wide tmux pane.
  */
 
 import { execFileSync } from "node:child_process";
@@ -12,7 +11,7 @@ import { tmpdir } from "node:os";
 import { test, expect } from "./fixtures";
 import { expectMountedAfterResume, openTmuxPaneXterm } from "./helpers/tmux-pane";
 
-test.describe("tmux pane horizontal scroll toggle", () => {
+test.describe("tmux pane display modes", () => {
   test.describe.configure({ timeout: 90_000 });
 
   let fakeBinDir: string | null = null;
@@ -30,6 +29,9 @@ test.describe("tmux pane horizontal scroll toggle", () => {
 const line = "W".repeat(200);
 process.stdout.write(line + "\\r\\n");
 process.stdout.write("second line of wide content".padEnd(200, "X") + "\\r\\n");
+for (let i = 0; i < 195; i++) {
+  process.stdout.write(("row-" + String(i).padStart(3, "0") + " | ").padEnd(99, "A") + "\\r\\n");
+}
 setInterval(() => {}, 60_000);
 `,
     );
@@ -80,9 +82,9 @@ setInterval(() => {}, 60_000);
     const surface = page.getByTestId("tmux-xterm-surface");
     await expect(surface).toBeVisible({ timeout: 15_000 });
 
-    // The Width toggle button should be visible.
-    const widthToggle = page.getByTestId("tmux-xterm-width-toggle-button");
-    await expect(widthToggle).toBeVisible({ timeout: 10_000 });
+    const wrap = page.getByTestId("tmux-width-wrap");
+    const fit = page.getByTestId("tmux-width-fit");
+    const original = page.getByTestId("tmux-width-original");
 
     const measure = () => surface.evaluate((root) => {
       const term = (window as Window & { __soloTerminal?: import("@xterm/xterm").Terminal }).__soloTerminal;
@@ -90,34 +92,78 @@ setInterval(() => {}, 60_000);
       const buffer = term.buffer.active;
       const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? "");
       const screen = root.querySelector(".xterm-screen") as HTMLElement;
-      return { cols: term.cols, font: term.options.fontSize, text: lines.join(""),
+      return { cols: term.cols, font: term.options.fontSize, text: lines.join("").slice(0, 400),
         left: root.scrollLeft,
         scaled: screen.getBoundingClientRect().width < screen.offsetWidth - 1,
         pan: getComputedStyle(root).overflowX === "auto" && root.scrollWidth > root.clientWidth,
         fits: screen.getBoundingClientRect().width <= root.clientWidth + 1 };
     });
     const text = "W".repeat(200) + "second line of wide content".padEnd(200, "X");
-    await expect(widthToggle).toHaveText("Wrap");
+    await expect(wrap).toHaveAttribute("aria-selected", "true");
     await expect.poll(measure).toMatchObject({ text, scaled: false, pan: false, fits: true });
     const initial = (await measure())!;
     expect(initial.cols).toBeLessThan(200);
     await page.setViewportSize({ width: 785, height: 360 });
     await expect.poll(async () => (await measure())?.cols).toBeGreaterThan(initial.cols);
     await expect.poll(measure).toMatchObject({ font: initial.font, text, scaled: false, fits: true });
+    await page.setViewportSize({ width: 320, height: 680 });
+    for (const option of [wrap, original, fit]) await expect(option).toBeInViewport({ ratio: 1 });
+    await expect.poll(async () => (await measure())?.cols).toBeLessThan(initial.cols);
     await page.setViewportSize({ width: 360, height: 785 });
     await expect.poll(measure).toEqual(initial);
-    await widthToggle.click();
-    await expect(widthToggle).toHaveText("1:1");
+    await original.click();
+    await expect(original).toHaveAttribute("aria-selected", "true");
     await expect.poll(measure).toMatchObject({ font: initial.font, cols: 200, text, scaled: false, pan: true });
     await expectMountedAfterResume(surface);
     await surface.evaluate((root) => { root.scrollLeft = 160; });
     await expect.poll(async () => (await measure())?.left).toBeGreaterThan(0);
-    await widthToggle.click();
-    await expect(widthToggle).toHaveText("Fit");
+    await fit.click();
+    await expect(fit).toHaveAttribute("aria-selected", "true");
     await expect.poll(measure).toMatchObject({ cols: 200, text, scaled: true, fits: true, left: 0 });
-    await widthToggle.click();
-    await expect(widthToggle).toHaveText("Wrap");
+    await wrap.click();
+    await expect(wrap).toHaveAttribute("aria-selected", "true");
     await expect.poll(measure).toEqual(initial);
+    await original.click();
+    await expect.poll(measure).toMatchObject({ left: 160, pan: true, scaled: false });
+    await page.setViewportSize({ width: 1600, height: 600 });
+    await expect.poll(measure).toMatchObject({ left: 0, fits: true });
+    await page.setViewportSize({ width: 360, height: 785 });
+    await expect.poll(measure).toMatchObject({ left: 160, pan: true });
+    await page.reload();
+    await expect(original).toHaveAttribute("aria-selected", "true", { timeout: 15000 });
+    await expect.poll(measure).toMatchObject({ left: 0, pan: true, scaled: false });
     expect(execFileSync("tmux", ["display-message", "-p", "-t", sessionName!, "#{pane_width}"], { encoding: "utf8" }).trim()).toBe("200");
+  });
+
+  test("retains the visible history row across widths, rotation and returning to live output", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 600 });
+    await openTmuxPaneXterm(page, sessionName!);
+    const surface = page.getByTestId("tmux-xterm-surface");
+    const top = () => surface.evaluate(() => {
+      const term = (window as Window & { __soloTerminal?: import("@xterm/xterm").Terminal }).__soloTerminal;
+      const buffer = term?.buffer.active;
+      if (!buffer || buffer.baseY === 0) return "";
+      return buffer.viewportY === buffer.baseY ? "bottom" : buffer.getLine(buffer.viewportY)?.translateToString(true).slice(0, 7);
+    });
+    await expect.poll(top).toBe("bottom");
+    await surface.evaluate(() => {
+      const term = (window as Window & { __soloTerminal: import("@xterm/xterm").Terminal }).__soloTerminal;
+      const buf = term.buffer.active;
+      const start = Array.from({ length: buf.length }, (_, i) => i)
+        .find((i) => buf.getLine(i)?.translateToString(true).startsWith("row-011"));
+      if (start === undefined) throw new Error("Missing history row");
+      term.scrollToLine(start);
+    });
+    await expect.poll(top).toBe("row-011");
+    for (const mode of ["fit", "original", "wrap"]) {
+      await page.getByTestId("tmux-width-" + mode).click();
+      await expect.poll(top).toBe("row-011");
+    }
+    await page.setViewportSize({ width: 640, height: 360 });
+    await expect.poll(top).toBe("row-011");
+    await page.getByRole("button", { name: "Jump to latest output" }).click();
+    await expect.poll(top).toBe("bottom");
+    await page.getByTestId("tmux-width-fit").click();
+    await expect.poll(top).toBe("bottom");
   });
 });
