@@ -10,8 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="348" alt="Solo Android 首页，展示最近的工作区、快捷入口和两台示例主机" /></a>
-  <img src="docs/product/assets/security-zh-CN.svg" width="348" alt="只扫可信主机的配对码，请勿转发。手机从中获取主机标识、公钥和 Relay 地址，私钥留在主机上。手机发送前先加密消息。Relay 能看到路由标识，无法读取正文。主机服务校验并解密请求，回复也加密。主机主动连接 Relay，无需开放公网端口。" />
+  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="268" alt="Solo 移动网页版首页，展示最近的工作区、Agent Center 和两台示例主机" /></a>
+  <a href="docs/product/assets/android-usage.png"><img src="docs/product/assets/android-usage-preview.svg" width="268" alt="移动网页版中的 Kimi 和 Codex 用量示例。彩色进度条表示已用额度占比，红线表示当前周期已过去的时间占比。" /></a>
+  <img src="docs/product/assets/security-zh-CN.svg" width="268" alt="只扫可信主机的配对码，请勿转发。手机从中获取主机标识、公钥和 Relay 地址，私钥留在主机上。手机发送前先加密消息。Relay 能看到路由标识，无法读取正文。主机服务校验并解密请求，回复也加密。主机主动连接 Relay，无需开放公网端口。" />
 </p>
 
 ## 连接第一台主机

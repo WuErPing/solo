@@ -10,8 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="348" alt="Solo on Android showing a recent workspace, shortcuts, and two example hosts" /></a>
-  <img src="docs/product/assets/security-en.svg" width="348" alt="Scan a trusted host’s private pairing code to get its ID, public key, and Relay address. The private key stays on your host. Your phone encrypts messages before sending them. Relay sees routing IDs but cannot read the content. The host service verifies and decrypts requests and encrypts replies. It connects to Relay without opening a public port." />
+  <a href="docs/product/assets/android-home.png"><img src="docs/product/assets/android-preview.svg" width="268" alt="Solo Home in a mobile browser with a recent workspace, Agent Center and two example hosts" /></a>
+  <a href="docs/product/assets/android-usage.png"><img src="docs/product/assets/android-usage-preview.svg" width="268" alt="Example Kimi and Codex quotas in the mobile web app. The fill shows usage and the red marker shows how much of the quota period has elapsed." /></a>
+  <img src="docs/product/assets/security-en.svg" width="268" alt="Scan a trusted host’s private pairing code to get its ID, public key, and Relay address. The private key stays on your host. Your phone encrypts messages before sending them. Relay sees routing IDs but cannot read the content. The host service verifies and decrypts requests and encrypts replies. It connects to Relay without opening a public port." />
 </p>
 
 ## Start with one host
