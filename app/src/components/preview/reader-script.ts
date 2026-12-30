@@ -1,3 +1,4 @@
+import { readerTools } from "./reader-tools";
 import { MAX_DEPTH, MAX_SCROLLERS, MIN_ZOOM, MAX_ZOOM, type Reading } from "./reading-state";
 
 // Runs inside the sandbox alongside the link observer, including for pages
@@ -32,10 +33,14 @@ export function readerScript(initial?: Reading) {
 
     function publish() {
       if (pending) return;
-      pending = requestAnimationFrame(() => {
+      pending = setTimeout(() => {
         pending = 0;
+        const w = Math.max(innerWidth, root.scrollWidth, 1);
+        const h = Math.max(innerHeight, root.scrollHeight, 1);
+        if (w > innerWidth || factor > 1) outline(w, h);
         send("reading", JSON.stringify({ x: scrollX, y: scrollY, zoom, nested: [...nested.values()] }));
-      });
+        send("viewport", JSON.stringify([factor,scrollX / w,scrollY / h,innerWidth / w,innerHeight / h]));
+      }, 65);
     }
     addEventListener("scroll", e => {
       if (e.target instanceof Element) remember(e.target);
@@ -69,17 +74,19 @@ export function readerScript(initial?: Reading) {
       scrollTo({ left: px * factor - x, top: py * factor - y, behavior: "instant" });
       publish();
     }
-    addEventListener("message", e => {
-      if (e.source !== parent || e.data?.type !== "solo-zoom") return;
+    controls.port1.onmessage = e => {
+      if (e.data?.type !== "solo-zoom") return;
+      if (e.data.action && typeof e.data.action === "object") return command(e.data.action);
       switch (e.data.action) {
         case "fit": magnify("fit"); break;
         case "actual": magnify(1); break;
         case "in": magnify(factor + .25); break;
         case "out": if (factor > ${MIN_ZOOM}) magnify(factor - .25); break;
       }
-    });
+    };
     addEventListener("resize", () => {
       if (factor !== 1 || zoom === "fit") magnify(zoom);
+      else publish();
     });
 
     function restore() {
@@ -138,6 +145,7 @@ export function readerScript(initial?: Reading) {
     addEventListener("dblclick", e => {
       if (performance.now() - lastTouch > 500 && !interactive(e.target)) toggle(e);
     });
+  ${readerTools}
   }, { once: true });
   `;
 }

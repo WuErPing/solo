@@ -27,6 +27,7 @@ import {
 } from "./mermaid-zoom-math";
 
 interface MermaidZoomViewProps {
+  landscape?: boolean;
   /** Natural (unscaled) size of the diagram in CSS px. */
   contentWidth: number;
   contentHeight: number;
@@ -34,11 +35,15 @@ interface MermaidZoomViewProps {
 }
 
 export function MermaidZoomView({
+  landscape,
   contentWidth,
   contentHeight,
   children,
 }: MermaidZoomViewProps) {
-  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const rotated = landscape && height > width;
+  const viewportWidth = rotated ? height : width;
+  const viewportHeight = rotated ? width : height;
   const minScale = fitContainScale(
     contentWidth,
     contentHeight,

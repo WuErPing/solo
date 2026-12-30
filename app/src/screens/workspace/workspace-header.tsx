@@ -1,3 +1,4 @@
+import type { PreviewDraft } from "@/stores/draft-quote";
 import { Globe } from "lucide-react-native";
 import { DevPreview } from "@/components/preview/html-preview";
 import { useCallback, useState, type ReactElement } from "react";
@@ -143,6 +144,7 @@ export function WorkspaceHeaderMenu({
 }
 
 interface WorkspaceHeaderTitleBarProps {
+  onPreviewDraft?: PreviewDraft;
   workspaceDirectory?: string | null;
   isLoading: boolean;
   title: string;
@@ -167,6 +169,7 @@ interface WorkspaceHeaderTitleBarProps {
 }
 
 export function WorkspaceHeaderTitleBar({
+  onPreviewDraft,
   workspaceDirectory,
   isLoading,
   title,
@@ -221,6 +224,7 @@ export function WorkspaceHeaderTitleBar({
           key={JSON.stringify([normalizedServerId, normalizedWorkspaceId])}
           serverId={normalizedServerId}
           cwd={workspaceDirectory || normalizedWorkspaceId}
+          onDraft={onPreviewDraft}
           onClose={() => setPreview(false)}
         />
       ) : null}

@@ -269,7 +269,10 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     if (!useDraftStore.getState().isDraftGenerationCurrent({draftKey, generation: hydratedGenerationRef.current})) return;
     const quote = takeQuote(draftKey);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a single user-requested insertion into the hydrated composer
-    if (quote) setText((existing) => [existing, quote].filter(Boolean).join("\n\n"));
+    if (quote) setText((existing) => [existing, quote.text].filter(Boolean).join("\n\n"));
+    if (quote?.images.length) {
+      setAttachmentsState(existing => [...existing, ...quote.images.map(metadata => ({ kind: "image" as const, metadata }))]);
+    }
   }, [draftKey, isHydrated, pendingQuote]);
 
   useEffect(() => {

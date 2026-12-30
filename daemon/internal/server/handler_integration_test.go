@@ -308,7 +308,9 @@ func TestDirectorySuggestions(t *testing.T) {
 }
 
 // --- Agent Attribute Tests ---
-// We inline the create agent flow (no drain) to avoid consuming response messages.
+// agent_created precedes asynchronous workspace registration. Each test
+// uses a fresh cwd, so wait for its workspace_update before issuing a fast
+// command that could finish the test during a write to the temporary home.
 
 func TestSetAgentMode(t *testing.T) {
 	_, ts := newTestWSServer(t)
@@ -336,6 +338,7 @@ func TestSetAgentMode(t *testing.T) {
 	createdResp := readUntilType(t, conn, "agent_created")
 	createdPayload := decodeStatusPayload[protocol.AgentCreatedPayload](t, createdResp)
 	agentID := createdPayload.AgentID
+	readUntilType(t, conn, "workspace_update")
 
 	req := protocol.WSInboundMessage{
 		Type: "session",
@@ -385,6 +388,7 @@ func TestCancelAgent(t *testing.T) {
 	createdResp := readUntilType(t, conn, "agent_created")
 	createdPayload := decodeStatusPayload[protocol.AgentCreatedPayload](t, createdResp)
 	agentID := createdPayload.AgentID
+	readUntilType(t, conn, "workspace_update")
 
 	req := protocol.WSInboundMessage{
 		Type: "session",
@@ -430,6 +434,7 @@ func TestArchiveAgent(t *testing.T) {
 	createdResp := readUntilType(t, conn, "agent_created")
 	createdPayload := decodeStatusPayload[protocol.AgentCreatedPayload](t, createdResp)
 	agentID := createdPayload.AgentID
+	readUntilType(t, conn, "workspace_update")
 
 	req := protocol.WSInboundMessage{
 		Type: "session",

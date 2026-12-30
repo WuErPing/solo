@@ -215,10 +215,13 @@ describe("useAgentInputDraft live contract", () => {
     const { queueQuote } = await import("@/stores/draft-quote");
     await act(async () => {
       queueQuote("draft:other", "unrelated");
-      queueQuote("draft:setup", "file.md\n> sample");
+      queueQuote("draft:setup", "file.md\n> sample", { ...image, id: "screenshot" });
     });
     expect(getLatest().text).toBe("hello world\n\nfile.md\n> sample");
-    expect(getLatest().attachments).toEqual([{ kind: "image", metadata: image }]);
+    expect(getLatest().attachments).toEqual([
+      { kind: "image", metadata: image },
+      { kind: "image", metadata: { ...image, id: "screenshot" } },
+    ]);
   });
 
   it("migrates legacy image drafts to image attachments on hydration", async () => {

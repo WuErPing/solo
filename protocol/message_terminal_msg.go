@@ -171,6 +171,8 @@ func (m *StartWorkspaceScriptResponse) MsgType() string { return "start_workspac
 
 // FileExplorerRequest
 type FileExplorerRequest struct {
+	WatchID    string  `json:"watchId,omitempty"`
+	StopWatch  string  `json:"stopWatch,omitempty"`
 	SourceOnly bool    `json:"sourceOnly,omitempty"`
 	Cursor     string  `json:"cursor,omitempty"`
 	Type       string  `json:"type"`
@@ -201,6 +203,8 @@ type FileExplorerResponse struct {
 }
 
 type PagePreview struct {
+	WatchID  string   `json:"watchId,omitempty"`
+	Changed  bool     `json:"changed,omitempty"`
 	Next     string   `json:"next,omitempty"`
 	HTML     string   `json:"html"`
 	Revision string   `json:"revision"`

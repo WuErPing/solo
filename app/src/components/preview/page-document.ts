@@ -1,10 +1,10 @@
 import type { Ref } from "react";
-import type { Reading, ZoomAction } from "./reading-state";
+import type { Reading, ReaderCommand } from "./reading-state";
 import { readerScript } from "./reader-script";
 
 export interface PageEvent {
   channel: string;
-  type: "ready" | "log" | "error" | "link" | "reading";
+  type: "ready" | "log" | "error" | "link" | "reading" | "matches" | "selection" | "style-failed" | "viewport" | "outline" | "hide" | "reveal";
   text: string;
 }
 
@@ -16,6 +16,13 @@ export function parsePageEvent(value: unknown, channel: string): PageEvent | nul
     case "ready":
     case "log":
     case "error":
+    case "matches":
+    case "selection":
+    case "style-failed":
+    case "viewport":
+    case "outline":
+    case "hide":
+    case "reveal":
     case "reading":
     case "link":
       return event as PageEvent;
@@ -73,6 +80,8 @@ export function buildPageDocument(html: string, scripts: boolean, channel: strin
     if (path && e.isTrusted) send("link", path);
     else log("log","External navigation blocked");
   }, true);
+  const controls = new MessageChannel();
+  parent.postMessage({channel:"${channel}",type:"control",text:""}, "*", [controls.port2]);
   ${readerScript(initial)}
   addEventListener("DOMContentLoaded", () => send("ready"), {once:true});
 })();
@@ -80,7 +89,8 @@ export function buildPageDocument(html: string, scripts: boolean, channel: strin
 }
 
 export interface FrameProps {
-  commands: Ref<(action: ZoomAction) => void>;
+  channel: string;
+  commands: Ref<(action: ReaderCommand) => void>;
   document: string;
   onEvent: (event: unknown) => void;
   onFailure: () => void;

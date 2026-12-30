@@ -1,3 +1,5 @@
+import type { AttachmentMetadata } from "@/attachments/types";
+import { useReaderFocus } from "@/components/preview/reader-focus";
 import { queueQuote } from "@/stores/draft-quote";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
@@ -255,6 +257,10 @@ function renderWorkspaceContent(input: RenderWorkspaceContentInput): React.React
   });
 }
 
+function draftMention(filePath: string) {
+  return filePath.startsWith("http://localhost:") ? filePath : buildFileMentionDraftText(filePath);
+}
+
 function WorkspaceScreenContent({
   serverId,
   workspaceId,
@@ -263,6 +269,8 @@ function WorkspaceScreenContent({
   const _insets = useSafeAreaInsets();
   const toast = useToast();
   const isMobile = useIsCompactFormFactor();
+  const readerFocused = useReaderFocus();
+  const showChrome = (visible: boolean) => visible && !readerFocused;
   const isFocusModeEnabled = usePanelStore((state) => state.desktop.focusModeEnabled);
 
   const normalizedServerId = useMemo(() => trimNonEmpty(decodeSegment(serverId)) ?? "", [serverId]);
@@ -586,7 +594,7 @@ function WorkspaceScreenContent({
   );
 
   const explorerOpenGesture = useExplorerOpenGesture({
-    enabled: isMobile && canOpenExplorerFromAgentView,
+    enabled: showChrome(isMobile) && canOpenExplorerFromAgentView,
     onOpen: openExplorerForWorkspace,
   });
 
@@ -1627,13 +1635,13 @@ function WorkspaceScreenContent({
   }, [persistenceKey, activeTabDescriptor]);
 
   const handleOpenDraftForFile = useStableEvent(
-    (input: { filePath: string; quote?: string; paneId?: string | null }) => {
+    (input: { filePath: string; quote?: string; image?: AttachmentMetadata; paneId?: string | null }) => {
       const filePath = trimNonEmpty(input.filePath);
       if (!filePath || !persistenceKey || !workspaceDirectory) {
         return;
       }
 
-      const mention = buildFileMentionDraftText(filePath);
+      const mention = draftMention(filePath);
       const text = input.quote ? mention + "\n" + input.quote.split("\n").map((line) => "> " + line).join("\n") : mention;
       const previous = previousChat.current;
       if (input.quote && previous?.key === persistenceKey) {
@@ -1644,7 +1652,7 @@ function WorkspaceScreenContent({
             serverId: normalizedServerId,
             agentId: target.kind === "agent" ? target.agentId : target.draftId,
             draftId: target.kind === "draft" ? target.draftId : undefined,
-          }), text);
+          }), text, input.image);
           layout.focusTab(persistenceKey, previous.tabId);
           return;
         }
@@ -1658,7 +1666,7 @@ function WorkspaceScreenContent({
         }),
         draft: {
           text,
-          attachments: [],
+          attachments: input.image ? [{kind: "image", metadata: input.image}] : [],
           cwd: workspaceDirectory,
         },
       });
@@ -1716,8 +1724,8 @@ function WorkspaceScreenContent({
           }
           handleOpenFileFromChat({ filePath });
         },
-        onOpenDraftForFile: (filePath, quote) => {
-          handleOpenDraftForFile({ filePath, quote, paneId: input.paneId });
+        onOpenDraftForFile: (filePath, quote, image) => {
+          handleOpenDraftForFile({ filePath, quote, image, paneId: input.paneId });
         },
       }),
     [
@@ -2115,13 +2123,14 @@ function WorkspaceScreenContent({
       ) : null}
       <View style={styles.threePaneRow}>
         <View style={styles.centerColumn}>
-          {showScreenHeader && (
+          {showChrome(showScreenHeader) && (
             <ScreenHeader
               onRowLayout={onHeaderLayout}
               left={
                 <>
                   <SidebarMenuToggle />
                   <WorkspaceHeaderTitleBar
+                    onPreviewDraft={(filePath, quote, image) => handleOpenDraftForFile({filePath, quote, image})}
                     workspaceDirectory={workspaceDirectory}
                     isLoading={isWorkspaceHeaderLoading}
                     title={workspaceHeaderTitle}
@@ -2150,7 +2159,7 @@ function WorkspaceScreenContent({
             />
           )}
 
-          {isMobile ? (
+          {showChrome(isMobile) ? (
             <MobileWorkspaceTabSwitcher
               tabs={tabs}
               activeTabKey={activeTabKey}
@@ -2170,7 +2179,7 @@ function WorkspaceScreenContent({
             />
           ) : null}
 
-          {shouldRenderDesktopPaneFallback ? (
+          {showChrome(shouldRenderDesktopPaneFallback) ? (
             <WorkspaceDesktopTabsRow
               paneId={focusedPaneIdOrUndefined}
               isFocused={isRouteFocused}
@@ -2209,7 +2218,7 @@ function WorkspaceScreenContent({
           </View>
         </View>
 
-        {showExplorerSidebar && workspaceDirectory ? (
+        {showChrome(showExplorerSidebar) && workspaceDirectory ? (
           <ExplorerSidebar
             serverId={normalizedServerId}
             workspaceId={normalizedWorkspaceId}

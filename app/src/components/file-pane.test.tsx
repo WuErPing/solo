@@ -54,11 +54,21 @@ vi.mock("react-native-unistyles", () => {
   };
 });
 
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({top:0, right:0, bottom:0, left:0}),
+}));
+vi.mock("./preview/reader-frame", () => ({ ReaderFrame: () => null }));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {getItem: async () => null, setItem: async () => {}},
+}));
+
 vi.mock("react-native-fit-image", () => ({
   default: () => null,
 }));
 
 vi.mock("lucide-react-native", () => ({
+  Maximize2: () => null, Minimize2: () => null, Search: () => null, X: () => null,
+  ZoomIn: () => null, ZoomOut: () => null, RotateCw: () => null,
   TextSelect: () => null,
   SquarePen: () => null,
   SquareTerminal: () => null,
@@ -162,6 +172,16 @@ describe("FilePane markdown preview", () => {
         modifiedAt: 1,
       },
     });
+  });
+
+  it("opens SVG files with a prolog and single-quoted namespace in the graphic reader", async () => {
+    const content = "<?xml version='1.0'?><!-- image --><svg xmlns='http://www.w3.org/2000/svg'/>";
+    exploreFileSystemMock.mockResolvedValueOnce({
+      file: { kind: "text", path: "graphic.svg", content, size: content.length, modifiedAt: 1 },
+    });
+    const { queryClient } = renderFilePane("graphic.svg");
+    expect(await screen.findByTestId("svg-preview")).toBeTruthy();
+    queryClient.clear();
   });
 
   it("renders the body without OKF metadata and keeps the full file in the cache", async () => {

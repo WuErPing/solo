@@ -60,3 +60,38 @@ func TestPreviewChunks(t *testing.T) {
 		t.Fatal("incomplete preview")
 	}
 }
+
+func TestPreviewFileNotification(t *testing.T) {
+	_, ts := newTestWSServer(t)
+	conn := dialAndHello(t, ts.URL, "live-preview")
+	defer conn.Close()
+	readInitialMessages(t, conn)
+	dir := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.html", "<link rel=stylesheet href=app.css><h1>Hello</h1>")
+	write("app.css", "h1{color:red}")
+	if err := conn.WriteJSON(protocol.WSInboundMessage{Type: "session", Message: mustMarshal(map[string]any{
+		"type": "file_explorer_request", "requestId": "preview", "watchId": "reader1", "mode": "preview", "path": "index.html", "cwd": dir,
+	})}); err != nil {
+		t.Fatal(err)
+	}
+	next := func() protocol.FileExplorerResponsePayload {
+		return decodeSessionPayload[protocol.FileExplorerResponsePayload](t, readUntilType(t, conn, "file_explorer_response"))
+	}
+	first := next()
+	if first.Preview == nil || first.Preview.WatchID != "reader1" {
+		t.Fatalf("watch not acknowledged: %+v", first)
+	}
+	write("tmp.css", "h1{color:blue}")
+	if err := os.Rename(filepath.Join(dir, "tmp.css"), filepath.Join(dir, "app.css")); err != nil {
+		t.Fatal(err)
+	}
+	if event := next(); event.RequestID != "preview-change:reader1" || event.Preview == nil || !event.Preview.Changed || event.Preview.HTML != "" {
+		t.Fatalf("expected a single invalidation, got %+v", event)
+	}
+}

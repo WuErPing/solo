@@ -1,3 +1,4 @@
+import type { PreviewDraft } from "@/stores/draft-quote";
 import React, { useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Markdown, {
@@ -45,7 +46,8 @@ import {
   createSelectableMarkdownTextRules,
   renderSelectableFence,
 } from "@/components/markdown-selectable-rules";
-import { SvgPreview } from "@/components/svg-preview";
+import { GraphicReader, TextReader } from "./preview/document-reader";
+import { scaleText } from "./preview/document-tools";
 import { isSvgContent } from "@/components/svg-preview-utils";
 import { isWeb } from "@/constants/platform";
 import { createMarkdownFileStyles } from "@/styles/markdown-styles";
@@ -65,11 +67,12 @@ interface FilePaneProps {
   serverId: string;
   workspaceRoot: string;
   onOpenFile?: (filePath: string) => void;
-  onNewAgent?: (filePath: string, quote?: string) => void;
+  onNewAgent?: PreviewDraft;
   onNewTmux?: (filePath: string) => void;
 }
 
 interface FilePreviewBodyProps extends FilePaneProps {
+  active: boolean;
   preview: ExplorerFile | null;
   isLoading: boolean;
   showDesktopWebScrollbar: boolean;
@@ -160,6 +163,7 @@ interface MarkdownFilePreviewProps extends FilePaneProps {
  * A single shared service renders every mermaid diagram to SVG.
  */
 function MarkdownFilePreview({
+  active = true,
   content: source,
   serverId,
   filePath,
@@ -328,23 +332,29 @@ function MarkdownFilePreview({
   }, [content]);
 
   const hasMermaid = useMemo(() => /(?:`{3,}|~{3,})[ \t]*mermaid\b/i.test(content), [content]);
-  const renderBlock = React.useCallback((text: string) => (
-    <PreviewBoundary source={text}>
-      <MemoizedMarkdownBlock text={text} rules={markdownRules} parser={markdownParser} style={markdownStyles} />
-    </PreviewBoundary>
-  ), [markdownRules, markdownParser, markdownStyles]);
-
   return (
     <View style={styles.markdownPreviewContainer}>
-      <PreviewRenderProvider>
-        <MarkdownList
-          blocks={markdownBlocks}
-          renderBlock={renderBlock}
-          pagerEnabled={pagerEnabled}
-          desktopScrollbar={desktopScrollbar}
-        />
-        {hasMermaid ? <MermaidSvgServiceHost /> : null}
-      </PreviewRenderProvider>
+      <TextReader active={active} readingKey={JSON.stringify(["md",serverId,workspaceRoot,filePath])} blocks={markdownBlocks}>
+        {({ blocks, zoom, offset, scroll }) => (
+          <PreviewRenderProvider>
+            <MarkdownList
+              key={blocks === markdownBlocks ? "document" : "matches"}
+              blocks={blocks}
+              offset={offset}
+              onPosition={scroll}
+              renderBlock={text => (
+                <PreviewBoundary source={text}>
+                  <MemoizedMarkdownBlock text={text} rules={markdownRules} parser={markdownParser}
+                    style={scaleText(markdownStyles,zoom)} />
+                </PreviewBoundary>
+              )}
+              pagerEnabled={pagerEnabled}
+              desktopScrollbar={desktopScrollbar}
+            />
+            {hasMermaid ? <MermaidSvgServiceHost /> : null}
+          </PreviewRenderProvider>
+        )}
+      </TextReader>
       <MarkdownFileActions content={content} filePath={filePath} selectMode={selectMode}
         setSelectMode={setSelectMode} onNewAgent={onNewAgent} onNewTmux={onNewTmux} onRefresh={onRefresh} />
     </View>
@@ -355,7 +365,12 @@ function missingText(file: ExplorerFile) {
   return file.kind === "text" && file.content == null && file.size > 0;
 }
 
+function isDrawing(filePath: string, text: string) {
+  return /\.svg$/i.test(filePath) || (!/\.html?$/i.test(filePath) && isSvgContent(text));
+}
+
 function FilePreviewBody({
+  active,
   preview,
   isLoading,
   showDesktopWebScrollbar,
@@ -431,6 +446,7 @@ function FilePreviewBody({
     if (isMarkdownFile) {
       return (
         <MarkdownFilePreview
+          active={active}
           content={text}
           serverId={serverId}
           filePath={filePath}
@@ -445,10 +461,10 @@ function FilePreviewBody({
       );
     }
 
-    if (!/\.html?$/i.test(filePath) && isSvgContent(text)) {
+    if (isDrawing(filePath, text)) {
       return (
         <View style={styles.previewScrollContainer}>
-          <SvgPreview source={text} />
+          <GraphicReader source={text} active={active} readingKey={JSON.stringify(["svg",serverId,workspaceRoot,filePath])} />
         </View>
       );
     }
@@ -556,6 +572,7 @@ export function FilePane(props: FilePaneProps) {
           serverId={props.serverId}
           cwd={props.workspaceRoot}
           path={props.filePath}
+          onDraft={props.onNewAgent}
           active={props.active ?? true}
           source={(path) => <FileContents {...props} filePath={path} embedded />}
         />
@@ -567,6 +584,7 @@ export function FilePane(props: FilePaneProps) {
 
 function FileContents({
   embedded,
+  active = true,
   serverId,
   workspaceRoot,
   filePath,
@@ -625,6 +643,7 @@ function FileContents({
       ) : null}
 
       <FilePreviewBody
+        active={active}
         preview={query.data?.file ?? null}
         isLoading={query.isFetching}
         showDesktopWebScrollbar={showDesktopWebScrollbar}

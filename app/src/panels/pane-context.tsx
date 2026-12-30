@@ -1,3 +1,4 @@
+import type { PreviewDraft } from "@/stores/draft-quote";
 import React, { createContext, useContext, type ReactNode } from "react";
 import invariant from "tiny-invariant";
 import type { WorkspaceTabTarget } from "@/stores/workspace-tabs-store";
@@ -11,7 +12,7 @@ export interface PaneContextValue {
   closeCurrentTab(): void;
   retargetCurrentTab(target: WorkspaceTabTarget): void;
   openFileInWorkspace(filePath: string): void;
-  openDraftForFile(filePath: string, quote?: string): void;
+  openDraftForFile: PreviewDraft;
 }
 
 export interface PaneFocusContextValue {

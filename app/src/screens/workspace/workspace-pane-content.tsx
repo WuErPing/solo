@@ -1,3 +1,4 @@
+import type { PreviewDraft } from "@/stores/draft-quote";
 import React, { useMemo, type ComponentType } from "react";
 import invariant from "tiny-invariant";
 import {
@@ -24,7 +25,7 @@ export interface BuildWorkspacePaneContentModelInput {
   onCloseCurrentTab: () => void;
   onRetargetCurrentTab: (target: WorkspaceTabDescriptor["target"]) => void;
   onOpenWorkspaceFile: (filePath: string) => void;
-  onOpenDraftForFile: (filePath: string, quote?: string) => void;
+  onOpenDraftForFile: PreviewDraft;
 }
 
 export function buildWorkspacePaneContentModel({

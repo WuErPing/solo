@@ -1,18 +1,25 @@
 import { useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { FrameProps } from "./page-document";
 
-export function PageFrame({ commands, document, onEvent, scale, onFailure }: FrameProps) {
+export function PageFrame({ channel, commands, document, onEvent, scale, onFailure }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const control = useRef<MessagePort | null>(null);
   useImperativeHandle(commands, () => action => {
-    frame.current?.contentWindow?.postMessage({ type: "solo-zoom", action }, "*");
+    control.current?.postMessage({ type: "solo-zoom", action });
   }, []);
   useLayoutEffect(() => {
     function handle(event: MessageEvent) {
-      if (event.source === frame.current?.contentWindow && event.origin === "null") onEvent(event.data);
+      if (event.source !== frame.current?.contentWindow || event.origin !== "null" || event.data?.channel !== channel) return;
+      if (event.data.type === "control") control.current ??= event.ports[0];
+      else onEvent(event.data);
     }
     window.addEventListener("message", handle);
     return () => window.removeEventListener("message", handle);
-  }, [onEvent]);
+  }, [channel, onEvent]);
+  useLayoutEffect(() => () => {
+    control.current?.close();
+    control.current = null;
+  }, [channel]);
   return (
     <iframe
       ref={frame}

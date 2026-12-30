@@ -29,6 +29,9 @@ func (b *builder) dataURI(media string, data []byte) string {
 }
 
 func (b *builder) asset(base, ref string) string {
+	if len(ref) >= 11 && strings.EqualFold(ref[:11], "data:image/") {
+		return b.inlineImage(ref)
+	}
 	if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(ref, "data:") {
 		return ref
 	}
@@ -50,6 +53,9 @@ func (b *builder) asset(base, ref string) string {
 	data, err := b.read(name)
 	if err != nil {
 		b.warn(err.Error())
+		return ""
+	}
+	if !b.allowImage(media, data) {
 		return ""
 	}
 	return b.dataURI(media, data)
@@ -144,6 +150,18 @@ func (b *builder) script(n *html.Node, base string) error {
 
 func (b *builder) element(n *html.Node, base string) bool {
 	switch n.Data {
+	case "img":
+		if attr(n, "loading") == "" {
+			n.Attr = append(n.Attr, html.Attribute{Key: "loading", Val: "lazy"})
+		}
+		if attr(n, "decoding") == "" {
+			n.Attr = append(n.Attr, html.Attribute{Key: "decoding", Val: "async"})
+		}
+	case "svg":
+		if n.Parent != nil && n.Parent.Namespace != "svg" && !b.allowDrawing(n) {
+			n.Parent.InsertBefore(&html.Node{Type: html.TextNode, Data: "[Complex SVG omitted]"}, n)
+			return false
+		}
 	case "iframe", "frame", "frameset", "object", "embed", "base", "portal", "applet":
 		return false
 	case "meta":

@@ -185,7 +185,7 @@ export class WorkspaceRpc {
   // ============================================================================
 
   async previewPage(
-    target: { cwd: string; path: string; port?: number; scripts: boolean; revision?: string; sourceOnly?: boolean },
+    target: { cwd: string; path: string; port?: number; scripts: boolean; revision?: string; sourceOnly?: boolean; watchId?: string; stopWatch?: string },
     requestId?: string,
     signal?: AbortSignal,
   ): Promise<FileExplorerPayload> {

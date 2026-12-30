@@ -8,6 +8,7 @@ import { createTempGitRepo } from "./helpers/workspace";
 import { connectWorkspaceSetupClient } from "./helpers/workspace-setup";
 
 test("isolates HTML, loads assets, reloads edits, and keeps large source bounded", async ({ page }) => {
+  test.setTimeout(120_000);
   const html = `<!doctype html><link rel="stylesheet" href="./theme.css">
 <h1 id="title">Report</h1><a href="./next.html">Next report</a>
 <script>document.getElementById('title').textContent='Active report';console.log('preview-log')</script>
@@ -41,14 +42,39 @@ test("isolates HTML, loads assets, reloads edits, and keeps large source bounded
     const frame = pane.frameLocator("iframe");
     const title = frame.locator("h1");
     await expect(title).toHaveText("Report", { timeout: 12000 });
+    await pane.getByLabel("Find on page").click();
+    await pane.getByLabel("Search text").fill("Next report");
+    await expect(pane.getByText("1/1", { exact: true })).toBeVisible();
+    await pane.getByLabel("Close search").click();
+    await pane.getByLabel("Zoom percentage").click();
+    await pane.getByLabel("Zoom to 125%").click();
+    await expect(pane.getByLabel("Zoom percentage")).toHaveText("125%");
+    await expect(pane.getByLabel("Page overview")).toBeVisible();
+    await pane.getByLabel("Page overview").click();
+    await expect.poll(() => title.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+    await title.evaluate(() => window.scrollTo(0, 0));
+    await pane.getByLabel("Zoom percentage").click();
+    await pane.getByLabel("Actual size").click();
+    await pane.getByLabel("Reader options").click();
+    await pane.getByLabel("Use Tablet width").click();
+    await expect.poll(() => title.evaluate(el => el.ownerDocument.documentElement.clientWidth)).toBe(768);
+    await pane.getByLabel("Mobile viewport").click();
     await expect(title).toHaveCSS("color", "rgb(10, 90, 120)");
     expect(await pane.locator("iframe").getAttribute("sandbox")).toBe("allow-scripts");
+    await title.hover();
+    await page.mouse.wheel(0, 400);
+    await expect(pane.getByLabel("Show controls")).toBeVisible();
+    await pane.getByLabel("Show controls").click();
+    await expect(pane.getByLabel("Full screen")).toBeVisible();
     // Paused snapshots must not reload from the host when changing windows.
     await pane.getByLabel("Auto refresh").click();
     await writeFile(path.join(repo.path, "report.html"), "<h1>Pending edit</h1>");
     await title.evaluate(() => window.scrollTo(0, 860));
     await expect.poll(() => title.evaluate(() => window.scrollY)).toBe(860);
+    await title.evaluate(t => { t.dataset.frameIdentity = "reader"; });
     await pane.getByLabel("Full screen").click();
+    await expect(title).toHaveAttribute("data-frame-identity", "reader");
+    await expect.poll(() => pane.evaluate(el => el.getBoundingClientRect().width)).toBe(page.viewportSize()!.width);
     await expect(title).toHaveText("Report");
     await expect.poll(() => title.evaluate(() => window.scrollY)).toBe(860);
     await pane.getByLabel("Exit full screen").click();
@@ -58,6 +84,16 @@ test("isolates HTML, loads assets, reloads edits, and keeps large source bounded
     await title.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(pane.getByLabel("Console")).toBeInViewport();
+    // The workspace switches to its mobile layout at this breakpoint.
+    // Check the lifetime of that layout's frame across reader rotation.
+    await expect.poll(() => title.evaluate(() => window.innerWidth)).toBeLessThan(400);
+    await title.evaluate(t => { t.dataset.frameIdentity = "mobile"; });
+    await pane.getByLabel("Reader options").click();
+    await pane.getByLabel("Landscape reader").click();
+    await expect.poll(() => title.evaluate(() => window.innerWidth)).toBeGreaterThan(700);
+    await expect(title).toHaveAttribute("data-frame-identity", "mobile");
+    await pane.getByLabel("Exit full screen").click();
+    await expect(title).toHaveAttribute("data-frame-identity", "mobile");
     await pane.getByLabel("Desktop viewport").click();
     await expect.poll(() => title.evaluate((element) => element.ownerDocument.documentElement.clientWidth))
       .toBeGreaterThan(900);
@@ -68,11 +104,13 @@ test("isolates HTML, loads assets, reloads edits, and keeps large source bounded
     await expect(title).toHaveText("Page two");
     await pane.getByLabel("Previous page").click();
     await expect(title).toHaveText("Report");
+    await title.evaluate(t => { t.dataset.frameIdentity = "before-css"; });
     await title.evaluate(() => window.scrollTo(0, 840));
     await expect.poll(() => title.evaluate(() => window.scrollY)).toBe(840);
     await writeFile(path.join(repo.path, "theme.css"), "h1{color:rgb(33, 44, 55)}");
     await expect(title).toHaveCSS("color", "rgb(33, 44, 55)", { timeout: 12000 });
     await expect.poll(() => title.evaluate(() => window.scrollY)).toBe(840);
+    await expect(title).toHaveAttribute("data-frame-identity", "before-css");
     await pane.getByLabel("Reload preview").click();
     await expect(title).toHaveText("Report");
     await expect.poll(() => title.evaluate(() => window.scrollY)).toBe(840);

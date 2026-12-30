@@ -214,6 +214,8 @@ export const FileExplorerRequestSchema = z.object({
   mode: z.enum(["list", "file", "preview"]),
   scripts: z.boolean().optional(),
   cursor: z.string().optional(),
+  watchId: z.string().optional(),
+  stopWatch: z.string().optional(),
   sourceOnly: z.boolean().optional(),
   port: z.number().int().optional(),
   revision: z.string().optional(),
@@ -448,6 +450,8 @@ export const FileExplorerResponseSchema = z.object({
     path: z.string(),
     mode: z.enum(["list", "file", "preview"]),
     preview: z.object({
+      watchId: z.string().optional(),
+      changed: z.boolean().optional(),
       next: z.string().optional(),
       html: z.string(),
       revision: z.string(),

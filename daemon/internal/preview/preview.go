@@ -30,6 +30,8 @@ type Request struct {
 	Scripts              bool
 }
 type Result struct {
+	files          map[string]os.FileInfo
+	root           string
 	HTML, Revision string
 	Warnings       []string
 }
@@ -41,6 +43,7 @@ var slots = make(chan struct{}, 3)
 var tooLarge = errors.New("page too large to preview (8 MiB limit)")
 
 type builder struct {
+	pixels                          int64
 	stamps                          map[string]os.FileInfo
 	ctx                             context.Context
 	root                            *os.Root
@@ -128,7 +131,7 @@ func (m *Monitor) Render(parent context.Context, req Request) (Result, error) {
 		return Result{}, tooLarge
 	}
 	sum := fmt.Sprintf("%x", sha256.Sum256(out.Bytes()))
-	result := Result{Revision: sum, Warnings: b.warnings}
+	result := Result{Revision: sum, Warnings: b.warnings, files: b.stamps, root: req.Root}
 	if m != nil && b.root != nil && len(b.warnings) == 0 {
 		m.remember(req, sum, b.stamps)
 	}

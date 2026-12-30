@@ -31,7 +31,7 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("lucide-react-native", () => {
   const createIcon = (name: string) => (props: Record<string, unknown>) =>
     React.createElement("span", { ...props, "data-icon": name });
-  return { X: createIcon("X") };
+  return { X: createIcon("X"), RotateCw: createIcon("RotateCw") };
 });
 
 vi.mock("react-native-svg", () => ({

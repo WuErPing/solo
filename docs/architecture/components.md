@@ -41,11 +41,15 @@
 - `schedule-create-modal.tsx` / `schedule-edit-modal.tsx` — Schedule creation/editing modals
 - `schedule-assistant/` — Schedule Assistant chat panel (message list, proposal card, composer) with `use-schedule-assist` / `use-assistant-thread` / `use-proposal-confirm` hooks
 - `components/preview/` — HTML preview, local development server viewer, script controls and console. Mobile uses a WebView shell and Web uses a sandboxed iframe. Both consume a restricted snapshot assembled by `daemon/internal/preview` via the file explorer RPC. Responses use session-bound, single-use continuation tokens for large snapshots.
+  - The reader keeps the same browsing context across full screen, rotation, viewport changes and compatible CSS edits. A document change or failed style update recreates the renderer. After two failed automatic restarts the user can retry manually.
+  - `use-page-preview.ts` watches file dependencies while the reader is visible and live. The host watches parent directories to catch atomic saves and signals one invalidation per subscription. Older hosts and unwatchable snapshots fall back to checks every 10 seconds. Development ports refresh every 5 seconds.
+  - Offline reading uses an in-memory cache of up to 8 snapshots within 24 MiB. Only script-disabled previews can reopen from the cache. The device retains numeric reading positions for 40 recent files across launches. Development server positions stay in memory.
+  - The Agent panel adds selected text, console errors or a reviewed screenshot to a composer draft. Sending the message remains a separate user action.
 - `file-source-list.tsx` — virtualized source ranges for long lines, large files and dense syntax highlighting.
 - `markdown-list.tsx` — virtualized Markdown cells. Chunking preserves fences and multiline display equations, and counts figures as well as characters.
 - `preview-render.tsx` / `preview-render-host.tsx` — each native Markdown preview starts one offline renderer on the first cache miss. Metro bundles `preview-worker.ts` using `app/scripts/preview-worker.cjs`. MathJax returns theme-independent SVG paths. The browser image decoder rasterizes complex SVGs without inserting them into the DOM. Web previews use KaTeX and browser image URLs.
 - `preview-render-queue.ts` — deduplicates pending work and removes unmounted subscribers. A worker loss fails the active job and allows one restart for waiting jobs. The shared result cache retains at most 300 entries and 4 Mi characters of keys and payloads.
-- `svg-preview.tsx` / `svg-preview.web.tsx` — SVG file preview (WebView for mobile, native for web)
+- `preview/document-reader.tsx` — Markdown and standalone SVG share zoom, rotation, full screen and position history. Markdown keeps its virtualized list. SVG is a non-scriptable image in the sandboxed reader.
 - `mermaid-preview.tsx` / `mermaid-preview.web.tsx` — Mermaid diagram rendering
 - `plantuml-preview.tsx` / `plantuml-render.ts` / `plantuml-svg.ts` — PlantUML fence rendering via the daemon, SVG normalization, RPC dedupe + per-host LRU cache
 - `diagram-lightbox.tsx` — fullscreen pinch, pan and double-tap viewer for SVG, Mermaid, PlantUML and native formulas. Drawing surfaces are limited to 3 million physical pixels and 3072 pixels per side before zoom.

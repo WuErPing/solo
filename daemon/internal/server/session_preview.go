@@ -18,6 +18,7 @@ const previewChunk = 768 << 10
 
 type previewTransfers struct {
 	monitor preview.Monitor
+	watches map[string]*previewWatch
 	mu      sync.Mutex
 	rest    map[string]*protocol.PagePreview
 }
@@ -64,6 +65,11 @@ func (q *previewTransfers) take(token string) *protocol.PagePreview {
 }
 
 func (s *Session) handlePagePreview(m *protocol.FileExplorerRequest, payload *protocol.FileExplorerResponsePayload) {
+	if m.StopWatch != "" {
+		s.previews.stop(m.StopWatch)
+		payload.Preview = &protocol.PagePreview{}
+		return
+	}
 	target := ""
 	if m.Path != nil {
 		target = *m.Path
@@ -77,7 +83,13 @@ func (s *Session) handlePagePreview(m *protocol.FileExplorerRequest, payload *pr
 		}
 		return
 	}
-	result, err := s.previews.monitor.Render(context.Background(), preview.Request{
+	render := s.previews.monitor.Render
+	// A new subscription needs its own exact dependency list, even when
+	// another reader has just checked the same revision.
+	if m.WatchID != "" {
+		render = preview.Render
+	}
+	result, err := render(context.Background(), preview.Request{
 		Root: m.Cwd, Path: target, Port: m.Port, Scripts: m.Scripts, Revision: m.Revision, SourceOnly: m.SourceOnly,
 	})
 	if err != nil {
@@ -86,5 +98,63 @@ func (s *Session) handlePagePreview(m *protocol.FileExplorerRequest, payload *pr
 		return
 	}
 	payload.Preview = &protocol.PagePreview{HTML: result.HTML, Revision: result.Revision, Warnings: result.Warnings}
+	if m.WatchID != "" && len(m.WatchID) <= 96 && m.Port == 0 && !m.SourceOnly && s.watchPreview(m.WatchID, result) {
+		payload.Preview.WatchID = m.WatchID
+	}
 	s.previews.split(payload.Preview)
+}
+
+type previewWatch struct{ cancel context.CancelFunc }
+
+func (q *previewTransfers) stop(id string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if w := q.watches[id]; w != nil {
+		w.cancel()
+		delete(q.watches, id)
+	}
+}
+
+func (s *Session) watchPreview(id string, result preview.Result) bool {
+	q := &s.previews
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.watches) >= 8 || q.watches[id] != nil {
+		return false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	changes := result.Watch(ctx)
+	if changes == nil {
+		cancel()
+		return false
+	}
+	if q.watches == nil {
+		q.watches = make(map[string]*previewWatch)
+	}
+	watch := &previewWatch{cancel}
+	q.watches[id] = watch
+	go func() {
+		defer cancel()
+		defer func() {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.watches[id] == watch {
+				delete(q.watches, id)
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.done:
+			return
+		case <-changes:
+			if ctx.Err() != nil {
+				return
+			}
+			s.sendMessage(protocol.NewSessionMessage(&protocol.FileExplorerResponse{Type: "file_explorer_response", Payload: protocol.FileExplorerResponsePayload{
+				Mode: "preview", RequestID: "preview-change:" + id, Preview: &protocol.PagePreview{Changed: true},
+			}}))
+		}
+	}()
+	return true
 }

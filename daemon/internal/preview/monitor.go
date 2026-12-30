@@ -28,6 +28,10 @@ func (m *Monitor) unchanged(req Request, root *os.Root) bool {
 	if last != req || time.Now().After(expires) {
 		return false
 	}
+	return sameFiles(root, files)
+}
+
+func sameFiles(root *os.Root, files map[string]os.FileInfo) bool {
 	for rel, old := range files {
 		info, err := regularFile(root, rel)
 		if err != nil || !os.SameFile(info, old) || info.Size() != old.Size() || !info.ModTime().Equal(old.ModTime()) {
