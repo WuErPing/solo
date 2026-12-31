@@ -34,7 +34,7 @@ export function preferredMode(program: string, agentName: string | undefined, ha
 function useEntrySession(program: string, initial: EntryMode, blocked: boolean) {
   const [state, setState] = useState<{ program: string; mode: EntryMode; editing: boolean }>();
   const [focus, setFocus] = useState(0);
-  const [more, expand] = useState(false);
+  const [panel, setPanel] = useState<"keys" | "tools" | null>(null);
   const [history, showHistory] = useState(false);
   const editor = useRef<TextInputInstance>(null);
   const transferToTerminal = useRef(false);
@@ -45,7 +45,7 @@ function useEntrySession(program: string, initial: EntryMode, blocked: boolean) 
     transferToTerminal.current = false;
     setState((prev) => prev && { ...prev, editing: false });
     showHistory(false);
-    expand(false);
+    setPanel(null);
   }, []);
   useLayoutEffect(() => {
     const listener = Keyboard.addListener?.("keyboardDidHide", () => {
@@ -62,7 +62,7 @@ function useEntrySession(program: string, initial: EntryMode, blocked: boolean) 
   function open(next = mode) {
     if (blocked) return;
     showHistory(false);
-    expand(false);
+    setPanel(null);
     // Android rejects WebView focus while the native editor still owns the IME.
     // Keep that editor mounted until the OS completes the keyboard transition.
     transferToTerminal.current = Platform.OS === "android" && editing && mode !== "terminal" &&
@@ -79,8 +79,8 @@ function useEntrySession(program: string, initial: EntryMode, blocked: boolean) 
     close();
     Keyboard.dismiss();
   }
-  useTmuxBack(history ? () => showHistory(false) : more ? () => expand(false) : editing ? hide : undefined);
-  return { mode, editing, focus, open, hide, editor, more, expand, history, showHistory };
+  useTmuxBack(history ? () => showHistory(false) : panel ? () => setPanel(null) : editing ? hide : undefined);
+  return { mode, editing, focus, open, hide, editor, panel, setPanel, history, showHistory };
 }
 
 export function useInputSeed(setText: (value: string) => void) {

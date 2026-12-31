@@ -246,6 +246,7 @@ vi.mock("@/stores/tmux-keybar-store", () => ({
   },
 }));
 
+import { router } from "expo-router";
 import { TmuxPaneScreen } from "./tmux-pane-screen";
 
 describe("TmuxPaneScreen", () => {
@@ -330,6 +331,15 @@ describe("TmuxPaneScreen", () => {
     fireEvent.scroll(scroll, { target: { scrollTop: 1400 } });
     expect(screen.queryByTestId("tmux-scroll-to-bottom")).toBeNull();
     expect(screen.getByText("fresh")).toBeDefined();
+  });
+
+  it("opens the reader without a command keyboard and provides direct selection and return", () => {
+    render(<TmuxPaneScreen reader />);
+    expect(screen.queryByTestId("tmux-key-Enter")).toBeNull();
+    fireEvent.click(screen.getByTestId("tmux-reader-select"));
+    expect(screen.getByText("Long press text to copy")).toBeDefined();
+    fireEvent.click(screen.getByTestId("tmux-reader-return"));
+    expect(router.replace).toHaveBeenCalledWith("/tmux-pane-xterm");
   });
 
   it("renders pane content text", () => {
@@ -539,24 +549,12 @@ describe("TmuxPaneScreen", () => {
     expect(mockLoadMoreHistory).toHaveBeenCalledTimes(1);
   });
 
-  it("renders auto refresh toggle in header", () => {
-    render(<TmuxPaneScreen />);
-    const headerRight = screen.getByTestId("header-right");
-    expect(headerRight).toBeDefined();
-    expect(screen.getByText("Auto")).toBeDefined();
-  });
-
-  it("calls setAutoRefresh when clicking the auto toggle", () => {
+  it("turns off automatic refresh from the header", () => {
     render(<TmuxPaneScreen />);
     const toggle = screen.getByText("Auto");
+    expect(screen.getByTestId("header-right").contains(toggle)).toBe(true);
     fireEvent.click(toggle);
     expect(mockSetAutoRefresh).toHaveBeenCalledWith(false);
-  });
-
-  it("shows manual refresh button when auto refresh is off", () => {
-    autoRefreshRef.current = false;
-    render(<TmuxPaneScreen />);
-    expect(screen.getByText("Refresh")).toBeDefined();
   });
 
   it("does not show manual refresh button when auto refresh is on", () => {

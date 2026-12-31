@@ -1,5 +1,6 @@
 import { promptIsSensitive } from "@/hooks/use-tmux-entry";
 import { router } from "expo-router";
+import { tmuxText as t } from "@/utils/tmux-text";
 import { AssistantButton, AssistantPanel } from "@/components/tmux-assistant";
 import { useTmuxAssistant } from "@/hooks/use-tmux-assistant";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,15 +37,15 @@ import {
   type TerminalThemeId,
 } from "@/styles/terminal-themes";
 
-export function TmuxPaneScreen() {
+export function TmuxPaneScreen({ reader = false }: { reader?: boolean }) {
   return (
     <ErrorBoundary fallbackLabel="Tmux pane encountered an error">
-      <TmuxPaneScreenInner />
+      <TmuxPaneScreenInner reader={reader} />
     </ErrorBoundary>
   );
 }
 
-function TmuxPaneScreenInner() {
+function TmuxPaneScreenInner({ reader }: { reader: boolean }) {
   const { theme } = useUnistyles();
   const { settings, updateSettings } = useAppSettings();
   const agent = useTmuxAgentStore((s) => s.selectedAgent);
@@ -101,7 +102,7 @@ function TmuxPaneScreenInner() {
     [agentName, inputText, hiddenSlash, prefixDraft],
   );
   const [selectMode, setSelectMode] = useState(false);
-  const [inputPanelHidden, setInputPanelHidden] = useState(false);
+  const [inputPanelHidden, setInputPanelHidden] = useState(reader);
   const preSelectAutoRefreshRef = useRef<boolean | null>(null);
   const inputRef = useRef<TextInputInstance>(null);
 
@@ -198,6 +199,16 @@ function TmuxPaneScreenInner() {
       {missingGrid && !capture.isLoading && <Pressable accessibilityRole="button" onPress={refetch}>
         <Text style={{ padding: 14, color: theme.colors.primary }}>Grid unavailable · tap to retry</Text>
       </Pressable>}
+      {inputPanelHidden && !sensitive && <View style={styles.readerBar}>
+        <Pressable accessibilityRole="button" testID="tmux-reader-return" style={styles.readerAction}
+          onPress={() => router.replace("/tmux-pane-xterm")}>
+          <Text style={styles.readerText}>{t("返回终端", "Back to terminal")}</Text>
+        </Pressable>
+        {selectMode ? <Text style={styles.readerNote}>{t("长按文字即可复制", "Long press text to copy")}</Text>
+          : <Pressable accessibilityRole="button" testID="tmux-reader-select" style={styles.readerAction} onPress={toggleSelectMode}>
+            <Text style={styles.readerText}>{t("选择文字", "Select text")}</Text>
+          </Pressable>}
+      </View>}
       {!missingGrid && sensitive && <Pressable accessibilityRole="button" onPress={() => router.replace("/tmux-pane-xterm")}>
         <Text style={{ padding: 14, color: theme.colors.primary }}>Open terminal for private input</Text>
       </Pressable>}
@@ -361,6 +372,10 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     backgroundColor: theme.colors.background,
   },
+  readerBar: { flexDirection: "row", borderTopWidth: 1, borderColor: theme.colors.border, alignItems: "center" },
+  readerAction: { flex: 1, minHeight: 48, justifyContent: "center", alignItems: "center" },
+  readerText: { color: theme.colors.primary, fontWeight: "600", fontSize: 14 },
+  readerNote: { flex: 1, color: theme.colors.foregroundMuted, textAlign: "center" },
   centerContent: {
     flex: 1,
     justifyContent: "center",

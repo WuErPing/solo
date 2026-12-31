@@ -598,11 +598,13 @@ Draft text has no additional application-level encryption. Avoid leaving secrets
 | Lookup fails or the host returns an error | **Send failed** keeps the draft available for correction or copying. |
 | Dispatch started but no receipt arrived | **Delivery unknown** blocks further sends. Inspect the remote pane, then select **I checked** to unlock input. This button sends nothing. Restored in-flight drafts also start in this state. |
 
-The **Interrupt (Ctrl+C)** shortcut is separate from **Clear**, which asks for confirmation before sending `/clear`. Creating a new session also disables automatic retries. If creation is unconfirmed, inspect the session list before trying again.
+The **Interrupt (Ctrl+C)** shortcut sends a key immediately. Slash commands from the live console open in a draft. The text reader’s direct **Clear** action asks for confirmation before sending `/clear`. Creating a new session also disables automatic retries. If creation is unconfirmed, inspect the session list before trying again.
 
 ### 13.3 Inline input guards
 
-`useTmuxEntry` chooses Terminal for shells and editors, Compose for coding agents, and AI on explicit request. Switching foreground programs, entering a sensitive prompt, changing screen modes or losing verification invalidates queued input and pending paste confirmations. Live sends require both `guardedTmuxInput` and `tmuxGrid`. The daemon checks the expected program, session, pane PID, synchronized input, copy mode and pane liveness in the tmux command queue.
+The live console separates **Keys** from **Tools**. Keys go straight to the host. Tools include refresh controls, input history and **Read & copy**, which opens the reader with the input panel hidden. Selecting a previous command fills the local editor. **Send continue** submits immediately and requires a matching foreground agent. Chinese controls use the same locale as the width selector.
+
+`useTmuxEntry` chooses Direct for shells and editors, Compose for coding agents, and AI on explicit request. Switching foreground programs, entering a sensitive prompt, changing screen modes or losing verification invalidates queued input and pending paste confirmations. Live sends require both `guardedTmuxInput` and `tmuxGrid`. The daemon checks the expected program, session, pane PID, synchronized input, copy mode and pane liveness in the tmux command queue.
 
 A clipboard paste goes to the local composer. Confirmed multi-line submissions use `tmux/send_input` mode `paste` with a temporary named buffer. The host uses `paste-buffer -p -r` so applications requesting bracketed paste receive delimiters. It deletes the buffer and excludes the text from command history. Plain keystrokes continue to use ordered raw input.
 
@@ -863,7 +865,8 @@ The same file also defines schemas for `tmux/kill_session`, `tmux/delete_command
 | File | Role |
 |---|---|
 | `app/src/app/tmux-dashboard.tsx` | Dashboard screen — entry point for agent discovery |
-| `app/src/screens/tmux-live-console.tsx` | Interactive xterm and folding controls |
+| `app/src/screens/tmux-live-console.tsx` | Interactive xterm, paging and input hints |
+| `app/src/components/tmux-console-controls.tsx` | Input modes, terminal keys and reading tools |
 | `app/src/hooks/use-tmux-entry.ts` | Entry modes and input guards |
 | `app/src/components/tmux-inline-editor.tsx` | Native draft, slash commands and history |
 | `app/src/terminal/runtime/tmux-grid-view.ts` | DOM cursor, tap and clipboard handling |

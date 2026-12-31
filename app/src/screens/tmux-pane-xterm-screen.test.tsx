@@ -79,6 +79,20 @@ vi.mock("lucide-react-native", () => {
     ArrowDownToLine: icon("ArrowDownToLine"),
     MoreHorizontal: icon("MoreHorizontal"),
     Play: icon("Play"),
+    BookOpen: icon("BookOpen"),
+    ChevronLeft: icon("ChevronLeft"),
+    ChevronsUp: icon("ChevronsUp"),
+    History: icon("History"),
+    Keyboard: icon("Keyboard"),
+    KeyboardOff: icon("KeyboardOff"),
+    Pause: icon("Pause"),
+    RefreshCw: icon("RefreshCw"),
+    Slash: icon("Slash"),
+    SlidersHorizontal: icon("SlidersHorizontal"),
+    Sparkles: icon("Sparkles"),
+    SquarePen: icon("SquarePen"),
+    SquareTerminal: icon("SquareTerminal"),
+    Wrench: icon("Wrench"),
   };
 });
 
@@ -126,6 +140,11 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
 }));
 
 const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false, codex: false }));
+// React Query preserves the cursor reference until metadata actually changes.
+const liveCursor = vi.hoisted(() => ({
+  visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: "claude",
+  alternate: false, codexPaging: false, inMode: false, blocked: false,
+}));
 vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   useTmuxCapturePane: (
     _serverId: string,
@@ -137,10 +156,8 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
     return {
       content: liveState.password ? "Password:\n" : contentRef.current,
       supportsGrid: liveState.active,
-      cursor: liveState.active && !liveState.unavailable ? {
-        visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: liveState.codex ? "codex" : "claude",
-        alternate: liveState.codex, codexPaging: liveState.codex, inMode: false, blocked: false,
-      } : undefined,
+      cursor: !liveState.active || liveState.unavailable ? undefined : liveState.codex
+        ? { ...liveCursor, program: "codex", alternate: true, codexPaging: true } : liveCursor,
       isLoading: false,
       isLoadingMore: false,
       error: null,
@@ -280,6 +297,46 @@ describe("TmuxPaneXtermScreen", () => {
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
   });
 
+  it("separates terminal keys from reading tools, with no input on panel changes", async () => {
+    liveState.active = true;
+    paneColsRef.current = 87;
+    guarded.enabled = true;
+    guarded.send.mockResolvedValue({ error: null });
+    render(<TmuxPaneXtermScreen />);
+    expect(screen.queryByTestId("tmux-xterm-key-Up")).toBeNull();
+    fireEvent.click(screen.getByTestId("tmux-console-keys"));
+    expect(screen.getAllByTestId("tmux-xterm-key-Up")).toHaveLength(1);
+    expect(screen.getByText(/sent directly to the terminal/i)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Terminal tools" }));
+    expect(screen.queryByTestId("tmux-xterm-key-Up")).toBeNull();
+    expect(screen.getByText("Input history")).toBeDefined();
+    expect(screen.getByText("Read & copy")).toBeDefined();
+    expect(screen.getByText("Load earlier output")).toBeDefined();
+    fireEvent.click(screen.getByText("Pause refresh"));
+    expect(mockSetAutoRefresh).toHaveBeenCalledWith(false);
+    expect(guarded.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("tmux-console-keys"));
+    fireEvent.click(screen.getByTestId("tmux-xterm-key-Up"));
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(1));
+    expect(guarded.send.mock.calls[0][0]).toMatchObject({ mode: "key", keys: "Up", sendEnter: false });
+  });
+
+  it("removes agent commands when the foreground returns to a shell", () => {
+    liveState.active = true;
+    paneColsRef.current = 87;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByTestId("tmux-console-tools"));
+    expect(screen.getByText("Send continue")).toBeDefined();
+    try {
+      liveCursor.program = "bash";
+      rerender(<TmuxPaneXtermScreen />);
+      expect(screen.queryByText("Send continue")).toBeNull();
+      expect(screen.queryByTestId("tmux-xterm-slash-menu")).toBeNull();
+    } finally {
+      liveCursor.program = "claude";
+    }
+  });
+
   it("pages shared Codex only during live reading and hides redundant history controls", async () => {
     guarded.enabled = true;
     guarded.send.mockResolvedValue({ error: null });
@@ -291,7 +348,7 @@ describe("TmuxPaneXtermScreen", () => {
     rerender(<TmuxPaneXtermScreen />);
     fireEvent.click(screen.getByRole("button", { name: "Terminal tools" }));
     expect(screen.queryByText("Older output")).toBeNull();
-    expect(screen.queryByText("Latest")).toBeNull();
+    expect(screen.getAllByText("Latest")).toHaveLength(1);
     expect(screen.getByText(/shared Codex/i)).toBeDefined();
     guarded.pull?.("earlier");
     guarded.pull?.("earlier");

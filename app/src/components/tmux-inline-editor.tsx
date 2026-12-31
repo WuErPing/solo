@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { tmuxText as t } from "@/utils/tmux-text";
 import { filterSlashCommands } from "@/constants/agent-commands";
 import { useAggregatedTmuxAgents } from "@/hooks/use-tmux-agents";
 import type { TmuxEntry } from "@/hooks/use-tmux-entry";
@@ -20,7 +21,7 @@ export function ConsoleHistory({ entry }: { entry: TmuxEntry }) {
   const { commandHistory, inputHistory, isLoading, error } = useAggregatedTmuxAgents({ serverId: entry.agent.serverId });
   const items = Array.from(new Set([...inputHistory.map((e) => e.text), ...commandHistory.map((e) => e.launchCmd)]));
   return <ScrollView keyboardShouldPersistTaps="handled" style={styles.menu}>
-    {!items.length && <Text style={styles.item}>{isLoading ? "Loading…" : error || "No saved commands"}</Text>}
+    {!items.length && <Text style={styles.item}>{isLoading ? t("加载中…", "Loading…") : error || t("暂无输入记录", "No saved commands")}</Text>}
     {items.map((text) => <Pressable key={text} onPress={() => {
       entry.input.setInputText(text);
       entry.open("compose");
@@ -57,6 +58,8 @@ export function InlineEditor({ entry, anchor, width, height }: {
   const [measured, setMeasured] = useState(40);
   const { mode, input, ai, editor } = entry;
   const plan = mode === "ai";
+  const automatic = ai.prefs.mode === "auto";
+  const submitName = automatic ? t("交给 AI 自动执行", "Run with AI") : t("交给 AI 分析", "Analyze with AI");
   const box = Math.max(48, Math.min(150, measured + 6, height * 0.55));
   function send() {
     if (plan) {
@@ -65,13 +68,14 @@ export function InlineEditor({ entry, anchor, width, height }: {
     } else input.submit();
   }
   return <View testID="tmux-inline-editor" style={[styles.editor, editorPosition(anchor, width, height, box), { height: box }]}>
-    <TextInput ref={editor} testID="tmux-xterm-input" accessibilityLabel={plan ? "AI instruction" : "Command"}
+    <TextInput ref={editor} testID="tmux-xterm-input" accessibilityLabel={plan ? t("AI 指令", "AI instruction") : t("编辑消息", "Command")}
       autoFocus multiline submitBehavior="newline" autoCorrect={false} autoCapitalize="none"
-      placeholder={plan ? "Describe a goal…" : "Write a message…"} placeholderTextColor={theme.colors.foregroundMuted}
+      placeholder={plan ? t("描述你的目标…", "Describe a goal…") : t("输入消息…", "Write a message…")} placeholderTextColor={theme.colors.foregroundMuted}
       value={input.inputText} onChangeText={input.setInputText}
       onContentSizeChange={(event) => setMeasured(Math.ceil(event.nativeEvent.contentSize.height))}
       style={styles.field} />
-    <ConsoleKey name={plan ? "Analyze with AI" : "Send command"} label={plan ? "✦ AI" : "➤"}
+    <ConsoleKey name={plan ? submitName : t("发送并回车", "Send command")}
+      label={plan ? (automatic ? t("执行", "Run") : t("分析", "Ask AI")) : t("发送", "Send")}
       disabled={input.disabled || (plan && (ai.busy || ai.active || !ai.enabled))}
       active action={send} />
   </View>;

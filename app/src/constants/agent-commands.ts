@@ -4,6 +4,14 @@ export interface AgentCommand {
 }
 
 export const AGENT_COMMANDS: Record<string, AgentCommand[]> = {
+  codex: [
+    { label: "status", command: "/status" },
+    { label: "model", command: "/model" },
+    { label: "compact", command: "/compact" },
+    { label: "diff", command: "/diff" },
+    { label: "permissions", command: "/permissions" },
+    { label: "clear", command: "/clear" },
+  ],
   claude: [
     { label: "compact", command: "/compact" },
     { label: "clear", command: "/clear" },

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Tmux console
+
+- Separated direct keystrokes from draft editing, reading and refresh controls. Added Chinese labels and an explicit way back from the text reader.
+- Fullscreen Codex supports shared paging at the edges. The console only offers earlier tmux output when more history is available.
+
 ### 0.23.0 · Usage and scheduling
 
 - See the host's provider concurrency, waiting tasks, daily run limits and cooldowns alongside quota readings. Open the matching tasks on that host and clear the provider filter in place. Quota cards load independently of the scheduler.

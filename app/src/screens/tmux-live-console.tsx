@@ -1,14 +1,14 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, Text, View, type ViewInstance } from "react-native";
 import { ArrowDownToLine } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { router } from "expo-router";
+import { tmuxText as t } from "@/utils/tmux-text";
 import { TmuxConsoleHeader } from "@/components/tmux-console-header";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
-import { TmuxKeyBar } from "@/components/tmux-key-bar";
+import { ConsoleControls } from "@/components/tmux-console-controls";
 import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
 import { AssistantPanel } from "@/components/tmux-assistant";
-import { ConsoleHistory, ConsoleKey, InlineEditor, SlashChoices } from "@/components/tmux-inline-editor";
+import { InlineEditor, SlashChoices } from "@/components/tmux-inline-editor";
 import { useTmuxWidth } from "@/hooks/use-tmux-width";
 import { useTmuxEntry, type ConsoleProps, type TmuxEntry } from "@/hooks/use-tmux-entry";
 import type { GridAnchor } from "@/terminal/runtime/tmux-grid";
@@ -26,67 +26,6 @@ export const terminalDomProps = {
   automaticallyAdjustContentInsets: false,
   contentInsetAdjustmentBehavior: "never" as const,
 };
-
-function ConsoleBar({ entry }: { entry: TmuxEntry }) {
-  const { ai, editing, mode, input, sensitive, blocked } = entry;
-  const raw = mode === "terminal";
-  const key = (value: string) => void input.sendKeys(value);
-  function settings() {
-    entry.hide();
-    ai.setPanel("options");
-  }
-  function plan() {
-    if (ai.active) { ai.setPanel("none"); return; }
-    if (!input.inputText.trim()) { entry.open("ai"); return; }
-    void ai.start();
-    entry.hide();
-  }
-  return <View style={styles.bar}>
-    <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.row}>
-      <ConsoleKey label="Terminal" name="Type directly in terminal" disabled={blocked}
-        active={raw} action={() => entry.open("terminal")} />
-      {!sensitive && <ConsoleKey label={input.inputText ? "Compose •" : "Compose"} name="Compose"
-        active={mode === "compose"} disabled={blocked} action={() => entry.open("compose")} />}
-      {!ai.hidden && <ConsoleKey label="✦ AI" name="AI terminal assistant" active={mode === "ai"}
-        action={plan} hold={settings} disabled={ai.busy || !ai.enabled} />}
-      {!ai.hidden && editing && mode === "ai" && <ConsoleKey name="Choose analysis model"
-        label={(ai.model?.label.split(" · ").pop() ?? (ai.prefs.model ? "Model" : "Local")) + " ▾"} action={settings} />}
-      <ConsoleKey label="Esc" disabled={blocked} action={() => key("Escape")} />
-      <ConsoleKey label="↑" name="Up" disabled={blocked} action={() => key("Up")} />
-      <ConsoleKey label="↓" name="Down" disabled={blocked} action={() => key("Down")} />
-      <ConsoleKey label="Tab" disabled={blocked} action={() => key("Tab")} />
-    </ScrollView>
-    {editing && <ConsoleKey label="⌄" name="Hide keyboard" action={entry.hide} />}
-    <ConsoleKey label="•••" active={entry.more} name="Terminal tools"
-      action={() => { entry.showHistory(false); entry.expand(!entry.more); }} />
-  </View>;
-}
-
-function Tools({ entry }: { entry: TmuxEntry }) {
-  const { capture, input, sensitive } = entry;
-  function slash() {
-    entry.open("compose");
-    if (input.inputText) entry.setPrefix(input.inputText);
-    else input.setInputText("/");
-  }
-  return <>
-    {!sensitive && !entry.blocked && <TmuxKeyBar
-      onSendKey={(key) => void input.sendKeys(key)}
-      onSendCommand={(text) => void input.sendKeys(text, true)}
-      onRequestSlashMenu={slash} content={capture.content} testIDPrefix="tmux-xterm"
-      extraButtons={[
-        { key: "continue", label: "Continue", onPress: () => void input.sendKeys("continue", true) },
-        { key: "commands", label: "History", onPress: () => entry.showHistory(!entry.history) },
-      ]} />}
-    <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.tools}>
-      {(!capture.autoRefresh || capture.error) && <ConsoleKey label="Refresh" action={capture.refetch} />}
-      <ConsoleKey label={capture.autoRefresh ? "Pause refresh" : "Resume refresh"} action={() => capture.setAutoRefresh(!capture.autoRefresh)} />
-      {capture.hasMoreHistory && <ConsoleKey label="Older output" action={capture.loadMoreHistory} disabled={capture.isLoadingMore} />}
-      <ConsoleKey label="Reader" action={() => router.replace("/tmux-pane")} />
-    </ScrollView>
-  </>;
-}
 
 function useCodexPaging(entry: TmuxEntry) {
   const { capture, grid, input, ai } = entry;
@@ -163,12 +102,17 @@ function Surface({ entry, width, terminal, page }: {
   </View>;
 }
 
-function statusHint(entry: TmuxEntry) {
+function statusHint(entry: TmuxEntry, paging: boolean) {
   if (entry.capture.error) return entry.capture.error;
-  if (entry.grid.cursor.inMode) return "tmux copy mode · leave copy mode to type";
-  if (entry.grid.cursor.blocked) return "Pane closed or synchronized input enabled";
-  if (entry.sensitive) return "Private input · terminal only";
-  if (entry.editing && entry.mode === "terminal") return "Live · keys go directly to this pane";
+  if (entry.grid.cursor.inMode) return t("退出 tmux 复制模式后可输入", "tmux copy mode · leave copy mode to type");
+  if (entry.grid.cursor.blocked) return t("窗口已关闭或开启了同步输入", "Pane closed or synchronized input enabled");
+  if (entry.blocked && entry.input.draft.status !== "unknown") return t("正在确认主机连接…", "Verifying terminal connection…");
+  if (entry.sensitive) return t("私密输入 · 按键直接发送到主机", "Private input · terminal only");
+  if (!entry.capture.autoRefresh) return t("已暂停画面刷新，主机仍在运行", "Refresh paused · the host is still running");
+  if (entry.editing && entry.mode === "terminal") return t("直接输入 · 每次按键都发到主机", "Direct input · each key goes to the host");
+  if (entry.editing && entry.mode === "compose") return t("编辑完成后点「发送」，换行不会提交", "Tap Send to submit. Enter adds a line.");
+  if (entry.editing && entry.mode === "ai") return t("描述任务，交给 AI 助手处理", "Describe a task for the AI assistant");
+  if (paging) return t("滑到顶部或底部再滑一次，电脑上的 Codex 同步翻页", "Pull again at either edge to page shared Codex");
 }
 
 export function TmuxLiveConsole(props: ConsoleProps) {
@@ -178,39 +122,38 @@ export function TmuxLiveConsole(props: ConsoleProps) {
   const width = useTmuxWidth(agent, entry.grid.cols);
   const terminal = useRef<TerminalEmulatorHandle>(null);
   const page = useCodexPaging(entry);
-  const hint = statusHint(entry) ?? (page ? "Pull again at either edge to page shared Codex" : undefined);
+  const hint = statusHint(entry, !!page);
   return <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
     <TmuxConsoleHeader title={entry.agentName ?? props.cursor.program}
       subtitle={agent.sessionName + " / " + agent.windowName} width={width}>
-      <Pressable accessibilityRole="button" accessibilityLabel={page ? "Jump to latest shared Codex output" : "Jump to latest output"}
+      <Pressable accessibilityRole="button" accessibilityLabel={page
+        ? t("回到最新，电脑上的 Codex 同步跳转", "Jump to latest shared Codex output")
+        : t("回到最新输出", "Jump to latest output")}
         onPointerDown={Platform.OS === "web" ? (event) => event.preventDefault() : undefined}
         onPress={() => {
           terminal.current?.scrollToBottom();
           void page?.("C-End");
         }}
         style={({ pressed }) => [styles.jump, pressed && styles.pressed]}>
-        <ArrowDownToLine size={18} color={theme.colors.foregroundMuted} />
+        <ArrowDownToLine size={16} color={theme.colors.foreground} />
+        <Text style={styles.jumpText}>{t("最新", "Latest")}</Text>
       </Pressable>
     </TmuxConsoleHeader>
     <Surface entry={entry} width={width.terminal} terminal={terminal} page={page} />
     <TmuxSendFeedback draft={input.draft} dismiss={input.dismiss} />
     {hint && <Text style={styles.hint}>{hint}</Text>}
     {!entry.sensitive && <AssistantPanel ai={ai} />}
-    {!entry.blocked && !entry.sensitive && entry.history && <ConsoleHistory entry={entry} />}
-    {!entry.history && <SlashChoices entry={entry} />}
-    {entry.more && <Tools entry={entry} />}
-    <ConsoleBar entry={entry} />
+    {!entry.panel && !entry.history && <SlashChoices entry={entry} />}
+    <ConsoleControls entry={entry} />
   </KeyboardAvoidingView>;
 }
 
 const styles = StyleSheet.create((theme) => ({
-  jump: { width: 38, height: 44, alignItems: "center", justifyContent: "center" },
+  jump: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 1 },
+  jumpText: { fontSize: 11, color: theme.colors.foreground, fontWeight: "600" },
   pressed: { opacity: 0.68 },
   container: { flex: 1, backgroundColor: theme.colors.background },
   terminal: { flex: 1, minHeight: 0, backgroundColor: theme.colors.terminal.background },
-  hint: { fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 3 },
-  bar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6, paddingVertical: 4, borderTopWidth: 1,
-    borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 },
-  row: { flexDirection: "row", alignItems: "center", gap: 2 },
-  tools: { flexGrow: 0, maxHeight: 44 },
+  hint: { fontSize: 12, lineHeight: 16, textAlign: "center", color: theme.colors.foregroundMuted,
+    backgroundColor: theme.colors.surface0, paddingHorizontal: 6, paddingVertical: 4 },
 }));

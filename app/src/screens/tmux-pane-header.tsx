@@ -2,6 +2,7 @@ import React from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ChevronDown, ChevronUp, EllipsisVertical, RefreshCw, TextSelect } from "lucide-react-native";
+import { tmuxText as t } from "@/utils/tmux-text";
 import { BackHeader } from "@/components/headers/back-header";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuHint, DropdownMenuItem,
@@ -47,7 +48,7 @@ export function TmuxPaneHeader({
         <View style={styles.actions}>
           {selectMode ? (
             <Pressable accessibilityRole="button" onPress={toggleSelect} style={styles.control}>
-              <Text style={styles.actionLabel}>Done</Text>
+              <Text style={styles.actionLabel}>{t("完成", "Done")}</Text>
             </Pressable>
           ) : (
             <Pressable
@@ -58,7 +59,7 @@ export function TmuxPaneHeader({
               onPress={toggleAuto}
               style={({ pressed }) => [styles.control, pressed && styles.pressed]}
             >
-              <Text maxFontSizeMultiplier={1.3} style={styles.actionLabel}>Auto</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.actionLabel}>{t("自动刷新", "Auto")}</Text>
               <View style={[styles.track, autoRefresh && styles.trackOn]}>
                 <View style={styles.thumb} />
               </View>
@@ -78,21 +79,21 @@ export function TmuxPaneHeader({
               <DropdownMenuSeparator />
               {!autoRefresh && !selectMode && (
                 <DropdownMenuItem onSelect={refresh} testID="tmux-refresh-button" leading={<RefreshCw size={17} color={colors.foreground} />}>
-                  Refresh
+                  {t("刷新一次", "Refresh")}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem testID="tmux-select-button" onSelect={toggleSelect} leading={<TextSelect size={17} color={colors.foreground} />}>
-                {selectMode ? "Finish selecting text" : "Select text"}
+                {selectMode ? t("结束选择", "Finish selecting text") : t("选择文字", "Select text")}
               </DropdownMenuItem>
               <DropdownMenuItem testID={inputHidden ? "tmux-show-input-button" : "tmux-hide-input-button"}
                 onSelect={toggleInput} leading={<InputIcon size={17} color={colors.foreground} />}>
-                {inputHidden ? "Show input" : "Hide input"}
+                {inputHidden ? t("显示输入区", "Show input") : t("隐藏输入区", "Hide input")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Terminal theme</DropdownMenuLabel>
+              <DropdownMenuLabel>{t("终端主题", "Terminal theme")}</DropdownMenuLabel>
               {(["system", "dark", "light", "bash"] as const).map((id) => (
                 <DropdownMenuItem key={id} selected={terminalTheme === id} showSelectedCheck onSelect={() => setTheme(id)}>
-                  {id === "system" ? "System" : TERMINAL_THEME_PRESETS[id].label}
+                  {id === "system" ? t("跟随系统", "System") : TERMINAL_THEME_PRESETS[id].label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
