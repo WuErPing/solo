@@ -86,40 +86,40 @@ function ensureWebSplashShimmerKeyframes() {
 }
 
 function StartupLogo() {
-  const { theme } = useUnistyles();
-
-  if (isWeb) {
-    return <WebLogoShimmer color={theme.colors.foreground} />;
-  }
-
-  return <NativeStartupLogo />;
+  return isWeb ? <WebLogoShimmer /> : <NativeStartupLogo />;
 }
 
-function WebLogoShimmer({ color }: { color: string }) {
+function WebLogoShimmer() {
   useEffect(() => {
     ensureWebSplashShimmerKeyframes();
   }, []);
 
-  const shimmerStyle = useMemo(
-    () => ({
-      width: LOGO_SIZE,
-      height: LOGO_SIZE,
-      WebkitMaskImage: `url("/solo-logo-mask.png")`,
-      WebkitMaskSize: "contain",
-      WebkitMaskRepeat: "no-repeat",
-      WebkitMaskPosition: "center",
-      background: `linear-gradient(90deg, ${color} 0%, ${color}88 40%, ${color}FF 50%, ${color}88 60%, ${color} 100%)`,
-      backgroundSize: `${LOGO_SIZE + SHIMMER_PEAK_WIDTH * 2}px ${LOGO_SIZE}px`,
-      animationName: WEB_SPLASH_SHIMMER_ANIMATION_NAME,
-      animationDuration: `${SHIMMER_DURATION_MS}ms`,
-      animationTimingFunction: "linear",
-      animationIterationCount: "infinite",
-    }),
-    [color],
+  return (
+    <View>
+      <SoloLogo size={LOGO_SIZE} />
+      <View style={webShimmerStyle} />
+    </View>
   );
-
-  return <View style={shimmerStyle as never} />;
 }
+
+const webShimmerStyle = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  width: LOGO_SIZE,
+  height: LOGO_SIZE,
+  WebkitMaskImage: 'url("/solo-logo-mask.png")',
+  WebkitMaskSize: "contain",
+  WebkitMaskRepeat: "no-repeat",
+  WebkitMaskPosition: "center",
+  background: "linear-gradient(90deg, transparent 35%, #ffffff55 50%, transparent 65%)",
+  backgroundSize: `${LOGO_SIZE + SHIMMER_PEAK_WIDTH * 2}px ${LOGO_SIZE}px`,
+  animationName: WEB_SPLASH_SHIMMER_ANIMATION_NAME,
+  animationDuration: `${SHIMMER_DURATION_MS}ms`,
+  animationTimingFunction: "linear",
+  animationIterationCount: "infinite",
+  backgroundRepeat: "no-repeat",
+} as const;
 
 function NativeStartupLogo() {
   const opacity = useSharedValue(1);
@@ -141,13 +141,9 @@ function NativeStartupLogo() {
 
   const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
-  // The logo has an opaque white background. Tinting or masking the whole
-  // bitmap would turn it into a solid square, including the whitespace.
   return (
     <Animated.View style={pulse}>
-      <View style={styles.nativeLogo}>
-        <SoloLogo size={NATIVE_LOGO_SIZE} fadeDuration={0} />
-      </View>
+      <SoloLogo size={NATIVE_LOGO_SIZE} fadeDuration={0} />
     </Animated.View>
   );
 }
@@ -245,10 +241,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     gap: theme.spacing[3],
     flexWrap: "wrap",
-  },
-  nativeLogo: {
-    borderRadius: NATIVE_LOGO_SIZE / 2,
-    overflow: "hidden",
   },
 }));
 

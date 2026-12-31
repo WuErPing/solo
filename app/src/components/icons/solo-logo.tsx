@@ -1,15 +1,11 @@
 import { Image, type ImageStyle } from "react-native";
-import { useUnistyles } from "react-native-unistyles";
 
 interface SoloLogoProps {
   size?: number;
-  color?: string;
   fadeDuration?: number;
 }
 
-export function SoloLogo({ size = 64, color, fadeDuration }: SoloLogoProps) {
-  useUnistyles();
-
+export function SoloLogo({ size = 64, fadeDuration }: SoloLogoProps) {
   const style: ImageStyle = {
     width: size,
     height: size,
@@ -20,7 +16,6 @@ export function SoloLogo({ size = 64, color, fadeDuration }: SoloLogoProps) {
     <Image
       source={require("../../../assets/images/solo-logo.png")}
       style={style}
-      tintColor={color}
       fadeDuration={fadeDuration}
     />
   );

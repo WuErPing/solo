@@ -52,7 +52,7 @@ async function loadModuleForPlatform(
   vi.doMock("expo-asset", () => ({
     Asset: {
       fromModule: vi.fn(() => ({
-        uri: "http://localhost:8081/packages/app/assets/images/notification-icon.png",
+        uri: "http://localhost:8081/packages/app/assets/images/solo-logo.png",
       })),
     },
   }));

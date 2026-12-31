@@ -13,7 +13,8 @@ const motion = vi.hoisted(() => ({
   delay: vi.fn(),
 }));
 
-vi.mock("@/constants/platform", () => ({ isNative: true, isWeb: false }));
+const platform = vi.hoisted(() => ({ isNative: true, isWeb: false }));
+vi.mock("@/constants/platform", () => platform);
 vi.mock("@/components/icons/solo-logo", () => ({
   SoloLogo: ({
     color,
@@ -74,12 +75,23 @@ vi.mock("lucide-react-native", () => ({
 
 afterEach(() => {
   cleanup();
+  platform.isNative = true;
+  platform.isWeb = false;
   motion.reduced = false;
   vi.clearAllMocks();
 });
 
+it("shows the full-color seal under the web splash shimmer", () => {
+  platform.isNative = false;
+  platform.isWeb = true;
+  render(<StartupSplashScreen />);
+  const logo = screen.getByTestId("logo");
+  expect(logo.getAttribute("data-tint")).toBeNull();
+  expect(logo.getAttribute("data-size")).toBe("96");
+});
+
 describe("Native startup transition", () => {
-  it("keeps the original artwork at Android splash size without tinting the opaque square", () => {
+  it("keeps the full-color seal at Android splash size without tinting it", () => {
     render(<StartupSplashScreen />);
     const logo = screen.getByTestId("logo");
     expect(logo.getAttribute("data-tint")).toBeNull();
