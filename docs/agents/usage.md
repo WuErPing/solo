@@ -234,6 +234,8 @@ For Kimi tasks, sign in with `kimi login` on the execution host. Solo starts a f
 
 ### Usage tracking
 
+On the first visit, each host can show ready provider cards while slower providers are still loading. Wait for the refresh indicator to stop before checking for missing providers. Older hosts return the whole list at once. During a refresh, existing cards stay visible until the host returns a complete list.
+
 While visible, **Usage** refreshes every minute and after a reset, a task completion or a host reconnect. The dashboard and scheduler share provider readings for up to one minute. The dashboard shows the provider's measured usage, without subtracting scheduling estimates.
 
 To rearrange cards, hold the grip beside a provider name and drag it up or down. On a grid or a dashboard with several hosts, open **Edit** (排序) and select the host first. **Pin** keeps a provider above the others. Drag within the pinned or unpinned group to order it. **Hide** moves the card to the hidden list. The host keeps collecting usage for hidden providers.

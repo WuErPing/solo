@@ -526,6 +526,7 @@ export const UsageQuotaListRequestSchema = z.object({
   type: z.string(),
   requestId: z.string(),
   forceRefresh: z.boolean().optional(),
+  stream: z.boolean().optional(),
 });
 export type UsageQuotaListRequest = z.infer<typeof UsageQuotaListRequestSchema>;
 
@@ -539,6 +540,7 @@ export type UsageQuotaSnapshot = z.infer<typeof UsageQuotaSnapshotSchema>;
 
 export const UsageQuotaListResponsePayloadSchema = z.object({
   requestId: z.string(),
+  partial: z.boolean().optional(),
   snapshots: z.array(UsageQuotaSnapshotSchema),
   errors: z.record(z.string(), z.string()).optional(),
   cachedAt: z.string(),

@@ -2,28 +2,57 @@ import { test, expect, type Page } from "./fixtures";
 
 // Keep the real host connection and refresh lifecycle. Only replace quota
 // readings so this test needs no external subscriptions or credentials.
-async function usageFixture(page: Page) {
+async function usageFixture(page: Page, holdFinal?: Promise<void>) {
   await page.routeWebSocket(new RegExp(`:${process.env.E2E_DAEMON_PORT}\\b`), (ws) => {
     const server = ws.connectToServer();
-    server.onMessage((message) => {
-      if (typeof message === "string" && message.includes("usage/quota/list/response")) {
-        const envelope = JSON.parse(message);
-        if (envelope.message?.type === "usage/quota/list/response") {
-          Object.assign(envelope.message.payload, {
-            error: null,
-            errors: { qoder: "Sign in again" },
-            snapshots: ["codex", "deepseek", "kimi", "xiaomimimo"].map((provider) => ({
-              provider, plan: null, quotas: [], fetchedAt: new Date().toISOString(),
-            })),
-          });
-          ws.send(JSON.stringify(envelope));
-          return;
-        }
+    ws.onMessage(async (raw) => {
+      const request = typeof raw === "string" && raw.includes("usage/quota/list")
+        ? JSON.parse(raw).message : null;
+      if (request?.type !== "usage/quota/list") {
+        server.send(raw);
+        return;
       }
-      ws.send(message);
+      const reply = (providers: string[], partial: boolean) => {
+        const now = new Date().toISOString();
+        ws.send(JSON.stringify({
+          type: "session",
+          message: {
+            type: "usage/quota/list/response",
+            payload: {
+              requestId: request.requestId, error: null, cachedAt: now,
+              ...(partial ? { partial: true } : { errors: { qoder: "Sign in again" } }),
+              snapshots: providers.map((provider) => ({ provider, plan: null, quotas: [], fetchedAt: now })),
+            },
+          },
+        }));
+      };
+      if (holdFinal && request.stream) {
+        reply(["codex"], true);
+        await holdFinal;
+      }
+      reply(["codex", "deepseek", "kimi", "xiaomimimo"], false);
     });
   });
 }
+
+test("shows the first quota card while another provider is still loading", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await usageFixture(page, gate.promise);
+  await page.setViewportSize({ width: 360, height: 785 });
+  await page.goto("/usage");
+  const first = page.getByTestId("usage-card-codex");
+  const later = page.getByTestId("usage-card-kimi");
+  try {
+    await expect(first).toBeVisible({ timeout: 18_000 });
+    await expect(page.getByText("Loading usage...")).not.toBeVisible();
+    await expect(later).not.toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  await expect(later).toBeVisible();
+  await expect(first).toBeVisible();
+  await expect(page.getByTestId("usage-card-qoder")).toBeVisible();
+});
 
 test("arranges quota cards directly and shares preferences between host and dashboard", async ({ page }) => {
   test.setTimeout(75_000);

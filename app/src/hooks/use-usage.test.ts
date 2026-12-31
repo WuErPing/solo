@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
+import type { UsageQuotaListOptions } from "@server/client/daemon-client";
 import { useUsage } from "./use-usage";
 import { useAggregatedUsage } from "./use-aggregated-usage";
 
@@ -422,7 +423,7 @@ describe("useUsage", () => {
       expect(result.current.snapshots).toHaveLength(1);
     });
 
-    expect(mockClient.usageQuotaList).toHaveBeenNthCalledWith(1, undefined);
+    expect(mockClient.usageQuotaList).toHaveBeenNthCalledWith(1, { onPartial: expect.any(Function) });
 
     await act(async () => {
       result.current.refreshAll({ forceRefresh: true });
@@ -437,14 +438,79 @@ describe("useUsage", () => {
 });
 
 describe.each(["single", "all"])("Usage refresh for %s", (kind) => {
-  function mount() {
-    const queryClient = createQueryClient();
+  function mount(queryClient = createQueryClient()) {
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client: queryClient }, children);
     return kind === "single"
       ? renderHook(() => useUsage({ serverId: "server-1" }), { wrapper })
       : renderHook(() => useAggregatedUsage(), { wrapper });
   }
+
+  const early = {
+    requestId: "first", partial: true, cachedAt: "preview", error: null,
+    snapshots: [makeUsageQuotaSnapshot({ provider: "codex" })],
+  };
+  const complete = {
+    ...early, partial: false, cachedAt: "complete", errors: { kimi: "offline" },
+  };
+  function reading(hook: ReturnType<typeof mount>) {
+    const usage = hook.result.current;
+    return "groups" in usage ? usage.groups[0] : usage;
+  }
+
+  it("shows a ready provider during the first read and keeps the complete list during refresh", async () => {
+    const first = Promise.withResolvers<typeof complete>();
+    const next = Promise.withResolvers<typeof complete>();
+    mockClient.usageQuotaList.mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise);
+    const hook = mount();
+    const options: UsageQuotaListOptions = mockClient.usageQuotaList.mock.calls[0]![0];
+    act(() => options.onPartial!(early));
+    await waitFor(() => expect(reading(hook)?.cachedAt).toBe("preview"));
+    expect(hook.result.current.isInitialLoad).toBe(false);
+    expect(hook.result.current.isRevalidating).toBe(true);
+    await act(async () => first.resolve(complete));
+    await waitFor(() => expect(reading(hook)?.errors).toEqual({ kimi: "offline" }));
+    expect(hook.result.current.isRevalidating).toBe(false);
+    act(() => hook.result.current.refreshAll({ forceRefresh: true }));
+    expect(reading(hook)?.errors).toEqual({ kimi: "offline" });
+    expect(mockClient.usageQuotaList).toHaveBeenLastCalledWith({ forceRefresh: true });
+    await act(async () => next.resolve(complete));
+    hook.unmount();
+  });
+
+  it("ignores late previews and completes an interrupted list on return", async () => {
+    const cache = createQueryClient();
+    cache.setDefaultOptions({ queries: { refetchOnMount: false, retry: false } });
+    const first = Promise.withResolvers<typeof complete>();
+    mockClient.usageQuotaList.mockReturnValueOnce(first.promise).mockResolvedValue(complete);
+    const hook = mount(cache);
+    const options: UsageQuotaListOptions = mockClient.usageQuotaList.mock.calls[0]![0];
+    act(() => options.onPartial!(early));
+    await waitFor(() => expect(reading(hook)?.cachedAt).toBe("preview"));
+    hook.unmount();
+    options.onPartial!({ ...early, cachedAt: "cancelled" });
+    expect(cache.getQueryData(["usage", "server-1"])).toMatchObject({ cachedAt: "preview" });
+    const resumed = mount(cache);
+    await waitFor(() => expect(reading(resumed)?.cachedAt).toBe("complete"));
+    await act(async () => first.resolve({ ...complete, cachedAt: "late" }));
+    expect(reading(resumed)?.cachedAt).toBe("complete");
+    resumed.unmount();
+  });
+
+  it("rejects previews received after the transport changes", async () => {
+    const cache = createQueryClient();
+    const first = Promise.withResolvers<typeof complete>();
+    mockClient.usageQuotaList.mockReturnValueOnce(first.promise).mockResolvedValue(complete);
+    const hook = mount(cache);
+    const options: UsageQuotaListOptions = mockClient.usageQuotaList.mock.calls[0]![0];
+    runtime.generation++;
+    options.onPartial!(early);
+    expect(cache.getQueryData(["usage", "server-1"])).toBeUndefined();
+    await act(async () => first.resolve(complete));
+    await waitFor(() => expect(reading(hook)?.cachedAt).toBe("complete"));
+    expect(mockClient.usageQuotaList).toHaveBeenCalledTimes(2);
+    hook.unmount();
+  });
 
   it("refetches after a release, stops offscreen and reconnects without waiting for staleTime", async () => {
     mockClient.usageQuotaList.mockResolvedValue({ snapshots: [], cachedAt: "now" });

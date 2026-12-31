@@ -40,6 +40,7 @@ type UsageQuotaListRequest struct {
 	Type         string `json:"type"`
 	RequestID    string `json:"requestId"`
 	ForceRefresh bool   `json:"forceRefresh,omitempty"`
+	Stream       bool   `json:"stream,omitempty"` // accept previews before the complete list
 }
 
 func (m UsageQuotaListRequest) MsgType() string { return "usage/quota/list" }
@@ -57,6 +58,7 @@ func (m UsageQuotaListResponse) MsgType() string { return "usage/quota/list/resp
 // genzod
 type UsageQuotaListResponsePayload struct {
 	RequestID string               `json:"requestId"`
+	Partial   bool                 `json:"partial,omitempty"` // only the final response replaces the full list
 	Snapshots []UsageQuotaSnapshot `json:"snapshots"`
 	Errors    map[string]string    `json:"errors,omitempty"` // per-provider error, keyed by provider name
 	CachedAt  string               `json:"cachedAt"`         // RFC3339 timestamp of when the snapshots were fetched

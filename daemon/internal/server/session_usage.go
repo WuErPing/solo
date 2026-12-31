@@ -146,6 +146,17 @@ func (r *usageReading) crossedReset(now time.Time, ttl time.Duration) bool {
 }
 
 func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(string) bool, force bool) usageQuotaResult {
+	return u.fetchWithProgress(ctx, enabled, force, nil)
+}
+
+type usageLookup struct {
+	name  string
+	cfg   usageprovider.Config
+	entry *usageReading
+	err   error
+}
+
+func (u *usageQuotaService) fetchWithProgress(ctx context.Context, enabled func(string) bool, force bool, preview func(usageQuotaResult)) usageQuotaResult {
 	res := usageQuotaResult{cachedAt: time.Now()}
 	cfg, err := usageconfig.Load(u.configPath)
 	if err != nil {
@@ -161,15 +172,10 @@ func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(str
 	if force && enabled != nil {
 		after, force = res.cachedAt, false
 	}
-	type lookup struct {
-		name  string
-		cfg   usageprovider.Config
-		entry *usageReading
-		err   error
-	}
-	var lookups []*lookup
-	var wg sync.WaitGroup
-	for _, name := range cfg.EnabledProviders() {
+	names := cfg.EnabledProviders()
+	done := make(chan *usageLookup, len(names))
+	pending := 0
+	for _, name := range names {
 		if enabled != nil && !enabled(name) {
 			continue
 		}
@@ -177,15 +183,36 @@ func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(str
 		if !ok {
 			continue
 		}
-		l := &lookup{name: name, cfg: pcfg}
-		lookups = append(lookups, l)
-		wg.Go(func() {
+		pending++
+		go func() {
+			l := &usageLookup{name: name, cfg: pcfg}
 			l.entry, l.err = u.read(ctx, name, pcfg, force, after)
-		})
+			done <- l
+		}()
 	}
-	wg.Wait()
+	// Coalesce providers that finish together. Start a one-shot timer only
+	// when a card is ready, and never wait for it to send the final result.
+	var flush <-chan time.Time
+	lookups := make([]*usageLookup, 0, pending)
+	for pending > 0 {
+		select {
+		case l := <-done:
+			lookups = append(lookups, l)
+			pending--
+			if preview != nil && pending > 0 && l.err == nil && flush == nil {
+				flush = time.After(30 * time.Millisecond)
+			}
+		case <-flush:
+			flush = nil
+			partial := u.collectReadings(res.cachedAt, lookups)
+			if len(partial.snapshots) > 0 {
+				preview(partial)
+			}
+		}
+	}
 	// Auto may be waiting for a slower provider when a faster one resets.
 	// Recheck only the crossed windows once, within the original deadline.
+	var wg sync.WaitGroup
 	now := time.Now()
 	for _, l := range lookups {
 		if l.err == nil && l.entry.crossedReset(now, u.ttl) {
@@ -195,16 +222,22 @@ func (u *usageQuotaService) fetchProviders(ctx context.Context, enabled func(str
 		}
 	}
 	wg.Wait()
-	now = time.Now()
+	return u.collectReadings(res.cachedAt, lookups)
+}
+
+func (u *usageQuotaService) collectReadings(start time.Time, lookups []*usageLookup) usageQuotaResult {
+	res := usageQuotaResult{cachedAt: start}
+	now := time.Now()
 	for _, l := range lookups {
-		if l.err == nil && l.entry.crossedReset(now, u.ttl) {
-			l.err = errors.New("quota reset during refresh")
+		err := l.err
+		if err == nil && l.entry.crossedReset(now, u.ttl) {
+			err = errors.New("quota reset during refresh")
 		}
-		if l.err != nil {
+		if err != nil {
 			if res.errs == nil {
 				res.errs = make(map[string]string)
 			}
-			res.errs[l.name] = l.err.Error()
+			res.errs[l.name] = err.Error()
 			continue
 		}
 		if l.entry.started.Before(res.cachedAt) {
@@ -251,27 +284,34 @@ func toProtocolUsageSnapshot(snap *usageprovider.Snapshot) protocol.UsageQuotaSn
 // --- Session handler ---
 
 func (s *Session) handleUsageQuotaList(m *protocol.UsageQuotaListRequest) {
-	res := usageQuotas.list(context.Background(), m.ForceRefresh)
-	errMsg := ""
+	var res usageQuotaResult
+	if m.Stream {
+		res = usageQuotas.fetchWithProgress(context.Background(), nil, m.ForceRefresh, func(partial usageQuotaResult) {
+			s.sendUsageQuotaListResponse(m.RequestID, partial, true)
+		})
+	} else {
+		res = usageQuotas.list(context.Background(), m.ForceRefresh)
+	}
 	if res.topErr != nil {
 		s.logger.Error("usage quota list failed", "error", res.topErr)
-		errMsg = res.topErr.Error()
 	}
-	s.sendUsageQuotaListResponse(m.RequestID, res, errMsg)
+	s.sendUsageQuotaListResponse(m.RequestID, res, false)
 }
 
-func (s *Session) sendUsageQuotaListResponse(requestID string, res usageQuotaResult, errMsg string) {
+func (s *Session) sendUsageQuotaListResponse(requestID string, res usageQuotaResult, partial bool) {
 	snapshots := res.snapshots
 	if snapshots == nil {
 		snapshots = []protocol.UsageQuotaSnapshot{}
 	}
 	payload := protocol.UsageQuotaListResponsePayload{
 		RequestID: requestID,
+		Partial:   partial,
 		Snapshots: snapshots,
 		Errors:    res.errs,
 		CachedAt:  res.cachedAt.Format(time.RFC3339),
 	}
-	if errMsg != "" {
+	if res.topErr != nil {
+		errMsg := res.topErr.Error()
 		payload.Error = &errMsg
 	}
 	s.sendMessage(protocol.NewSessionMessage(&protocol.UsageQuotaListResponse{Type: "usage/quota/list/response", Payload: payload}))

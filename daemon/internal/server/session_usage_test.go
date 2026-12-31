@@ -226,6 +226,57 @@ func TestHandleUsageQuotaList(t *testing.T) {
 	fmt.Println("snapshot:", snap.Provider, "quotas:", len(snap.Quotas))
 }
 
+func TestUsageQuotaListStreamsOnlyWhenRequested(t *testing.T) {
+	release := make(chan struct{})
+	registerStubUsageProvider("quick", nil, nil)
+	usageprovider.Register("waiting", func(usageprovider.Config) (usageprovider.Provider, error) {
+		return quotaProbe(func(ctx context.Context) (*usageprovider.Snapshot, error) {
+			select {
+			case <-release:
+				return nil, errors.New("quota unavailable")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}), nil
+	})
+	old := usageQuotas
+	usageQuotas = newUsageQuotaService(writeUsageConfig(t,
+		`{"providers":{"quick":{"enabled":true},"waiting":{"enabled":true}}}`), time.Minute)
+	defer func() { usageQuotas = old }()
+	_, ts := newTestWSServer(t)
+	conn := dialAndHello(t, ts.URL, "usage-progress")
+	defer conn.Close()
+	readInitialMessages(t, conn)
+
+	send := func(id string, stream bool) {
+		t.Helper()
+		if err := conn.WriteJSON(protocol.WSInboundMessage{Type: "session", Message: mustMarshal(map[string]any{
+			"type": "usage/quota/list", "requestId": id, "stream": stream,
+		})}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() protocol.UsageQuotaListResponsePayload {
+		t.Helper()
+		return decodeSessionPayload[protocol.UsageQuotaListResponsePayload](t, readUntilType(t, conn, "usage/quota/list/response"))
+	}
+	send("legacy", false)
+	send("dashboard", true)
+	first := read()
+	close(release)
+	if !first.Partial || first.RequestID != "dashboard" || len(first.Snapshots) != 1 || first.Snapshots[0].Provider != "quick" {
+		t.Fatalf("expected a usable card while the other provider was blocked, got %+v", first)
+	}
+	want := map[string]bool{"legacy": true, "dashboard": true}
+	for range 2 {
+		final := read()
+		if !want[final.RequestID] || final.Partial || len(final.Snapshots) != 1 || final.Errors["waiting"] != "quota unavailable" {
+			t.Fatalf("expected one complete response per reader, got %+v", final)
+		}
+		delete(want, final.RequestID)
+	}
+}
+
 func TestSharedQuotaCacheIsolatedByProvider(t *testing.T) {
 	var a, b int32
 	registerStubUsageProvider("metered-a", nil, &a)

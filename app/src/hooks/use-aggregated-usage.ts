@@ -4,7 +4,7 @@ import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { availabilityLabel, hostAvailability, type HostAvailability } from "@/runtime/host-recovery";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { fetchUsage, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
+import { fetchUsage, usageNeedsCompletion, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
 
 export interface AggregatedUsageGroup {
   serverId: string;
@@ -109,7 +109,8 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
       staleTime: 0,
       refetchOnWindowFocus: false,
       refetchInterval: usageRefreshInterval,
-      queryFn: ({ signal }) => fetchUsage(host.serverId, forceRefreshRef.current, signal),
+      refetchOnMount: usageNeedsCompletion,
+      queryFn: ({ signal, client }) => fetchUsage(host.serverId, forceRefreshRef.current, signal, client),
     })),
   });
 
@@ -151,7 +152,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
 
     const hasAnyData = groups.some((group) => group.snapshots.length > 0 || Object.keys(group.errors).length > 0);
     const isInitialLoad = isLoading && !hasAnyData;
-    const isRevalidating = isFetching && !isLoading;
+    const isRevalidating = isFetching && !isInitialLoad;
 
     return {
       groups,

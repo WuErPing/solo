@@ -599,6 +599,7 @@ export interface ScheduleAssistOptions {
 export interface UsageQuotaListOptions {
   forceRefresh?: boolean;
   requestId?: string;
+  onPartial?: (payload: UsageQuotaListPayload) => void;
 }
 type ListAvailableEditorsPayload = ListAvailableEditorsResponseMessage["payload"];
 type OpenInEditorPayload = OpenInEditorResponseMessage["payload"];

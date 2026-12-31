@@ -43,6 +43,27 @@ const mockSnapshot = {
 };
 
 describe("UsageRpc — usage quota", () => {
+  it("delivers only matching previews and waits for the final response", async () => {
+    const { client, transport, cleanup } = createConnectedClient();
+    const onPartial = vi.fn();
+    const result = client.usageQuotaList({ requestId: "progress", onPartial });
+    expect(findSentMessage(transport, "usage/quota/list")?.parsed.message).toMatchObject({ stream: true });
+    const payload = {
+      requestId: "progress", snapshots: [mockSnapshot], cachedAt: mockSnapshot.fetchedAt, error: null,
+    };
+    for (const requestId of ["another", "progress"]) {
+      simulateServerResponse(transport, {
+        type: "usage/quota/list/response", payload: { ...payload, requestId, partial: true },
+      });
+    }
+    expect(onPartial).toHaveBeenCalledExactlyOnceWith({ ...payload, partial: true });
+    simulateServerResponse(transport, {
+      type: "usage/quota/list/response", payload: { ...payload, errors: { codex: "offline" } },
+    });
+    expect((await result).errors).toEqual({ codex: "offline" });
+    await cleanup();
+  });
+
   it("usageQuotaList sends usage/quota/list and resolves with the payload", async () => {
     const { client, transport, cleanup } = createConnectedClient();
 
@@ -102,6 +123,7 @@ describe("UsageRpc — usage quota", () => {
       .at(-1);
     const defaultWire = (defaultSent!.parsed as { message?: Record<string, unknown> }).message;
     expect(defaultWire).not.toHaveProperty("forceRefresh");
+    expect(defaultWire).not.toHaveProperty("stream");
 
     simulateServerResponse(transport, {
       type: "usage/quota/list/response",

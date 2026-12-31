@@ -22,9 +22,15 @@ export class UsageRpc {
       requestId: opts?.requestId,
       message: {
         type: "usage/quota/list",
+        ...(opts?.onPartial ? { stream: true } : {}),
         ...(typeof opts?.forceRefresh === "boolean" ? { forceRefresh: opts.forceRefresh } : {}),
       },
       responseType: "usage/quota/list/response",
+      selectPayload: (payload) => {
+        if (!payload.partial) return payload;
+        opts?.onPartial?.(payload);
+        return null;
+      },
       // A cold/forced refresh may block on provider fetches (per-provider
       // timeout ~15s on the daemon), so allow more headroom than the 10s
       // default used by the schedule RPCs.
