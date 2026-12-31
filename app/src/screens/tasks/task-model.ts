@@ -17,11 +17,12 @@ function timestamp(at?: string) {
   return at ? Date.parse(at) || 0 : 0;
 }
 
-export function visibleTasks(rows: Task[], tab: Tab, serverId: string, search: string) {
+export function visibleTasks(rows: Task[], tab: Tab, serverId: string, search: string, provider = "") {
   const q = search.trim().toLowerCase();
   return rows
     .filter((t) => {
       if (serverId && serverId !== t.serverId) return false;
+      if (provider && t.provider !== provider) return false;
       if (q && ![t.title, t.cwd, t.provider, t.host].some((v) => v.toLowerCase().includes(q))) return false;
       if (tab === "active") return ongoing(t.status);
       if (tab === "scheduled") return t.status === "queued" || t.status === "paused";

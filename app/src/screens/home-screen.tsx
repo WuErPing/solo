@@ -1,4 +1,5 @@
 import { useExclusiveAction } from "@/hooks/use-exclusive-action";
+import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { memo, useState } from "react";
 import { router, type Href } from "expo-router";
 import {
@@ -45,6 +46,7 @@ import {
 } from "@/utils/host-routes";
 
 import { useTasks } from "./tasks/use-tasks";
+import { homeAttention } from "./home-attention";
 
 const hostActions = [
   { label: "Projects", icon: FolderOpen, route: buildHostOpenProjectRoute },
@@ -184,11 +186,49 @@ function ContinueWorkspace({ hosts }: { hosts: HostProfile[] }) {
   );
 }
 
+function Attention({ rows, connected }: Pick<ReturnType<typeof useTasks>, "rows" | "connected">) {
+  const { agents } = useAggregatedAgents();
+  const { theme } = useUnistyles();
+  const [limit, setLimit] = useState(2);
+  const items = homeAttention(agents, rows);
+  if (!items.length) return null;
+  return (
+    <View style={styles.attention} testID="home-attention">
+      <Text accessibilityRole="header" style={styles.attentionTitle}>Needs attention · {items.length}</Text>
+      {items.slice(0, limit).map((item) => {
+        const online = connected.some(h => h.serverId === item.serverId);
+        const subtitle = [item.host, !online && "Saved", item.reason].filter(Boolean).join(" · ");
+        return (
+          <Pressable
+            key={item.key}
+            accessibilityRole="button"
+            accessibilityLabel={item.title + " · " + subtitle}
+            onPress={() => openFromHome(item.href)}
+            style={({ pressed }) => [styles.attentionRow, pressed && styles.pressed]}
+          >
+            <View style={styles.details}>
+              <Text style={styles.name} numberOfLines={1}>{item.title}</Text>
+              <Text style={styles.muted} numberOfLines={2}>{subtitle}</Text>
+            </View>
+            <ChevronRight size={17} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        );
+      })}
+      {items.length > 2 && (
+        <Pressable accessibilityRole="button" style={styles.retry}
+          onPress={() => setLimit(limit < items.length ? limit + 8 : 2)}>
+          <Text style={styles.retryLabel}>{limit < items.length ? "Show more" : "Show less"}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
   const hosts = useHosts();
-  const { count } = useTasks(true);
+  const { count, rows, connected } = useTasks(true);
   return (
     <View style={styles.page} testID="home-screen">
       <ScreenHeader
@@ -221,6 +261,7 @@ export function HomeScreen() {
       >
         <View style={styles.content}>
           <ContinueWorkspace hosts={hosts} />
+          <Attention rows={rows} connected={connected} />
           <View style={styles.tools}>
             <Shortcut
               label="Inbox"
@@ -296,6 +337,15 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 12,
   },
   content: { width: "100%", maxWidth: 840, alignSelf: "center", padding: 16, gap: 14 },
+  attention: {
+    backgroundColor: theme.colors.surface1, borderRadius: 16, overflow: "hidden",
+    borderWidth: 1, borderColor: theme.colors.border,
+  },
+  attentionTitle: { paddingHorizontal: 14, paddingVertical: 10, fontWeight: "600", color: theme.colors.accentBright },
+  attentionRow: {
+    flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10,
+    borderTopWidth: 1, borderColor: theme.colors.border,
+  },
   heading: { fontSize: 18, fontWeight: "600", color: theme.colors.foreground, marginTop: 8 },
   tools: { flexDirection: "row", gap: 10 },
   tile: { backgroundColor: theme.colors.surface2, borderRadius: 14, minHeight: 80 },

@@ -1,14 +1,14 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { useConnectedHostsSnapshot } from "@/hooks/use-connected-hosts";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts, useHostRuntimeSnapshot, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { getIdeaLibrary } from "@/stores/local-ideas";
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { Idea, SchedulerSnapshot, TaskSummary } from "@server/server/schedule/ideas-schemas";
 import { countPending, type Task } from "./task-model";
 
-type Overview = { tasks: TaskSummary[]; scheduler?: SchedulerSnapshot | null };
+export type Overview = { tasks: TaskSummary[]; scheduler?: SchedulerSnapshot | null };
 
 async function overview(client: DaemonClient): Promise<Overview> {
   const caps = client.getLastServerInfoMessage()?.capabilities;
@@ -81,19 +81,53 @@ function legacyIdea(i: Idea): TaskSummary {
   };
 }
 
-export function useTasks(home = false) {
+function overviewQuery(serverId: string, client: DaemonClient | null) {
+  const generation = getHostRuntimeStore().getSnapshot(serverId)?.clientGeneration;
+  return {
+    queryKey: ["tasks", serverId, "overview", generation],
+    networkMode: "always" as const,
+    queryFn: async () => {
+      if (!client) throw new Error("Reconnect this host to continue.");
+      const data = await overview(client);
+      if (generation !== getHostRuntimeStore().getSnapshot(serverId)?.clientGeneration) {
+        throw new Error("Host connection changed.");
+      }
+      getIdeaLibrary(serverId)?.saveTasks(data.tasks);
+      return data;
+    },
+  };
+}
+
+// Mounted once per visible host after the first quota card. Never delay Usage
+// or invoke the legacy three-request fallback just to annotate a reading.
+export function useUsageSchedule(serverId: string, hasCards: boolean) {
+  const host = useHostRuntimeSnapshot(serverId);
+  const client = host?.client ?? null;
+  const caps = client?.getLastServerInfoMessage()?.capabilities;
+  const focused = useIsFocused();
+  const visible = useAppVisible();
+  const enabled = hasCards && focused && visible && isHostRuntimeConnected(host) && !!caps?.tasks && !!caps.taskControl;
+  const query = useQuery({
+    ...overviewQuery(serverId, client),
+    enabled, staleTime: 5000, refetchInterval: 30000, retry: false,
+  });
+  return enabled && !query.error ? query.data : undefined;
+}
+
+export function useTasks(home = false, filter = "") {
   const hosts = useHosts();
+  const selected = filter ? hosts.filter(h => h.serverId === filter) : hosts;
   const connected = useConnectedHostsSnapshot(hosts);
   const cache = useQueryClient();
   const focused = useIsFocused();
   const visible = useAppVisible();
   const enabled = visible && focused;
   const queries = useQueries({
-    queries: hosts.map(({ serverId }) => {
+    queries: selected.map(({ serverId }) => {
       const client = getHostRuntimeStore().getClient(serverId);
       const book = getIdeaLibrary(serverId);
       return {
-        queryKey: ["tasks", serverId, "overview"],
+        ...overviewQuery(serverId, client),
         initialData: (): Overview | undefined => book ? { tasks: book.tasks() ?? [] } : undefined,
         initialDataUpdatedAt: 0,
         enabled: enabled && !!client && connected.some((h) => h.serverId === serverId),
@@ -101,13 +135,6 @@ export function useTasks(home = false) {
         refetchOnMount: true,
         refetchInterval: home ? 30000 : 10000,
         retry: 1,
-        networkMode: "always" as const,
-        queryFn: async () => {
-          if (!client) throw new Error("Reconnect this host to continue.");
-          const data = await overview(client);
-          if (client === getHostRuntimeStore().getClient(serverId)) book?.saveTasks(data.tasks);
-          return data;
-        },
       };
     }),
   });
@@ -115,7 +142,7 @@ export function useTasks(home = false) {
   const schedulers: { serverId: string; label: string; snapshot: SchedulerSnapshot }[] = [];
   const issues: string[] = [];
   queries.forEach((q, index) => {
-    const host = hosts[index];
+    const host = selected[index];
     if (q.error) issues.push(host.label + " · " + q.error.message);
     if (q.data?.scheduler && !q.error && connected.some(h => h.serverId === host.serverId)) schedulers.push({serverId: host.serverId, label: host.label, snapshot: q.data.scheduler});
     for (const row of q.data?.tasks ?? []) rows.push({ ...row, host: host.label, serverId: host.serverId });
@@ -127,8 +154,8 @@ export function useTasks(home = false) {
     rows,
     count: countPending(rows),
     issues,
-    loading: queries.some((q) => q.isLoading),
+    loading: queries.some((q) => q.isLoading || (q.isFetching && q.dataUpdatedAt === 0)),
     refreshing: queries.some((q) => q.isFetching),
-    refresh: () => cache.invalidateQueries({ queryKey: ["tasks"] }, { cancelRefetch: false }),
+    refresh: () => cache.invalidateQueries({ queryKey: filter ? ["tasks", filter] : ["tasks"] }, { cancelRefetch: false }),
   };
 }

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.23.0 · Usage and scheduling
+
+- See the host's provider concurrency, waiting tasks, daily run limits and cooldowns alongside quota readings. Open the matching tasks on that host and clear the provider filter in place. Quota cards load independently of the scheduler.
+- Fixed a missing query context when opening the scheduling sheet from Ideas on narrow screens.
+
+### 0.22.0 · Task review
+
+- Review a finished run from Execution history. Idea verification is matched to that run and shows the recorded feedback. A device-local review mark can be undone and never changes the host verdict.
+
+### 0.21.0 · Home
+
+- Open pending approvals, failed sessions, new replies and task alerts from Home. A task link opens just that host, source and task with execution history expanded. Disconnected hosts show saved results.
+
 ## [0.20.0] - 2026-12-30
 
 > **Before upgrading a host**, pause new tasks, let active runs finish, stop the supervisor and daemon, and make an offline copy of the Solo home directory (default `~/.solo`). On first start, the daemon migrates JSON snapshots or a v1 database to `tasks.db` v2. Older services cannot read the new state. Keep the backup for rollback. See [task storage and recovery](docs/product/task-storage.md#升级前准备).

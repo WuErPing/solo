@@ -2,19 +2,20 @@
  * @vitest-environment jsdom
  */
 import React from "react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useTasks } from "./use-tasks";
-vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => true }));
-vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => true }));
+import { useTasks, useUsageSchedule } from "./use-tasks";
+import { refreshUsageSchedule } from "@/hooks/use-usage";
+vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => page.focused }));
+vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => page.visible }));
 
-const { mockStore } = vi.hoisted(() => {
+const { mockStore, page } = vi.hoisted(() => {
   const clients: Record<string, { scheduleList: ReturnType<typeof vi.fn> }> = {};
   const hostListListeners = new Set<() => void>();
   const serverListeners = new Map<string, Set<() => void>>();
   const state = {
-    hosts: [] as { serverId: string; label: string; connectionStatus: string }[],
+    hosts: [] as { serverId: string; label: string; connectionStatus: string; clientGeneration?: number }[],
   };
 
   const store = {
@@ -39,6 +40,7 @@ const { mockStore } = vi.hoisted(() => {
       if (!host) return null;
       return {
         connectionStatus: host.connectionStatus,
+        clientGeneration: host.clientGeneration,
       };
     }),
     getClient: vi.fn((serverId: string) => {
@@ -65,13 +67,22 @@ const { mockStore } = vi.hoisted(() => {
     },
   };
 
-  return { mockStore: store, mockClients: clients };
+  return { mockStore: store, page: {
+    focused: true, visible: true, supported: false, overview: vi.fn(async () => ({ tasks: [] })),
+  } };
 });
 
 vi.mock("@/runtime/host-runtime", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   return {
     getHostRuntimeStore: () => mockStore,
+    useHostRuntimeSnapshot: (serverId: string) => ({
+      ...mockStore.getSnapshot(serverId),
+      client: {
+        getLastServerInfoMessage: () => ({ capabilities: { tasks: true, taskControl: page.supported } }),
+        schedules: { ideas: page.overview },
+      },
+    }),
     useHosts: () => {
       return actual.useSyncExternalStore(
         (callback) => mockStore.subscribeHostList(callback),
@@ -84,6 +95,11 @@ vi.mock("@/runtime/host-runtime", async () => {
   };
 });
 
+const saveTasks = vi.hoisted(() => vi.fn());
+vi.mock("@/stores/local-ideas", () => ({
+  getIdeaLibrary: (id: string) => id === "alpha" ? { tasks: () => [], saveTasks } : null,
+}));
+
 function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
@@ -92,19 +108,94 @@ function createQueryClient(): QueryClient {
   });
 }
 
-function renderAggregatedHook() {
+function renderAggregatedHook(filter = "") {
   const queryClient = createQueryClient();
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
-  return renderHook(() => useTasks(), { wrapper });
+  return renderHook(() => useTasks(false, filter), { wrapper });
 }
 
 afterEach(() => {
+  page.focused = page.visible = true;
+  page.supported = false;
+  page.overview.mockClear();
   mockStore._setHosts([]);
   mockStore._setClients({});
 });
 
+it("only requests scheduling for visible cards on capable, connected hosts", async () => {
+  const host = { serverId: "mac", label: "Mac", connectionStatus: "online" };
+  mockStore._setHosts([host]);
+  const client = createQueryClient();
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    React.createElement(QueryClientProvider, { client }, children);
+  const { result, rerender, unmount } = renderHook((cards) => useUsageSchedule("mac", cards),
+    { wrapper, initialProps: true });
+  page.supported = true;
+  rerender(false);
+  page.focused = false;
+  rerender(true);
+  page.focused = true;
+  page.visible = false;
+  rerender(true);
+  page.visible = true;
+  mockStore._setHosts([{ ...host, connectionStatus: "offline" }]);
+  rerender(true);
+  expect(page.overview).not.toHaveBeenCalled();
+  mockStore._setHosts([host]);
+  rerender(true);
+  await waitFor(() => expect(result.current?.tasks).toEqual([]));
+  expect(page.overview).toHaveBeenCalledWith({ action: "overview" });
+  refreshUsageSchedule(client, "another-host");
+  expect(page.overview).toHaveBeenCalledOnce();
+  refreshUsageSchedule(client, "mac");
+  await waitFor(() => expect(page.overview).toHaveBeenCalledTimes(2));
+  rerender(false);
+  expect(result.current).toBeUndefined();
+  refreshUsageSchedule(client, "mac");
+  expect(page.overview).toHaveBeenCalledTimes(2);
+  unmount();
+  client.clear();
+});
+
 describe("useTasks", () => {
+  it("only queries the host opened from a task or quota card", async () => {
+    const unrelated = vi.fn(async () => ({ error: "Unrelated error" }));
+    const selected = vi.fn(async () => ({ schedules: [] }));
+    mockStore._setClients({ a: { scheduleList: unrelated }, b: { scheduleList: selected } });
+    mockStore._setHosts(["a", "b"].map(serverId => ({ serverId, label: serverId, connectionStatus: "online" })));
+    const { result } = renderAggregatedHook("b");
+    await waitFor(() => expect(selected).toHaveBeenCalledOnce());
+    expect(unrelated).not.toHaveBeenCalled();
+    expect(result.current.issues).toEqual([]);
+    expect(result.current.hosts).toHaveLength(2);
+  });
+
+  it("fetches immediately on a client switch and ignores the slower previous connection", async () => {
+    const host = { serverId: "alpha", label: "Main", connectionStatus: "online" };
+    const jobs = (id: string) => ({
+      schedules: [{ id, name: id, status: "active", target: { type: "agent", agentId: "a" } }],
+    });
+    const slow = Promise.withResolvers<ReturnType<typeof jobs>>();
+    const first = vi.fn(() => slow.promise);
+    const next = vi.fn(async () => jobs("current"));
+    mockStore._setClients({ alpha: { scheduleList: first } });
+    mockStore._setHosts([{ ...host, clientGeneration: 1 }]);
+    const { result } = renderAggregatedHook();
+    await waitFor(() => expect(first).toHaveBeenCalledOnce());
+    act(() => {
+      mockStore._setClients({ alpha: { scheduleList: next } });
+      mockStore._setHosts([{ ...host, clientGeneration: 2 }]);
+    });
+    await waitFor(() => expect(next).toHaveBeenCalledOnce());
+    await act(async () => slow.resolve(jobs("stale")));
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.rows.map(row => row.id)).toEqual(["current"]);
+    expect(saveTasks).toHaveBeenCalledOnce();
+    expect(saveTasks).toHaveBeenCalledWith([expect.objectContaining({ id: "current" })]);
+    expect(result.current.issues).toEqual([]);
+  });
+
   it("aggregates schedules from all connected hosts", async () => {
     mockStore._setHosts([
       { serverId: "host-1", label: "Host One", connectionStatus: "online" },

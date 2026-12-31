@@ -974,13 +974,13 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
 
 function RootProviders({ children }: { children: ReactNode }) {
   return (
-    <PortalProvider>
-      <SafeAreaProvider>
-        <KeyboardProvider>
-          <QueryProvider>{children}</QueryProvider>
-        </KeyboardProvider>
-      </SafeAreaProvider>
-    </PortalProvider>
+    <QueryProvider>
+      <PortalProvider>
+        <SafeAreaProvider>
+          <KeyboardProvider>{children}</KeyboardProvider>
+        </SafeAreaProvider>
+      </PortalProvider>
+    </QueryProvider>
   );
 }
 

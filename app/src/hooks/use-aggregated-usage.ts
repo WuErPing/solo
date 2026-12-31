@@ -4,7 +4,7 @@ import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { availabilityLabel, hostAvailability, type HostAvailability } from "@/runtime/host-recovery";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { fetchUsage, usageNeedsCompletion, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
+import { fetchUsage, refreshUsageSchedule, usageNeedsCompletion, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
 
 export interface AggregatedUsageGroup {
   serverId: string;
@@ -169,6 +169,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
         forceRefreshRef.current = true;
         for (const host of configuredHosts) {
           if (!host.isConnected) void getHostRuntimeStore().retryConnection(host.serverId);
+          else refreshUsageSchedule(queryClient, host.serverId);
         }
       }
       // Re-enabling a host may already have started a fetch. Only a user

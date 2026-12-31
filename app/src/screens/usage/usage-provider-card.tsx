@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react";
-import { View, Text } from "react-native";
+import { View, Text, Pressable } from "react-native";
+import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { AlertTriangle, Gauge, Pin, Server } from "lucide-react-native";
+import { AlertTriangle, ChevronRight, Gauge, Pin, Server } from "lucide-react-native";
 import type { UsageQuota, UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { formatTimeAgo } from "@/utils/time";
 import { QuotaProgress, usagePercentages } from "./quota-progress";
@@ -68,9 +69,11 @@ function QuotaRow({ quota, now }: { quota: UsageQuota; now: number }) {
 }
 
 export function UsageProviderCard({
-  provider, snapshot, message, now, hostLabel, handle, pinned,
+  provider, snapshot, message, now, hostLabel, handle, pinned, serverId, schedule,
 }: {
   provider: string;
+  serverId: string;
+  schedule?: { summary: string; detail: string };
   snapshot?: UsageQuotaSnapshot;
   message?: string;
   now: number;
@@ -121,11 +124,32 @@ export function UsageProviderCard({
           <Text style={styles.warningText}>{message}</Text>
         </View>
       )}
+      {schedule && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`View ${providerName(provider)} tasks${hostLabel ? " on " + hostLabel : ""}`}
+          testID={"usage-tasks-" + provider}
+          onPress={() => router.push({ pathname: "/tasks", params: { serverId, provider } })}
+          style={({ pressed }) => [styles.schedule, pressed && { opacity: 0.6 }]}
+        >
+          <View style={styles.scheduleText}>
+            <Text style={styles.scheduleTitle}>{schedule.summary}</Text>
+            {!!schedule.detail && <Text style={styles.footerText} numberOfLines={3}>{schedule.detail}</Text>}
+          </View>
+          <ChevronRight size={16} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  schedule: {
+    flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44,
+    borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 8,
+  },
+  scheduleText: { flex: 1, gap: 4, minWidth: 0 },
+  scheduleTitle: { color: theme.colors.foreground, fontWeight: "600", fontSize: theme.fontSize.sm },
   card: {
     // flexGrow only (no flex: 1): when the grid falls back to a column
     // layout (Unistyles web), flex-shrink would squash tall card content.

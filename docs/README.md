@@ -2,7 +2,7 @@
 
 > **Purpose**: Persistent context base for Solo development, CI/CD, and architecture decisions.
 > **Organizing principle**: PADD (Product & Architecture Driven Development) — all context as code, co-located with the repo.
-> **Last updated**: 2026-12-26
+> **Last updated**: 2026-12-31
 
 ---
 
@@ -25,6 +25,7 @@ docs/
 │
 ├── product/                               ← ── Product-side facts ──
 │   ├── roadmap-2026.md                    # North-star roadmap (vision, pillars, KPIs)
+│   ├── iterations-0.21-0.23.md            # Home, task review and Usage acceptance checks
 │   ├── features.md                        # Full feature tree + UI component catalogue
 │   ├── agent-send-presets-design.md       # Agent send button presets design
 │   ├── prd/                               # Per-feature PRD / specs
@@ -168,6 +169,7 @@ Roadmap, feature inventory, and per-feature PRD/specs.
 | Document | Type | Summary |
 |----------|------|---------|
 | [2026 Roadmap](product/roadmap-2026.md) | Roadmap | v3.0 Task-delivery edition: Product/Task domain model, Delivery Loop, three pillars, quarterly plan, KPIs, risks |
+| [App v0.21–v0.23](product/iterations-0.21-0.23.md) | Guide | Home, run review and provider scheduling with acceptance checks |
 | [Agent Center](product/agent-center.md) | Guide | Cross-host discovery, session access, status signals and scheduling |
 | [Ideas and Tasks](product/ideas.md) | Guide | Cross-host automation, execution windows, quotas, verification and recovery |
 | [Features](product/features.md) | Reference | Web and Android workflows, Inbox, Markdown, automation and UI components |

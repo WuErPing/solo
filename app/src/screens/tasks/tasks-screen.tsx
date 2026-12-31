@@ -118,11 +118,23 @@ function emptyMessage(
 }
 
 export function TasksScreen() {
-  const params = useLocalSearchParams<{ serverId?: string; taskId?: string }>();
+  const params = useLocalSearchParams<TaskParams>();
+  return <TaskList key={JSON.stringify([params.serverId, params.taskId, params.source, params.focusId, params.provider])} params={params} />;
+}
+
+type TaskParams = { serverId?: string; taskId?: string; source?: string; focusId?: string; provider?: string };
+
+function focusKey({ serverId, focusId, source }: TaskParams) {
+  return serverId && focusId && source ? JSON.stringify([serverId, source, focusId]) : "";
+}
+
+function TaskList({ params }: { params: TaskParams }) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
-  const { hosts, schedulers, connected, rows, issues, loading, refresh, refreshing } = useTasks();
   const [filter, setFilter] = useState(params.serverId ?? "");
+  const { hosts, schedulers, connected, rows, issues, loading, refresh, refreshing } = useTasks(false, filter);
+  const [provider, setProvider] = useState(params.provider ?? "");
+  const [focus, setFocus] = useState(() => focusKey(params));
   const [tab, setTab] = useState<Tab>("all");
   const [search, setSearch] = useState("");
   const term = useDeferredValue(search);
@@ -133,7 +145,7 @@ export function TasksScreen() {
   const [create, setCreate] = useState("");
   const [assistant, setAssistant] = useState(false);
   const chosen = hosts.find((h) => h.serverId === create);
-  const visible = visibleTasks(rows, tab, filter, term);
+  const visible = focus ? rows.filter(t => key(t) === focus) : visibleTasks(rows, tab, filter, term, provider);
   const draftHosts = isNative
     ? hosts
         .filter((h) => !filter || h.serverId === filter)
@@ -158,6 +170,99 @@ export function TasksScreen() {
       return;
     }
     setCreate(id);
+  }
+  function emptyState() {
+    return (
+      <View style={styles.empty}>
+        <CalendarClock size={30} color={theme.colors.accent} />
+        <Text style={styles.heading}>
+          {focus && !loading && targets.length > 0 && !issues.length ? "Task no longer available" :
+            emptyMessage(loading, hosts.length, targets.length, issues.length, search || provider, tab)}
+        </Text>
+        {!hosts.length ? (
+          <Button onPress={() => router.navigate("/welcome")}>Connect a host</Button>
+        ) : !focus && !provider && !loading && targets.length > 0 && !search && tab === "all" ? (
+          <Text style={[styles.meta, styles.center]}>
+            Create a task or schedule an existing idea. Choose when it runs and how to verify the result.
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+  function controls() {
+    return (<>
+      {hosts.length > 1 || (filter && !hosts.some((h) => h.serverId === filter)) ? (
+        <Choices
+          name="task-host"
+          values={["", ...hosts.map((h) => h.serverId)]}
+          label={(id) => (id ? hostName(id) : "All hosts")}
+          active={filter}
+          onChange={(id) => {
+            setFilter(id);
+            setProvider("");
+            setExpanded("");
+          }}
+        />
+      ) : null}
+      {schedulers.filter((h) => !filter || h.serverId === filter).map((host) => (
+        <SchedulerPanel key={host.serverId} {...host} />
+      ))}
+      {provider ? (
+        <View style={styles.inline}>
+          <Text style={[styles.label, styles.fill]}>Provider · {providerName(provider)}</Text>
+          <Button size="sm" variant="ghost" onPress={() => setProvider("")}>Clear filter</Button>
+        </View>
+      ) : null}
+      <View style={styles.tabs}>
+        {tabs.map((v) => (
+          <Pressable
+            key={v}
+            testID={"tasks-" + v}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === v }}
+            aria-selected={tab === v}
+            style={[styles.tab, v === "scheduled" && styles.scheduledTab, tab === v && styles.selected]}
+            onPress={() => {
+              setTab(v);
+              setExpanded("");
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[styles.label, styles.tabLabel, tab === v && styles.active]}
+            >
+              {v[0].toUpperCase() + v.slice(1)}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      <View style={styles.row}>
+        <Button variant="secondary" size="sm" testID="ideas-inbox" onPress={ideas}>
+          Ideas
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          testID="schedule-assistant-button"
+          leftIcon={Sparkles}
+          disabled={!targets.length}
+          onPress={() => setAssistant(true)}
+        >
+          Describe schedule
+        </Button>
+      </View>
+      {rows.length > 1 || search ? (
+        <TextInput
+          style={styles.input}
+          accessibilityLabel="Search tasks"
+          placeholder="Search task, project, agent or host"
+          placeholderTextColor={theme.colors.foregroundMuted}
+          value={search}
+          onChangeText={setSearch}
+        />
+      ) : null}
+    </>);
   }
   const ideas = () => router.replace({ pathname: "/ideas", params: filter ? { serverId: filter } : {} });
   return (
@@ -196,70 +301,9 @@ export function TasksScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
         ListHeaderComponent={
           <View style={styles.listHeader}>
-            {hosts.length > 1 || (filter && !hosts.some((h) => h.serverId === filter)) ? (
-              <Choices
-                name="task-host"
-                values={["", ...hosts.map((h) => h.serverId)]}
-                label={(id) => (id ? hostName(id) : "All hosts")}
-                active={filter}
-                onChange={(id) => {
-                  setFilter(id);
-                  setExpanded("");
-                }}
-              />
-            ) : null}
-            {schedulers.filter((h) => !filter || h.serverId === filter).map((host) => (
-              <SchedulerPanel key={host.serverId} {...host} />
-            ))}
-            <View style={styles.tabs}>
-              {tabs.map((v) => (
-                <Pressable
-                  key={v}
-                  testID={"tasks-" + v}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: tab === v }}
-                  aria-selected={tab === v}
-                  style={[styles.tab, v === "scheduled" && styles.scheduledTab, tab === v && styles.selected]}
-                  onPress={() => {
-                    setTab(v);
-                    setExpanded("");
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[styles.label, styles.tabLabel, tab === v && styles.active]}
-                  >
-                    {v[0].toUpperCase() + v.slice(1)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={styles.row}>
-              <Button variant="secondary" size="sm" testID="ideas-inbox" onPress={ideas}>
-                Ideas
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                testID="schedule-assistant-button"
-                leftIcon={Sparkles}
-                disabled={!targets.length}
-                onPress={() => setAssistant(true)}
-              >
-                Describe schedule
-              </Button>
-            </View>
-            {rows.length > 1 || search ? (
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Search tasks"
-                placeholder="Search task, project, agent or host"
-                placeholderTextColor={theme.colors.foregroundMuted}
-                value={search}
-                onChangeText={setSearch}
-              />
-            ) : null}
+            {focus ? (
+              <Button size="sm" variant="secondary" onPress={() => setFocus("")}>Show all tasks on this host</Button>
+            ) : controls()}
             {detached
               .filter((h) => !filter || h.serverId === filter)
               .map((h) => (
@@ -274,21 +318,7 @@ export function TasksScreen() {
             ))}
           </View>
         }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <CalendarClock size={30} color={theme.colors.accent} />
-            <Text style={styles.heading}>
-              {emptyMessage(loading, hosts.length, targets.length, issues.length, search, tab)}
-            </Text>
-            {!hosts.length ? (
-              <Button onPress={() => router.navigate("/welcome")}>Connect a host</Button>
-            ) : !loading && targets.length > 0 && !search && tab === "all" ? (
-              <Text style={[styles.meta, styles.center]}>
-                Create a task or schedule an existing idea. Choose when it runs and how to verify the result.
-              </Text>
-            ) : null}
-          </View>
-        }
+        ListEmptyComponent={emptyState()}
         renderItem={({ item }) => (
           <View style={styles.stack}>
             {expanded === key(item) ? (
@@ -301,7 +331,7 @@ export function TasksScreen() {
             ) : (
               <TaskRow item={item} history={tab === "history"} open={() => open(item)} />
             )}
-            <TaskTimeline task={item} />
+            <TaskTimeline task={item} initiallyOpen={!!focus} />
           </View>
         )}
       />
@@ -312,6 +342,8 @@ export function TasksScreen() {
           host={chosen.label}
           onClose={() => {
             setCreate("");
+            setFocus("");
+            setProvider("");
             setSearch("");
             setTab("all");
             void refresh();

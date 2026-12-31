@@ -14,7 +14,7 @@
 
 | 模块 | 版本存放位置 | 当前值 | 说明 |
 |------|--------------|--------|------|
-| app | `app/package.json` → `version` | `0.20.0` | release tag 锚点 |
+| app | `app/package.json` → `version` | `0.23.0` | release tag 锚点 |
 | app-bridge | `app-bridge/package.json` → `version` | `0.9.0` | |
 | highlight | `packages/highlight/package.json` → `version` | `0.2.1` | |
 | daemon | `daemon/internal/config/config.go` → `var Version` | `0.9.0` | 构建时经 `-ldflags` 覆盖 |

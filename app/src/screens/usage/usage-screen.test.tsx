@@ -47,6 +47,7 @@ vi.mock("@/hooks/use-aggregated-usage", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
+vi.mock("../tasks/use-tasks", () => ({ useUsageSchedule: () => undefined }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, testID, accessibilityLabel, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>

@@ -6,6 +6,7 @@ import { HomeScreen } from "./home-screen";
 
 const state = vi.hoisted(() => ({
   phase: "offline",
+  tasks: [] as Record<string, string>[],
   navigate: vi.fn(),
   closeDrawer: vi.fn(),
   retryConnection: vi.fn(async () => {}),
@@ -14,7 +15,10 @@ const state = vi.hoisted(() => ({
     { serverId: "beta", label: "Laptop.local", connections: [{ type: "directTcp" }] },
   ],
 }));
-vi.mock("./tasks/use-tasks", () => ({ useTasks: () => ({ count: 2 }) }));
+vi.mock("./tasks/use-tasks", () => ({ useTasks: () => ({
+  count: 2, rows: state.tasks, connected: [state.hosts[0]],
+}) }));
+vi.mock("@/hooks/use-aggregated-agents", () => ({ useAggregatedAgents: () => ({ agents: [] }) }));
 vi.mock("expo-router", () => ({ router: { navigate: state.navigate } }));
 vi.mock("@/stores/panel-store", () => ({
   usePanelStore: { getState: () => ({ showMobileAgent: state.closeDrawer }) },
@@ -84,9 +88,19 @@ vi.mock("lucide-react-native", () =>
 
 afterEach(() => {
   state.phase = "offline";
+  state.tasks = [];
   cleanup();
   state.navigate.mockClear();
   state.closeDrawer.mockClear();
+});
+
+it("opens the exact task behind an offline warning without retrying it", () => {
+  state.tasks = [{ serverId: "beta", host: "Laptop", id: "b", source: "loop", status: "interrupted", title: "Fix" }];
+  render(<HomeScreen />);
+  fireEvent.click(screen.getByRole("button", { name: /Fix · Laptop · Saved · Last run interrupted/ }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    pathname: "/tasks", params: { serverId: "beta", source: "loop", focusId: "b" },
+  });
 });
 
 it("keeps host identity and connection state separate and opens the requested host", () => {

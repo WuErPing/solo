@@ -144,10 +144,18 @@ export async function fetchUsage(
   return usageData(payload, active.generation);
 }
 
+export function refreshUsageSchedule(client: QueryClient, serverId: string) {
+  void client.refetchQueries(
+    { queryKey: ["tasks", serverId, "overview"], type: "active" },
+    { cancelRefetch: false },
+  );
+}
+
 export function useUsage(options: {
   serverId?: string | null;
   enabled?: boolean;
 }): UsageResult {
+  const cache = useQueryClient();
   const serverId = useMemo(() => {
     const value = options.serverId;
     return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -182,12 +190,13 @@ export function useUsage(options: {
       }
       if (refreshOptions?.forceRefresh) {
         forceRefreshRef.current = true;
+        refreshUsageSchedule(cache, serverId);
       }
       void refetch().finally(() => {
         forceRefreshRef.current = false;
       });
     },
-    [client, isConnected, refetch, serverId],
+    [cache, client, isConnected, refetch, serverId],
   );
 
   const snapshots = data?.snapshots ?? [];

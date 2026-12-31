@@ -45,3 +45,9 @@ it("compares run times across host offsets and precision", () => {
   ];
   expect(visibleTasks(rows, "history", "", "").map((t) => t.serverId)).toEqual(["C", "B", "A"]);
 });
+
+it("constrains a Usage link to the exact host and provider even when names match", () => {
+  const rows = [row("A", "waiting"), row("B", "waiting"),
+    { ...row("A", "waiting"), provider: "auto", title: "codex" }];
+  expect(visibleTasks(rows, "all", "A", "", "codex")).toEqual([rows[0]]);
+});

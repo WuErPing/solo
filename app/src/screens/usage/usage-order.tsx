@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import type { UsageResult } from "@/hooks/use-usage";
 import { arrangeProviders, useUsageLayouts } from "@/stores/usage-layout";
 import { providerName, UsageProviderCard } from "./usage-provider-card";
+import { useUsageSchedule } from "../tasks/use-tasks";
+import { providerSchedule } from "./usage-scheduling";
 
 type Group = Pick<UsageResult, "snapshots" | "errors"> & { serverId: string; serverLabel?: string };
 const zh = Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh");
@@ -81,6 +83,7 @@ export function UsageCards({ group, now, onEdit, list }: {
   list?: { refreshing: boolean; onRefresh: () => void };
 }) {
   const cards = useCards(group);
+  const overview = useUsageSchedule(group.serverId, cards.visible.length > 0);
   if (!cards.visible.length) {
     if (!cards.hidden.length) return null;
     return <View style={styles.empty}>
@@ -92,6 +95,7 @@ export function UsageCards({ group, now, onEdit, list }: {
 
   const card = (id: string, row?: DraggableRenderItemInfo<string>) =>
     <UsageProviderCard key={id} provider={id} snapshot={group.snapshots.find((s) => s.provider === id)}
+      serverId={group.serverId} schedule={providerSchedule(id, overview)}
       now={now} message={group.errors[id]} hostLabel={group.serverLabel} pinned={cards.pinned.includes(id)}
       handle={row && movable(cards, id) ? <Handle row={row} cards={cards} /> : undefined} />;
   if (!list) return <>{cards.visible.map((id) => card(id))}</>;

@@ -7,6 +7,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { formatAt } from "../ideas/idea-model";
 import { styles } from "../ideas/idea-ui";
 import { TaskActions } from "./scheduler-panel";
+import { RunReview } from "./run-review";
 import type { Task } from "./task-model";
 
 const clock = (at: string) => new Date(at).toLocaleTimeString();
@@ -24,7 +25,7 @@ function Timeline({ activity }: { activity: TaskActivity }) {
   );
 }
 
-function HistoryRow({ run }: { run: TaskHistoryEntry }) {
+function HistoryRow({ run, serverId }: { run: TaskHistoryEntry; serverId: string }) {
   const [open, setOpen] = useState(false);
   return (
     <View style={styles.inset}>
@@ -40,12 +41,13 @@ function HistoryRow({ run }: { run: TaskHistoryEntry }) {
         </>
       )}
       {run.finishedAt ? <Text style={styles.meta}>Finished · {formatAt(run.finishedAt)}</Text> : null}
+      <RunReview serverId={serverId} run={run} />
     </View>
   );
 }
 
-export function TaskTimeline({ task }: { task: Task }) {
-  const [open, setOpen] = useState(false);
+export function TaskTimeline({ task, initiallyOpen }: { task: Task; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(Boolean(initiallyOpen));
   const { serverId, source, id, activity } = task;
   const client = useHostRuntimeClient(serverId);
   const supported = client?.getLastServerInfoMessage()?.capabilities?.taskScheduler;
@@ -85,7 +87,7 @@ export function TaskTimeline({ task }: { task: Task }) {
           )}
           {history.isLoading && <Text style={styles.meta}>Loading history…</Text>}
           {history.error && <Text style={styles.error}>{history.error.message}</Text>}
-          {history.data?.pages.flat().map((run) => <HistoryRow key={run.seq} run={run} />)}
+          {history.data?.pages.flat().map((run) => <HistoryRow key={run.seq} run={run} serverId={serverId} />)}
           {history.hasNextPage && (
             <Button size="sm" variant="secondary" disabled={history.isFetching} onPress={() => void history.fetchNextPage()}>
               Older runs
