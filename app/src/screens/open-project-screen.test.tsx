@@ -21,8 +21,8 @@ vi.mock("@/stores/panel-store", () => ({ usePanelStore: () => vi.fn() }));
 vi.mock("@/stores/navigation-active-workspace-store", () => ({
   useLastNavigationWorkspaceRouteSelection: () => ({ serverId: "alpha", workspaceId: "w0" }),
 }));
-vi.mock("@/components/headers/menu-header", () => ({
-  MenuHeader: ({ title, rightContent }: { title: string; rightContent: React.ReactNode }) => (
+vi.mock("@/components/headers/host-header", () => ({
+  HostHeader: ({ title, rightContent }: { title: string; rightContent: React.ReactNode }) => (
     <header>
       {title}
       {rightContent}

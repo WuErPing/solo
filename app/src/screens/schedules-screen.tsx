@@ -14,7 +14,7 @@ import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Calendar, FolderOpen, Pause, Pencil, Play, Plus, Sparkles, Trash2, Clock } from "lucide-react-native";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -307,7 +307,8 @@ function SchedulesScreenContent({
 
   return (
     <View style={styles.container}>
-      <MenuHeader
+      <HostHeader
+        serverId={serverId}
         showHome
         title="Schedules"
         rightContent={

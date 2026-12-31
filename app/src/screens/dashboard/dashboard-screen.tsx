@@ -1,4 +1,4 @@
-import { MenuHeader } from "@/components/headers/menu-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { Button } from "@/components/ui/button";
 import { getHostRuntimeStore, useHosts, useHostAvailability, useHostGroupAvailability } from "@/runtime/host-runtime";
@@ -16,7 +16,6 @@ import {
   LayoutDashboard,
   Terminal,
 } from "lucide-react-native";
-import { BackHeader } from "@/components/headers/back-header";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { getStatusDotColor } from "@/utils/status-dot-color";
@@ -135,9 +134,9 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
   const { theme } = useUnistyles();
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
-  const [scope, setScope] = useState<string | null>(serverId ?? null);
+  const scope = serverId ?? null;
   const [limit, setLimit] = useState(30);
-  const { agents, isInitialLoad, isRevalidating, refreshAll } = useAggregatedAgents({ serverId: scope ?? undefined });
+  const { agents, isInitialLoad, isRevalidating, refreshAll } = useAggregatedAgents({ serverId });
 
   const [selectedBucket, setSelectedBucket] = useState<SidebarStateBucket | null>(null);
 
@@ -159,11 +158,7 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
 
   return (
     <View style={styles.container}>
-      {serverId ? (
-        <MenuHeader title="Inbox" rightContent={counts} />
-      ) : (
-        <BackHeader title="Inbox" rightContent={counts} />
-      )}
+      <HostHeader title="Inbox" serverId={serverId} rightContent={isCompact ? undefined : counts} />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={[
@@ -178,26 +173,6 @@ export function DashboardScreen({ serverId }: { serverId?: string }) {
           />
         }
       >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.scope}
-        >
-          {[{ serverId: null, label: "All hosts" }, ...hosts].map((host) => (
-            <Button
-              key={host.serverId ?? "all"}
-              variant={scope === host.serverId ? "secondary" : "ghost"}
-              accessibilityState={{ selected: scope === host.serverId }}
-              onPress={() => {
-                setLimit(30);
-                setScope(host.serverId);
-                setSelectedBucket(null);
-              }}
-            >
-              {host.serverId && host.serverId === serverId ? `Current · ${host.label}` : host.label}
-            </Button>
-          ))}
-        </ScrollView>
         <View style={styles.statusCardsContainer}>
           {WORKBENCH_ORDER.map((bucket) => (
             <StatusCard
@@ -281,7 +256,6 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.foregroundMuted,
   },
-  scope: { gap: 6, alignItems: "center" },
   statusCardsContainer: {
     flexDirection: "row",
     flexWrap: "wrap",

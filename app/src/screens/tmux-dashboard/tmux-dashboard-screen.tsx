@@ -15,8 +15,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { buildHostTmuxDashboardRoute } from "@/utils/host-routes";
-import { MenuHeader } from "@/components/headers/menu-header";
-import { BackHeader } from "@/components/headers/back-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { ErrorBoundary } from "@/components/error-boundary";
 import {
   useAggregatedTmuxAgents,
@@ -104,6 +103,12 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   const availability = useHostGroupAvailability(hosts);
   const offline = availability === "offline";
   const focused = useIsFocused();
+  // A history launch can finish after the user switches hosts or leaves this screen.
+  const active = useRef(focused);
+  useEffect(() => {
+    active.current = focused;
+    return () => { active.current = false; };
+  }, [focused]);
   const list = useRef<FlatList<DashboardItem>>(null);
   const queryClient = useQueryClient();
   const { agents, otherPanes, commandHistory, isLoading, isInitialLoad, error, refreshAll } =
@@ -118,7 +123,6 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   const [columns, setColumns] = useState(1);
   const setSelectedAgent = useTmuxAgentStore((s) => s.setSelectedAgent);
   const [chosenHost, setChosenHost] = useState<string | null>(null);
-  const currentHost = hosts.find((host) => host.serverId === serverId);
   const targetServerId = connected.find(
     (host) => host.serverId === (serverId ?? chosenHost),
   )?.serverId;
@@ -220,12 +224,12 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
       message: `Start a new tmux session on ${entry.serverLabel}?\n\n${entry.launchCmd}`,
       confirmLabel: "Run",
     });
-    if (!confirmed) return;
+    if (!confirmed || !active.current) return;
     const sessionName = await createSession(entry.serverId, {
       name: `${entry.agentName}-${Date.now()}`,
       command: entry.launchCmd,
     });
-    if (sessionName) {
+    if (sessionName && active.current) {
       refreshAll();
       if (dir) clearProject();
       setSelectedTab("agents");
@@ -298,22 +302,13 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
     projectScoped,
     !agents.length && !otherPanes.length,
   );
-  const Header = serverId ? MenuHeader : BackHeader;
   const EmptyIcon = result.filtered ? Search : tab === "history" ? Clock : Monitor;
 
   return (
     <View style={styles.container} onLayout={measure}>
-      <Header
-        titleAccessory={
-          <View style={styles.flex}>
-            <Text style={styles.title} numberOfLines={1}>
-              Tmux
-            </Text>
-            <Text style={styles.host} numberOfLines={1} ellipsizeMode="middle">
-              {serverId ? (currentHost?.label ?? "Host") : "All hosts"}
-            </Text>
-          </View>
-        }
+      <HostHeader
+        serverId={serverId}
+        title="Tmux"
         rightContent={
           canCreate && (
             <Pressable
@@ -516,8 +511,6 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
 const styles = StyleSheet.create((theme) => ({
   container: { flex: 1, backgroundColor: theme.colors.surface1 },
   flex: { flex: 1, minWidth: 0 },
-  title: { color: theme.colors.foreground, fontSize: 17, fontWeight: "600" },
-  host: { color: theme.colors.foregroundMuted, fontSize: 12 },
   list: { flexGrow: 1, paddingHorizontal: 7, paddingBottom: 18 },
   controls: { marginHorizontal: -7, paddingBottom: 7 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 20, gap: 10 },

@@ -140,7 +140,7 @@ vi.mock("@/stores/panel-store", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "srv", label: "Local" }],
-  useHostRuntimeConnectionStatus: () => "online",
+  useHostAvailability: () => "online",
 }));
 
 vi.mock("@/hooks/use-sidebar-workspaces-list", () => ({
@@ -194,6 +194,7 @@ vi.mock("@/utils/host-routes", () => ({
   buildHostSessionsRoute: (serverId: string) => `/hosts/${serverId}/sessions`,
   buildHostUsageRoute: (serverId: string) => `/hosts/${serverId}/usage`,
   buildSettingsRoute: () => "/settings",
+  getAllHostsRoute: () => null,
   mapPathnameToServer: (_pathname: string, serverId: string) => `/hosts/${serverId}`,
   parseServerIdFromPathname: () => "srv",
 }));

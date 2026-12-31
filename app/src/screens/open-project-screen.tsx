@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { availabilityLabel } from "@/runtime/host-recovery";
-import { getHostRuntimeStore, useHosts, useHostAvailability } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostAvailability } from "@/runtime/host-runtime";
 import { useLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { groupWorkbench, recentWorkspaces } from "@/utils/workbench";
@@ -19,7 +19,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { ChevronDown, ChevronRight, FolderOpen, Smartphone } from "lucide-react-native";
 import { SoloLogo } from "@/components/icons/solo-logo";
 import { Button } from "@/components/ui/button";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { useOpenProjectPicker } from "@/hooks/use-open-project-picker";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -34,10 +34,8 @@ import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/desktop/components/pair-device-modal";
 
 function ProjectWorkbench({ serverId }: { serverId: string }) {
-  const hosts = useHosts();
   const status = useHostAvailability(serverId);
   const label = status === "offline" ? "Offline snapshot" : availabilityLabel[status];
-  const host = hosts.find((h) => h.serverId === serverId);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
   const { agents } = useAggregatedAgents({ serverId });
   const last = useLastNavigationWorkspaceRouteSelection();
@@ -56,9 +54,7 @@ function ProjectWorkbench({ serverId }: { serverId: string }) {
   if (!first) return null;
   return (
     <View style={styles.workbench}>
-      <Text style={styles.subtitle}>
-        {host?.label ?? "Host"}{label && " · " + label}
-      </Text>
+      {label && status !== "online" ? <Text style={styles.subtitle}>{label}</Text> : null}
       <Pressable
         accessibilityRole="button"
         testID="open-project-continue"
@@ -227,7 +223,8 @@ export function OpenProjectScreen({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <MenuHeader
+      <HostHeader
+        serverId={serverId}
         title={hasProjects || hasHydrated ? `Projects (${projects.length})` : "Projects"}
         rightContent={hasProjects ? addProject : undefined}
       />

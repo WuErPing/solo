@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComboboxProps } from "@/components/ui/combobox";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -21,6 +22,9 @@ const {
   mockDeleteCommand: vi.fn().mockResolvedValue(true),
   mockConfirmDialog: vi.fn().mockResolvedValue(false),
   mockTheme: {
+    borderRadius: { lg: 8, full: 999 },
+    spacing: { 1: 4, 2: 8 },
+    fontSize: { sm: 13 },
     colors: {
       background: "#000",
       foreground: "#fff",
@@ -60,6 +64,7 @@ let configured = hosts;
 let online = true;
 let focused = true;
 let projectDir: string | undefined;
+let currentPath: string;
 vi.mock("@/hooks/use-is-focused", () => ({ useIsFocused: () => focused }));
 vi.mock("@/hooks/use-connected-hosts", () => ({
   useConnectedHostsSnapshot: () => online ? configured.map((h) => ({ serverId: h.serverId, serverLabel: h.label })) : [],
@@ -67,6 +72,7 @@ vi.mock("@/hooks/use-connected-hosts", () => ({
 vi.mock("expo-router", () => ({
   router: { push: mockPush, back: vi.fn(), replace },
   useLocalSearchParams: () => ({ dir: projectDir }),
+  usePathname: () => currentPath,
 }));
 
 vi.mock("react-native-unistyles", () => ({
@@ -89,7 +95,7 @@ vi.mock("lucide-react-native", () => {
     Component.displayName = `Icon(${name})`;
     return Component;
   };
-  return { Search: icon("Search"), Folder: icon("Folder"), ChevronDown: icon("ChevronDown"), Trash2: icon("Trash2"), Terminal: icon("Terminal"), Monitor: icon("Monitor"), RefreshCw: icon("RefreshCw"), SquareTerminal: icon("SquareTerminal"), Clock: icon("Clock"), ClipboardCopy: icon("ClipboardCopy"), Plus: icon("Plus"), Play: icon("Play"), X: icon("X") };
+  return { Check: icon("Check"), Search: icon("Search"), Folder: icon("Folder"), ChevronDown: icon("ChevronDown"), Trash2: icon("Trash2"), Terminal: icon("Terminal"), Monitor: icon("Monitor"), RefreshCw: icon("RefreshCw"), SquareTerminal: icon("SquareTerminal"), Clock: icon("Clock"), ClipboardCopy: icon("ClipboardCopy"), Plus: icon("Plus"), Play: icon("Play"), X: icon("X") };
 });
 
 const { copy, statusQueries } = vi.hoisted(() => ({
@@ -101,13 +107,18 @@ vi.mock("@/contexts/toast-context", () => ({
   useToast: () => ({ copied: vi.fn(), error: vi.fn(), show: vi.fn() }),
 }));
 vi.mock("@/components/ui/combobox", () => ({
-  Combobox: ({ options, onSelect, open }: {
-    options: { id: string; label: string }[];
-    onSelect: (value: string) => void;
-    open: boolean;
-  }) => open ? options.map(({ id, label }) => (
-    <button key={id} onClick={() => onSelect(id)}>{label}</button>
-  )) : null,
+  Combobox: ({ options, onSelect, open, renderOption, value }: ComboboxProps) =>
+    open ? options.map((option) => {
+      const onPress = () => onSelect(option.id);
+      const selected = option.id === value;
+      return renderOption ? (
+        <React.Fragment key={option.id}>
+          {renderOption({ option, onPress, selected, active: selected })}
+        </React.Fragment>
+      ) : (
+        <button key={option.id} onClick={onPress}>{option.label}</button>
+      );
+    }) : null,
 }));
 
 vi.mock("@/components/workbench-nav", () => ({
@@ -120,8 +131,8 @@ vi.mock("@/components/headers/menu-header", () => ({
 }));
 
 vi.mock("@/components/headers/back-header", () => ({
-  BackHeader: ({ title, rightContent }: { title: string; rightContent?: React.ReactNode }) =>
-    React.createElement("div", { "data-testid": "back-header" }, title, rightContent),
+  BackHeader: ({ titleAccessory, rightContent }: { titleAccessory: React.ReactNode; rightContent?: React.ReactNode }) =>
+    React.createElement("div", { "data-testid": "back-header" }, titleAccessory, rightContent),
 }));
 
 vi.mock("@/constants/layout", () => ({
@@ -252,6 +263,7 @@ vi.mock("@/hooks/use-tmux-delete-command-history", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => configured,
+  useHostAvailability: () => online ? "online" : "offline",
   useHostGroupAvailability: () => online ? "online" : "offline",
   getHostRuntimeStore: () => ({ retryConnection: mockRetry }),
 }));
@@ -266,6 +278,7 @@ import { TmuxDashboardScreen } from "./tmux-dashboard-screen";
 const testQueryClient = new QueryClient();
 
 function renderScreen(serverId?: string) {
+  currentPath = serverId ? `/h/${serverId}/tmux-dashboard` : "/tmux-dashboard";
   return render(
     <QueryClientProvider client={testQueryClient}>
       <TmuxDashboardScreen serverId={serverId} />
@@ -287,6 +300,37 @@ describe("TmuxDashboardScreen", () => {
     projectDir = undefined;
     online = true;
     focused = true;
+  });
+
+  it("switches directly from a project to another host's tmux list even when offline", () => {
+    projectDir = "/private/project";
+    online = false;
+    renderScreen("s1");
+    fireEvent.click(screen.getByText("local"));
+    expect(screen.getByTestId("switch-host-s2").textContent).toContain("Offline");
+    fireEvent.click(screen.getByText("remote"));
+    expect(replace).toHaveBeenCalledWith("/h/s2/tmux-dashboard");
+    expect(mockCreateSession).not.toHaveBeenCalled();
+  });
+
+  it("preserves the current project on reselection and can switch to All hosts", () => {
+    projectDir = "/private/project";
+    renderScreen("s1");
+    const trigger = screen.getByTestId("header-host-switcher");
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("radio", { name: /local/, checked: true }));
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("remote")).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByText("All hosts"));
+    expect(replace).toHaveBeenCalledWith("/tmux-dashboard");
+  });
+
+  it("opens a host workbench from the aggregate tmux title", () => {
+    renderScreen();
+    fireEvent.click(screen.getByText("All hosts"));
+    fireEvent.click(screen.getByText("remote"));
+    expect(replace).toHaveBeenCalledWith("/h/s2/tmux-dashboard");
   });
 
   it("keeps workbench navigation and session creation scoped to the route host", async () => {
@@ -662,6 +706,26 @@ describe("TmuxDashboardScreen", () => {
     fireEvent.change(screen.getByPlaceholderText("session name"), { target: { value: "review" } });
     fireEvent.click(screen.getByText("Create"));
     await waitFor(() => expect(mockCreateSession).toHaveBeenCalledWith("s2", { name: "review", workingDir: projectDir }));
+  });
+
+  it("does not return to the old host when a history launch completes after switching", async () => {
+    projectDir = "/a";
+    commandHistoryOverride = [
+      { agentName: "pi", launchCmd: "pi", lastSeen: "2026-10-01T00:00:00Z", serverId: "s1", serverLabel: "local" },
+    ];
+    const launch = Promise.withResolvers<string>();
+    mockConfirmDialog.mockResolvedValueOnce(true);
+    mockCreateSession.mockReturnValueOnce(launch.promise);
+    const view = renderScreen("s1");
+    fireEvent.click(screen.getByText(/History/));
+    fireEvent.click(screen.getByLabelText("Run command"));
+    await waitFor(() => expect(mockCreateSession).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("header-host-switcher"));
+    fireEvent.click(screen.getByText("remote"));
+    view.unmount();
+
+    await act(async () => launch.resolve("pi"));
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/h/s2/tmux-dashboard");
   });
 
   it("keeps history host-wide and clears a project scope after a confirmed launch", async () => {

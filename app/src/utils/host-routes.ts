@@ -522,39 +522,38 @@ export function buildProjectSettingsRoute(projectKey: string) {
   return `/settings/projects/${encodeSegment(normalized)}` as const;
 }
 
-export function mapPathnameToServer(pathname: string, nextServerId: string) {
-  const normalized = trimNonEmpty(nextServerId);
-  if (!normalized) {
-    return "/" as const;
-  }
+function hostSection(pathname: string) {
+  return stripSearchAndHash(pathname).replace(/^\/h\/[^/]+(?:\/|$)|^\//, "").split("/")[0];
+}
 
-  const suffix = pathname.replace(/^\/h\/[^/]+\/?/, "");
-  const base = buildHostRootRoute(normalized);
-  if (suffix.startsWith("settings")) {
-    return buildSettingsHostRoute(normalized);
+export function getAllHostsRoute(pathname: string) {
+  switch (hostSection(pathname)) {
+    case "dashboard": return buildDashboardRoute();
+    case "tmux-dashboard": return buildTmuxDashboardRoute();
+    case "usage": return buildUsageRoute();
+    default: return null;
   }
-  if (suffix.startsWith("sessions")) {
-    return `${base}/sessions` as const;
+}
+
+// Only carry the section across hosts. Directories, details and pending actions
+// belong to the original host, even if the same identifier exists elsewhere.
+export function mapPathnameToServer(pathname: string, nextServerId: string) {
+  const id = trimNonEmpty(nextServerId);
+  if (!id) return "/" as const;
+
+  switch (hostSection(pathname)) {
+    case "dashboard": return buildHostDashboardRoute(id);
+    case "tmux-dashboard": return buildHostTmuxDashboardRoute(id);
+    case "usage": return buildHostUsageRoute(id);
+    case "settings": return buildSettingsHostRoute(id);
+    case "tasks": return buildHostTasksRoute(id);
+    case "schedules": return buildHostSchedulesRoute(id);
+    case "loops": return buildHostLoopsRoute(id);
+    case "agent":
+    case "sessions": return buildHostSessionsRoute(id);
+    case "new":
+    case "workspace":
+    case "open-project": return buildHostOpenProjectRoute(id);
+    default: return buildHostRootRoute(id);
   }
-  if (suffix.startsWith("tasks")) return buildHostTasksRoute(normalized);
-  if (suffix.startsWith("schedules")) {
-    return `${base}/schedules` as const;
-  }
-  if (suffix.startsWith("loops")) {
-    return `${base}/loops` as const;
-  }
-  if (suffix.startsWith("usage")) {
-    return `${base}/usage` as const;
-  }
-  if (suffix.startsWith("open-project")) {
-    return `${base}/open-project` as const;
-  }
-  const workspaceRoute = parseHostWorkspaceRouteFromPathname(pathname);
-  if (workspaceRoute) {
-    return buildHostWorkspaceRoute(normalized, workspaceRoute.workspaceId);
-  }
-  if (suffix.startsWith("agent/")) {
-    return `${base}/${suffix}` as const;
-  }
-  return base;
 }

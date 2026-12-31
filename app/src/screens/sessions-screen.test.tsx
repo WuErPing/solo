@@ -16,10 +16,14 @@ const { historyResult, navigate } = vi.hoisted(() => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostAvailability: () => "online",
-  useHostLabel: () => "Studio.local",
+  useHosts: () => [{ serverId: "server-1", label: "Studio.local" }],
 }));
 
+vi.mock("@/components/ui/combobox", () => ({ Combobox: () => null }));
+vi.mock("@/components/headers/back-header", () => ({ BackHeader: () => null }));
+
 vi.mock("react-native", () => ({
+  Pressable: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   View: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("div", props, children),
   Text: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -28,6 +32,7 @@ vi.mock("react-native", () => ({
 
 vi.mock("react-native-unistyles", () => {
   const theme = {
+    borderRadius: { lg: 8, full: 999 },
     spacing: { 4: 16, 6: 24 },
     fontSize: { lg: 18 },
     colors: {
@@ -45,6 +50,7 @@ vi.mock("react-native-unistyles", () => {
 });
 
 vi.mock("expo-router", () => ({
+  usePathname: () => "/h/server-1/sessions",
   router: {
     navigate,
   },
@@ -59,8 +65,7 @@ vi.mock("lucide-react-native", () => ({
 }));
 
 vi.mock("@/components/headers/menu-header", () => ({
-  MenuHeader: ({ title, rightContent }: { title: string; rightContent: React.ReactNode }) =>
-    React.createElement("header", { "data-testid": "menu-header" }, title, rightContent),
+  MenuHeader: ({ titleAccessory }: { titleAccessory: React.ReactNode }) => <header>{titleAccessory}</header>,
 }));
 
 vi.mock("@/components/ui/button", () => ({
@@ -98,6 +103,7 @@ vi.mock("@/hooks/use-agent-history", () => ({
 }));
 
 vi.mock("@/utils/host-routes", () => ({
+  getAllHostsRoute: () => null,
   buildHostOpenProjectRoute: (serverId: string) => `/h/${serverId}/open-project`,
 }));
 

@@ -34,9 +34,6 @@ vi.mock("@/components/draggable-list", () => ({
   </>,
 }));
 
-vi.mock("@/components/headers/back-header", () => ({
-  BackHeader: ({ rightContent }: { rightContent: React.ReactNode }) => <header>{rightContent}</header>,
-}));
 vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => true }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({bottom: 0}) }));
 vi.mock("@/hooks/use-aggregated-usage", () => ({
@@ -113,8 +110,8 @@ vi.mock("lucide-react-native", () => ({
   Server: () => React.createElement("span", { "data-icon": "Server" }),
 }));
 
-vi.mock("@/components/headers/menu-header", () => ({
-  MenuHeader: ({
+vi.mock("@/components/headers/host-header", () => ({
+  HostHeader: ({
     title,
     rightContent,
   }: {

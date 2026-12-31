@@ -86,6 +86,8 @@ export interface ComboboxProps {
   desktopMinWidth?: number;
   /** Fixed height for the desktop popover (overrides default 400px max). */
   desktopFixedHeight?: number;
+  /** Start short lists closer to their content height, retaining the expanded snap point. */
+  mobileInitialHeight?: number;
   /** Content rendered above the scroll area on desktop (sticky header). */
   stickyHeader?: ReactNode;
   /** When true, selecting an option does not close the picker (multi-select mode). */
@@ -919,7 +921,7 @@ function resolveInitialActiveIndex(
 
 interface MobileBodyProps {
   bottomSheetRef: ReturnType<typeof useIsolatedBottomSheetVisibility>["sheetRef"];
-  snapPoints: string[];
+  snapPoints: (string | number)[];
   handleSheetChange: ReturnType<typeof useIsolatedBottomSheetVisibility>["handleSheetChange"];
   handleIndicatorStyle: { backgroundColor: string };
   titleColor: string;
@@ -1204,6 +1206,7 @@ export function Combobox({
   desktopPreventInitialFlash = true,
   desktopMinWidth,
   desktopFixedHeight,
+  mobileInitialHeight,
   stickyHeader,
   keepOpenOnSelect = false,
   anchorRef,
@@ -1215,7 +1218,10 @@ export function Combobox({
   const effectiveOptionsPosition = resolveEffectiveOptionsPosition(isMobile, optionsPosition);
   const isDesktopAboveSearch = resolveIsDesktopAboveSearch(isMobile, effectiveOptionsPosition);
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const snapPoints = useMemo(() => ["60%", "90%"], []);
+  const snapPoints = useMemo(
+    () => [mobileInitialHeight ? Math.min(mobileInitialHeight, windowHeight * 0.6) : "60%", "90%"],
+    [mobileInitialHeight, windowHeight],
+  );
   const [availableSize, setAvailableSize] = useState<{ width?: number; height?: number } | null>(
     null,
   );

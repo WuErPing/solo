@@ -6,7 +6,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useNowMs } from "@/hooks/use-now";
 import { useIsFocused } from "@/hooks/use-is-focused";
 import { Gauge, LayoutDashboard } from "lucide-react-native";
-import { BackHeader } from "@/components/headers/back-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { Button } from "@/components/ui/button";
 import { useAggregatedUsage } from "@/hooks/use-aggregated-usage";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -40,7 +40,7 @@ export function UsageDashboardScreen() {
 
   return (
     <View style={styles.container}>
-      <BackHeader
+      <HostHeader
         title="Usage"
         rightContent={<UsageActions editing={editor !== null} setEditing={(open) => setEditor(open ? "" : null)}
           hasData={hasData} busy={isRevalidating} pending={isInitialLoad} onRefresh={handleRefresh} />}

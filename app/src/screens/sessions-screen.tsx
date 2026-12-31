@@ -1,5 +1,4 @@
 import { ReadIssue, useHostReadState } from "@/components/host-read-state";
-import { useHostLabel } from "@/runtime/host-runtime";
 import { WorkbenchNav } from "@/components/workbench-nav";
 import { useMemo, useState, useCallback } from "react";
 import { View, Text } from "react-native";
@@ -7,7 +6,7 @@ import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { FolderOpen } from "lucide-react-native";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AgentList } from "@/components/agent-list";
@@ -25,7 +24,6 @@ export function SessionsScreen({ serverId }: { serverId: string }) {
 }
 
 function SessionsScreenContent({ serverId }: { serverId: string }) {
-  const hostLabel = useHostLabel(serverId);
   const { theme } = useUnistyles();
   const { agents, hasMore, isInitialLoad, isLoadingMore, isLoadMoreError, isRevalidating, error, loadMore, refreshAll } =
     useAgentHistory({
@@ -75,14 +73,7 @@ function SessionsScreenContent({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <MenuHeader
-        title="Recent sessions"
-        rightContent={
-          <Text numberOfLines={1} style={styles.hostLabel}>
-            {hostLabel}
-          </Text>
-        }
-      />
+      <HostHeader serverId={serverId} title="Recent sessions" />
       <ReadIssue message={issue} retry={retry} busy={isRevalidating || isLoadingMore} />
       {pending ? (
         <View style={styles.loadingContainer}>
@@ -124,7 +115,6 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[6],
     padding: theme.spacing[6],
   },
-  hostLabel: { color: theme.colors.foregroundMuted, maxWidth: 160 },
   emptyText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.lg,

@@ -17,11 +17,45 @@ import {
   decodeWorkspaceIdFromPathSegment,
   encodeFilePathForPathSegment,
   encodeWorkspaceIdForPathSegment,
+  getAllHostsRoute,
+  mapPathnameToServer,
   parseHostAgentRouteFromPathname,
   parseHostWorkspaceOpenIntentFromPathname,
   parseHostWorkspaceRouteFromPathname,
   parseWorkspaceOpenIntent,
 } from "./host-routes";
+
+describe("switching hosts", () => {
+  it.each(["tmux-dashboard", "dashboard", "usage"])("keeps %s in either direction", (section) => {
+    const path = `/h/old/${section}?dir=%2Fprivate#anchor`;
+    expect(mapPathnameToServer(path, "new host")).toBe(`/h/new%20host/${section}`);
+    expect(getAllHostsRoute(path)).toBe(`/${section}`);
+    expect(getAllHostsRoute(`/${section}`)).toBe(`/${section}`);
+    expect(mapPathnameToServer(`/${section}`, "new")).toBe(`/h/new/${section}`);
+  });
+
+  it.each([
+    ["open-project", "open-project"],
+    ["sessions", "sessions"],
+    ["tasks?taskId=42", "tasks"],
+    ["loops/one/instances/two", "loops"],
+    ["schedules/one", "schedules"],
+    ["schedules?create=true", "schedules"],
+    ["workspace/one?open=agent:two", "open-project"],
+    ["agent/one", "sessions"],
+    ["new?dir=/private", "open-project"],
+  ])("leaves host-specific state behind for %s", (suffix, destination) => {
+    expect(mapPathnameToServer("/h/old/" + suffix, "new")).toBe("/h/new/" + destination);
+  });
+
+  it("only offers real aggregate destinations and accepts exact sections", () => {
+    expect(getAllHostsRoute("/h/old/sessions")).toBeNull();
+    expect(getAllHostsRoute("/h/old/open-project")).toBeNull();
+    expect(mapPathnameToServer("/h/old/usage-extra", "new")).toBe("/h/new");
+    expect(mapPathnameToServer("/h/old/settings", "new")).toBe("/settings/hosts/new");
+    expect(mapPathnameToServer("/h/old/settings", " ")).toBe("/");
+  });
+});
 
 describe("buildHostDashboardRoute", () => {
   it("builds an agents dashboard route for a server", () => {

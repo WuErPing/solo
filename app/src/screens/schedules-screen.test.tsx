@@ -104,8 +104,8 @@ vi.mock("lucide-react-native", () => ({
   Clock: () => React.createElement("span", { "data-icon": "Clock" }),
 }));
 
-vi.mock("@/components/headers/menu-header", () => ({
-  MenuHeader: ({
+vi.mock("@/components/headers/host-header", () => ({
+  HostHeader: ({
     title,
     rightContent,
   }: {

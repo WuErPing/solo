@@ -17,11 +17,7 @@ import {
   X,
 } from "lucide-react-native";
 import {
-  type Dispatch,
   memo,
-  type ReactElement,
-  type RefObject,
-  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
@@ -36,10 +32,6 @@ import {
   Text,
   useWindowDimensions,
   View,
-  type ViewInstance,
-  type PressableStateCallbackType,
-  type StyleProp,
-  type ViewStyle,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -53,7 +45,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
-import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
+import { HostSwitcher } from "@/components/host-switcher";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -72,7 +64,7 @@ import { useSoloAgentCounts } from "@/hooks/use-solo-agent-counts";
 import { useLoopProjectCounts } from "@/hooks/use-loop-project-counts";
 import { useScheduleProjectCounts } from "@/hooks/use-schedule-project-counts";
 import type { ProjectPaneCounts } from "@/utils/tmux-project-matcher";
-import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
+import { useHosts } from "@/runtime/host-runtime";
 import {
   MAX_SIDEBAR_WIDTH,
   MIN_SIDEBAR_WIDTH,
@@ -81,7 +73,6 @@ import {
 } from "@/stores/panel-store";
 import { goHome } from "@/utils/home-navigation";
 import { resolveActiveHost } from "@/utils/active-host";
-import { formatConnectionStatus } from "@/utils/daemons";
 import { useWindowControlsPadding } from "@/utils/desktop-window";
 import {
   buildHostDashboardRoute,
@@ -91,7 +82,6 @@ import {
   buildHostTmuxDashboardRoute,
   buildHostUsageRoute,
   buildSettingsRoute,
-  mapPathnameToServer,
 } from "@/utils/host-routes";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
@@ -109,12 +99,6 @@ interface LeftSidebarProps {
 interface SidebarSharedProps {
   theme: SidebarTheme;
   activeServerId: string | null;
-  activeHostLabel: string;
-  activeHostStatusColor: string;
-  hostOptions: ComboboxOption[];
-  hostTriggerRef: RefObject<ViewInstance | null>;
-  isHostPickerOpen: boolean;
-  setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
   projects: SidebarProjectEntry[];
   isInitialLoad: boolean;
   isRevalidating: boolean;
@@ -128,15 +112,8 @@ interface SidebarSharedProps {
   onScheduleBadgePress: () => void;
   handleRefresh: () => void;
   handleNewAgent: () => void;
-  handleHostSelect: (nextServerId: string) => void;
   handleOpenProject: () => void;
   handleSettings: () => void;
-  renderHostOption: (input: {
-    option: ComboboxOption;
-    selected: boolean;
-    active: boolean;
-    onPress: () => void;
-  }) => ReactElement;
 }
 
 interface MobileSidebarProps extends SidebarSharedProps {
@@ -180,47 +157,6 @@ export const LeftSidebar = memo(function LeftSidebar({
     [daemons, pathname],
   );
   const activeServerId = activeDaemon?.serverId ?? null;
-  const activeHostLabel = activeDaemon?.label || "No host";
-  const status = useHostRuntimeConnectionStatus(activeServerId ?? "");
-  const activeHostStatus = activeServerId ? status : "idle";
-  let activeHostStatusColor: string;
-  if (activeHostStatus === "online") activeHostStatusColor = theme.colors.palette.green[400];
-  else if (activeHostStatus === "connecting")
-    activeHostStatusColor = theme.colors.palette.amber[500];
-  else activeHostStatusColor = theme.colors.palette.red[500];
-  const hostOptions = useMemo(
-    () =>
-      daemons.map((daemon) => ({
-        id: daemon.serverId,
-        label: daemon.label?.trim() || "Host",
-      })),
-    [daemons],
-  );
-  const renderHostOption = useCallback(
-    ({
-      option,
-      selected,
-      active,
-      onPress,
-    }: {
-      option: ComboboxOption;
-      selected: boolean;
-      active: boolean;
-      onPress: () => void;
-    }) => (
-      <HostSwitchOption
-        serverId={option.id}
-        label={option.label}
-        selected={selected}
-        active={active}
-        onPress={onPress}
-      />
-    ),
-    [],
-  );
-  const hostTriggerRef = useRef<ViewInstance | null>(null);
-  const [isHostPickerOpen, setIsHostPickerOpen] = useState(false);
-
   const { projects, isInitialLoad, isRevalidating, refreshAll } = useSidebarWorkspacesList({
     serverId: activeServerId,
     enabled: isCompactLayout || isOpen,
@@ -346,27 +282,9 @@ export const LeftSidebar = memo(function LeftSidebar({
     [activeServerId],
   );
 
-  const handleHostSelect = useCallback(
-    (nextServerId: string) => {
-      if (!nextServerId) {
-        return;
-      }
-      const nextPath = mapPathnameToServer(pathname, nextServerId);
-      setIsHostPickerOpen(false);
-      router.navigate(nextPath);
-    },
-    [pathname],
-  );
-
   const sharedProps = {
     theme,
     activeServerId,
-    activeHostLabel,
-    activeHostStatusColor,
-    hostOptions,
-    hostTriggerRef,
-    isHostPickerOpen,
-    setIsHostPickerOpen,
     projects,
     isInitialLoad,
     isRevalidating,
@@ -380,8 +298,6 @@ export const LeftSidebar = memo(function LeftSidebar({
     onScheduleBadgePress: handleTasksNavigate,
     handleRefresh,
     handleNewAgent: handleNewAgentDesktop,
-    handleHostSelect,
-    renderHostOption,
   };
 
   if (isCompactLayout) {
@@ -419,70 +335,6 @@ export const LeftSidebar = memo(function LeftSidebar({
     />
   );
 });
-
-interface HostPickerTriggerProps {
-  triggerRef: React.Ref<ViewInstance>;
-  setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
-  hostOptionsEmpty: boolean;
-  hostStatusDotStyle: StyleProp<ViewStyle>;
-  activeHostLabel: string;
-}
-
-function HostPickerTrigger({
-  triggerRef,
-  setIsHostPickerOpen,
-  hostOptionsEmpty,
-  hostStatusDotStyle,
-  activeHostLabel,
-}: HostPickerTriggerProps) {
-  const pressableStyle = useCallback(
-    ({ hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
-      styles.hostTrigger,
-      Boolean(hovered) && styles.hostTriggerHovered,
-    ],
-    [],
-  );
-  const handlePress = useCallback(() => setIsHostPickerOpen(true), [setIsHostPickerOpen]);
-  return (
-    <Pressable
-      ref={triggerRef}
-      style={pressableStyle}
-      onPress={handlePress}
-      disabled={hostOptionsEmpty}
-    >
-      <View style={hostStatusDotStyle} />
-      <Text style={styles.hostTriggerText} numberOfLines={1}>
-        {activeHostLabel}
-      </Text>
-    </Pressable>
-  );
-}
-
-function HostSwitchOption({
-  serverId,
-  label,
-  selected,
-  active,
-  onPress,
-}: {
-  serverId: string;
-  label: string;
-  selected: boolean;
-  active: boolean;
-  onPress: () => void;
-}) {
-  const connectionStatus = useHostRuntimeConnectionStatus(serverId);
-
-  return (
-    <ComboboxItem
-      label={label}
-      description={formatConnectionStatus(connectionStatus)}
-      selected={selected}
-      active={active}
-      onPress={onPress}
-    />
-  );
-}
 
 function FooterIconButton({
   onPress,
@@ -533,44 +385,24 @@ function AddProjectTooltipContent({
 
 function SidebarFooter({
   theme,
+  onHostSwitch,
   activeServerId,
-  activeHostLabel,
-  hostStatusDotStyle,
-  hostOptions,
-  hostTriggerRef,
-  isHostPickerOpen,
-  setIsHostPickerOpen,
-  handleHostSelect,
-  renderHostOption,
   handleOpenProject,
   handleSettings,
   handleUsage,
 }: {
   theme: SidebarTheme;
   activeServerId: string | null;
-  activeHostLabel: string;
-  hostStatusDotStyle: StyleProp<ViewStyle>;
-  hostOptions: ComboboxOption[];
-  hostTriggerRef: RefObject<ViewInstance | null>;
-  isHostPickerOpen: boolean;
-  setIsHostPickerOpen: Dispatch<SetStateAction<boolean>>;
-  handleHostSelect: (nextServerId: string) => void;
-  renderHostOption: SidebarSharedProps["renderHostOption"];
   handleOpenProject: () => void;
   handleSettings: () => void;
   handleUsage: () => void;
+  onHostSwitch?: () => void;
 }) {
   const newAgentKeys = useShortcutKeys("new-agent");
   return (
     <View style={styles.sidebarFooter}>
       <View style={styles.footerHostSlot}>
-        <HostPickerTrigger
-          triggerRef={hostTriggerRef}
-          setIsHostPickerOpen={setIsHostPickerOpen}
-          hostOptionsEmpty={hostOptions.length === 0}
-          hostStatusDotStyle={hostStatusDotStyle}
-          activeHostLabel={activeHostLabel}
-        />
+        <HostSwitcher serverId={activeServerId} onSwitch={onHostSwitch} />
       </View>
       <View style={styles.footerIconRow}>
         <Tooltip delayDuration={300}>
@@ -609,18 +441,6 @@ function SidebarFooter({
           theme={theme}
         />
       </View>
-      <Combobox
-        options={hostOptions}
-        value={activeServerId ?? ""}
-        onSelect={handleHostSelect}
-        renderOption={renderHostOption}
-        searchable={false}
-        title="Switch host"
-        searchPlaceholder="Search hosts..."
-        open={isHostPickerOpen}
-        onOpenChange={setIsHostPickerOpen}
-        anchorRef={hostTriggerRef}
-      />
     </View>
   );
 }
@@ -628,12 +448,6 @@ function SidebarFooter({
 function MobileSidebar({
   theme,
   activeServerId,
-  activeHostLabel,
-  activeHostStatusColor,
-  hostOptions,
-  hostTriggerRef,
-  isHostPickerOpen,
-  setIsHostPickerOpen,
   projects,
   isInitialLoad,
   isRevalidating,
@@ -647,8 +461,6 @@ function MobileSidebar({
   onScheduleBadgePress,
   handleRefresh,
   handleNewAgent,
-  handleHostSelect,
-  renderHostOption,
   handleOpenProject,
   handleSettings,
   insetsTop,
@@ -822,11 +634,6 @@ function MobileSidebar({
     [windowWidth, insetsTop, insetsBottom],
   );
 
-  const hostStatusDotStyle = useMemo(
-    () => [styles.hostStatusDot, { backgroundColor: activeHostStatusColor }],
-    [activeHostStatusColor],
-  );
-
   const sidebarAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
@@ -896,15 +703,8 @@ function MobileSidebar({
 
             <SidebarFooter
               theme={theme}
+              onHostSwitch={closeToAgent}
               activeServerId={activeServerId}
-              activeHostLabel={activeHostLabel}
-              hostStatusDotStyle={hostStatusDotStyle}
-              hostOptions={hostOptions}
-              hostTriggerRef={hostTriggerRef}
-              isHostPickerOpen={isHostPickerOpen}
-              setIsHostPickerOpen={setIsHostPickerOpen}
-              handleHostSelect={handleHostSelect}
-              renderHostOption={renderHostOption}
               handleOpenProject={handleOpenProject}
               handleSettings={handleSettings}
               handleUsage={handleUsage}
@@ -919,12 +719,6 @@ function MobileSidebar({
 function DesktopSidebar({
   theme,
   activeServerId,
-  activeHostLabel,
-  activeHostStatusColor,
-  hostOptions,
-  hostTriggerRef,
-  isHostPickerOpen,
-  setIsHostPickerOpen,
   projects,
   isInitialLoad,
   isRevalidating,
@@ -938,8 +732,6 @@ function DesktopSidebar({
   onScheduleBadgePress,
   handleRefresh,
   handleNewAgent,
-  handleHostSelect,
-  renderHostOption,
   handleOpenProject,
   handleSettings,
   insetsTop,
@@ -957,11 +749,6 @@ function DesktopSidebar({
     Math.max(MIN_SIDEBAR_WIDTH, viewportWidth - MIN_CHAT_WIDTH),
   );
   const setSidebarWidth = usePanelStore((state) => state.setSidebarWidth);
-  const hostStatusDotStyle = useMemo(
-    () => [styles.hostStatusDot, { backgroundColor: activeHostStatusColor }],
-    [activeHostStatusColor],
-  );
-
   const startWidthRef = useRef(sidebarWidth);
   const resizeWidth = useSharedValue(sidebarWidth);
 
@@ -1056,14 +843,6 @@ function DesktopSidebar({
         <SidebarFooter
           theme={theme}
           activeServerId={activeServerId}
-          activeHostLabel={activeHostLabel}
-          hostStatusDotStyle={hostStatusDotStyle}
-          hostOptions={hostOptions}
-          hostTriggerRef={hostTriggerRef}
-          isHostPickerOpen={isHostPickerOpen}
-          setIsHostPickerOpen={setIsHostPickerOpen}
-          handleHostSelect={handleHostSelect}
-          renderHostOption={renderHostOption}
           handleOpenProject={handleOpenProject}
           handleSettings={handleSettings}
           handleUsage={handleUsageNavigate}
@@ -1334,30 +1113,6 @@ const styles = StyleSheet.create((theme) => ({
   sidebarDragArea: {
     position: "relative",
   },
-  hostTrigger: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-start",
-    gap: theme.spacing[2],
-    minWidth: 0,
-    paddingVertical: theme.spacing[1],
-    paddingHorizontal: theme.spacing[2],
-    borderRadius: theme.borderRadius.lg,
-  },
-  hostTriggerHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  hostStatusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: theme.borderRadius.full,
-  },
-  hostTriggerText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-    flexShrink: 1,
-    minWidth: 0,
-  },
   sidebarFooter: {
     flexDirection: "row",
     alignItems: "center",
@@ -1386,34 +1141,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[1],
-  },
-  hostPickerList: {
-    gap: theme.spacing[2],
-  },
-  hostPickerOption: {
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.colors.surface2,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-  },
-  hostPickerOptionText: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-  },
-  hostPickerCancel: {
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.colors.surface0,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    alignItems: "center",
-  },
-  hostPickerCancelText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   tooltipRow: {
     flexDirection: "row",

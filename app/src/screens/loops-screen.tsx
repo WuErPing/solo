@@ -8,7 +8,7 @@ import { useIsFocused } from "@/hooks/use-is-focused";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { FolderOpen, Loader, Plus, Trash2 } from "lucide-react-native";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { HostHeader } from "@/components/headers/host-header";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useLoopTemplates } from "@/hooks/use-loop-templates";
@@ -169,7 +169,8 @@ function LoopsScreenContent({ serverId }: { serverId: string }) {
 
   return (
     <View style={styles.container}>
-      <MenuHeader
+      <HostHeader
+        serverId={serverId}
         showHome
         title="Loops"
         rightContent={

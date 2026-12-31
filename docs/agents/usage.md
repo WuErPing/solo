@@ -74,6 +74,8 @@ Check `solo-cli agent --help` and `solo-cli loop --help` for the installed versi
 
 On **Home**, **Continue** reopens the last workspace when it is available. Host cards show the computer’s hostname or your saved alias. Select a host name to manage its connections.
 
+On **Projects**, **Recent**, **Inbox**, **Tmux**, **Usage**, **Loops** and **Schedules**, tap the host name under the title to switch computers and stay in the same tool. **Inbox**, **Tmux** and **Usage** also offer **All hosts**. Switching hosts clears the project directory filter in Tmux.
+
 | Where to go | What you can do |
 | --- | --- |
 | [Agent Center](../product/agent-center.md) | Find managed sessions, tmux tools and standalone agent processes across hosts. Use `solo-cli agent discover --json` for one host. |
