@@ -48,7 +48,14 @@ function appendRow(out: string[], text: string, cols: number, caret: number) {
   return position;
 }
 
-export type GridLayout = { lines: string[]; grid: TmuxGrid; starts?: number[] };
+export type GridLayout = {
+  lines: string[];
+  grid: TmuxGrid;
+  starts?: number[];
+  // Only retain the last physical frame. The caret can add blank continuations.
+  source?: string[];
+  caretRow?: number;
+};
 export type ReadingPosition = { line: number; column: number };
 
 // Relate the first visible line to the original capture. One entry per
@@ -87,11 +94,22 @@ export function relocateReading(before: string[], after: string[], pos: ReadingP
   return { line, column: pos.column };
 }
 
-export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number): GridLayout {
+// Wraps depend only on row text and width, except for the old and new
+// caret rows. Reuse slices without measuring Unicode cells a second time.
+function copyWrappedRow(out: string[], previous: GridLayout | undefined, i: number, text: string) {
+  if (!previous?.starts || i === previous.caretRow || previous.source?.[i] !== text) return false;
+  const end = previous.starts[i + 1] ?? previous.lines.length;
+  for (let j = previous.starts[i]; j < end; j++) out.push(previous.lines[j]);
+  return true;
+}
+
+export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number, previous?: GridLayout): GridLayout {
   if (cols < 2 || cols === grid.cols) return { lines, grid };
   if (cols > grid.cols) return { lines, grid: { ...grid, cols } };
   const { cursor } = grid;
   const first = lines.length - cursor.rows;
+  const caretRow = cursor.visible ? first + cursor.y : -1;
+  const reuse = previous?.grid.cols === cols ? previous : undefined;
   const output: string[] = [];
   const starts: number[] = [];
   let history = 0;
@@ -99,11 +117,11 @@ export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number): GridL
   for (let i = 0; i < lines.length; i++) {
     starts.push(output.length);
     if (i === first) history = output.length;
-    const caret = cursor.visible && i === first + cursor.y ? cursor.x : -1;
-    const at = appendRow(output, lines[i], cols, caret);
+    if (i !== caretRow && copyWrappedRow(output, reuse, i, lines[i])) continue;
+    const at = appendRow(output, lines[i], cols, i === caretRow ? cursor.x : -1);
     if (at) position = at;
   }
   const visual = { ...cursor, rows: output.length - history,
     x: position?.x ?? 0, y: (position?.row ?? history) - history, visible: !!position && first >= 0 };
-  return { lines: output, starts, grid: { ...grid, cols, cursor: visual } };
+  return { lines: output, starts, source: lines, caretRow, grid: { ...grid, cols, cursor: visual } };
 }

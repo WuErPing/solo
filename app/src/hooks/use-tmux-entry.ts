@@ -108,7 +108,9 @@ export function useTmuxEntry({ agent, capture, cursor, cols }: ConsoleProps) {
   const session = useEntrySession(program, initial, blocked);
   const ai = useTmuxAssistant(sensitive || blocked ? null : agent, input.draft, capture.content,
     capture.refetch, input.setInputText, input.submit);
-  const grid: TmuxGrid = { cursor, cols, mode: session.mode, editing: session.editing, blocked };
+  const grid = useMemo<TmuxGrid>(() => ({
+    cursor, cols, mode: session.mode, editing: session.editing, blocked,
+  }), [cursor, cols, session.mode, session.editing, blocked]);
   const open = (mode?: EntryMode) => {
     if (!blocked) {
       setPrefix(null);

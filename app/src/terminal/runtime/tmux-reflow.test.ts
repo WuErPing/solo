@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { gridWrite, type TmuxGrid } from "./tmux-grid";
 import { reflowGrid } from "./tmux-reflow";
@@ -9,6 +9,26 @@ const grid: TmuxGrid = {
 };
 
 describe("tmux local wrap", () => {
+  it("reuses wrapped rows without retaining caret padding or stale text across frames", () => {
+    const rows = ["\x1b[31m12345中\x1b[0m", "hello", "$", ""];
+    const previous = reflowGrid(rows, { ...grid, cursor: { ...grid.cursor, x: 17 } }, 4);
+    const captures = [rows, [...rows.slice(0, 1), "changed", "$", ""], ["new top", ...rows], rows.slice(1)];
+    const measure = vi.spyOn(String.prototype, "codePointAt");
+    const updated = reflowGrid([...rows], grid, 4, previous);
+    const calls = measure.mock.calls.length;
+    measure.mockRestore();
+    expect(calls).toBe(1);
+    expect(updated.lines).toEqual(reflowGrid(rows, grid, 4).lines);
+    for (const lines of captures) {
+      for (const cols of [4, 7, 80, 90]) {
+        for (const cursor of [grid.cursor, { ...grid.cursor, y: 0 }, { ...grid.cursor, visible: false }]) {
+          const next = { ...grid, cursor };
+          expect(reflowGrid(lines, next, cols, previous)).toEqual(reflowGrid(lines, next, cols));
+        }
+      }
+    }
+  });
+
   it("preserves ANSI and indentation, counts CJK as two cells and keeps combining marks with their base", () => {
     const source = ["history", "  abc中e\u0301文", "\x1b[31m12345中文\x1b[0m", "last row"];
     const result = reflowGrid(source, grid, 6);

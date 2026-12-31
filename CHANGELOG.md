@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Separated direct keystrokes from draft editing, reading and refresh controls. Added Chinese labels and an explicit way back from the text reader.
 - Fullscreen Codex supports shared paging at the edges. The console only offers earlier tmux output when more history is available.
+- Reduced repeated terminal snapshot transfers during typing and reused unchanged wrapped rows when output updates.
 
 ### 0.23.0 · Usage and scheduling
 

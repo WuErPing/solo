@@ -121,6 +121,7 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
   mockEmulatorHandle: {
     requestFocus: vi.fn(async () => {}),
     writeOutput: vi.fn(),
+    render: vi.fn(),
     clear: vi.fn(),
   },
   emulatorPropsRef: {
@@ -202,6 +203,7 @@ vi.mock("@/components/terminal-emulator", () => ({
       style?: { width?: number | string; height?: string };
     };
   }) {
+    mockEmulatorHandle.render();
     guarded.input = onInput;
     guarded.pull = onGridEdgePull;
     emulatorPropsRef.current = {
@@ -335,6 +337,21 @@ describe("TmuxPaneXtermScreen", () => {
     } finally {
       liveCursor.program = "claude";
     }
+  });
+
+  it("keeps the terminal snapshot off the WebView bridge during native draft edits", () => {
+    liveState.active = true;
+    paneColsRef.current = 87;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    const editor = screen.getByTestId("tmux-xterm-input");
+    mockEmulatorHandle.render.mockClear();
+    for (const value of ["a", "ab", "abc", "abcd"]) fireEvent.change(editor, { target: { value } });
+    expect(mockEmulatorHandle.render).not.toHaveBeenCalled();
+    contentRef.current += "new output";
+    rerender(<TmuxPaneXtermScreen />);
+    expect(mockEmulatorHandle.render).toHaveBeenCalledTimes(1);
+    expect((editor as HTMLInputElement).value).toBe("abcd");
   });
 
   it("pages shared Codex only during live reading and hides redundant history controls", async () => {

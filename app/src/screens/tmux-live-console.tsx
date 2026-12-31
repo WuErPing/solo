@@ -61,6 +61,10 @@ function useCodexPaging(entry: TmuxEntry) {
   return enabled ? page : undefined;
 }
 
+// A native draft edit must not serialize a potentially large snapshot to the
+// DOM. Expose stable handlers that read only the most recently committed entry.
+const GridTerminal = React.memo(TerminalEmulator);
+
 function Surface({ entry, width, terminal, page }: {
   page: ReturnType<typeof useCodexPaging>;
   entry: TmuxEntry; width: ReturnType<typeof useTmuxWidth>["terminal"]; terminal: React.RefObject<TerminalEmulatorHandle | null>;
@@ -71,6 +75,14 @@ function Surface({ entry, width, terminal, page }: {
   const colors = useMemo(() => toXtermTheme(theme.colors.terminal), [theme.colors.terminal]);
   const container = useRef<ViewInstance>(null);
   const [nativeFocus, setNativeFocus] = useState(0);
+  const latest = useRef({ entry, page });
+  useLayoutEffect(() => { latest.current = { entry, page }; });
+  const handlers = useMemo(() => ({
+    onInput: (text: string) => latest.current.entry.receive(text),
+    onGridPaste: (text: string) => latest.current.entry.paste(text),
+    onGridTap: () => latest.current.entry.open(),
+    pull: (edge: "earlier" | "newer") => void latest.current.page?.(edge === "earlier" ? "PageUp" : "PageDown"),
+  }), []);
   const direct = entry.editing && entry.mode === "terminal";
   const focus = entry.focus;
   useLayoutEffect(() => {
@@ -90,11 +102,11 @@ function Surface({ entry, width, terminal, page }: {
   }, [direct, focus]);
   return <View ref={container} collapsable={false} style={styles.terminal}
     onLayout={({ nativeEvent: { layout } }) => setSize(layout)}>
-    <TerminalEmulator ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
+    <GridTerminal ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
       testId="tmux-xterm-surface" convertEol xtermTheme={colors} tmuxGrid={entry.grid}
-      snapshotText={entry.capture.content} onInput={entry.receive}
-      onGridEdgePull={page ? (edge) => void page(edge === "earlier" ? "PageUp" : "PageDown") : undefined}
-      onGridPaste={entry.paste} onGridTap={() => entry.open()}
+      snapshotText={entry.capture.content} onInput={handlers.onInput}
+      onGridEdgePull={page ? handlers.pull : undefined}
+      onGridPaste={handlers.onGridPaste} onGridTap={handlers.onGridTap}
       onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />
     {entry.editing && entry.mode !== "terminal" && (
       <InlineEditor entry={entry} anchor={anchor} width={size.width} height={size.height} />

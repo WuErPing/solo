@@ -604,6 +604,8 @@ The **Interrupt (Ctrl+C)** shortcut sends a key immediately. Slash commands from
 
 The live console separates **Keys** from **Tools**. Keys go straight to the host. Tools include refresh controls, input history and **Read & copy**, which opens the reader with the input panel hidden. Selecting a previous command fills the local editor. **Send continue** submits immediately and requires a matching foreground agent. Chinese controls use the same locale as the width selector.
 
+The native composer updates separately from the terminal WebView. The memoized terminal receives new output, geometry, input mode and focus changes. Its callbacks use the latest committed handlers so a draft edit alone does not resend the screen snapshot. While wrapping, the renderer reuses slices of unchanged rows at the same width. It measures both the previous and current cursor rows again because the cursor can add blank continuations.
+
 `useTmuxEntry` chooses Direct for shells and editors, Compose for coding agents, and AI on explicit request. Switching foreground programs, entering a sensitive prompt, changing screen modes or losing verification invalidates queued input and pending paste confirmations. Live sends require both `guardedTmuxInput` and `tmuxGrid`. The daemon checks the expected program, session, pane PID, synchronized input, copy mode and pane liveness in the tmux command queue.
 
 A clipboard paste goes to the local composer. Confirmed multi-line submissions use `tmux/send_input` mode `paste` with a temporary named buffer. The host uses `paste-buffer -p -r` so applications requesting bracketed paste receive delimiters. It deletes the buffer and excludes the text from command history. Plain keystrokes continue to use ordered raw input.

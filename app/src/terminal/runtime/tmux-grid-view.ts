@@ -99,7 +99,7 @@ export function connectGrid(root: HTMLElement, term: Terminal, write: (text: str
     const key = [term.cols, term.rows, grid.cols, grid.cursor.x, grid.cursor.y, grid.cursor.rows, grid.cursor.visible, grid.cursor.inMode].join("/");
     if (force || key !== painted || changed) {
       const previous = layout?.lines ?? null;
-      layout = reflowGrid(source, grid, term.cols);
+      layout = reflowGrid(source, grid, term.cols, layout);
       const output = gridWrite(force ? null : previous, layout.lines, term.rows, layout.grid.cursor);
       painted = key;
       visibleRows = term.rows;
