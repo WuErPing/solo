@@ -1,5 +1,6 @@
 import { page } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import "@xterm/xterm/css/xterm.css";
 import { TerminalEmulatorRuntime } from "./terminal-emulator-runtime";
 
 vi.mock("@xterm/addon-webgl", () => ({
@@ -16,6 +17,7 @@ interface TerminalSize {
 }
 
 type BrowserTerminal = TerminalSize & {
+  buffer: { active: { viewportY: number; baseY: number } };
   refresh: (start: number, end: number) => void;
   reset: () => void;
 };
@@ -81,6 +83,7 @@ function createTerminalHost(input: {
   const host = document.createElement("div");
   host.style.width = "100%";
   host.style.height = "100%";
+  host.style.overflow = "hidden";
   root.appendChild(host);
   document.body.appendChild(outer);
 
@@ -245,6 +248,85 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(reset).not.toHaveBeenCalled();
   });
 
+  it("scrolls history in both directions and leaves horizontal drags to the browser", async () => {
+    const mounted = createTerminalHost({ width: 360, height: 240, forceCols: 120 });
+    await waitFor({ predicate: () => mounted.sizes.length > 0 });
+    const { buffer } = getBrowserTerminal();
+    mounted.runtime.write({ text: "output\r\n".repeat(150) });
+    await waitFor({ predicate: () => buffer.active.baseY > 100 });
+    const bottom = buffer.active.baseY;
+    const target = mounted.host.querySelector<HTMLElement>(".xterm-screen")!;
+    function touch(type: string, x: number, y: number) {
+      const point = new Touch({ identifier: 1, target, clientX: x, clientY: y });
+      const event = new TouchEvent(type, {
+        bubbles: true, cancelable: true, changedTouches: [point], touches: type === "touchend" ? [] : [point],
+      });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    touch("touchstart", 50, 40);
+    expect(touch("touchmove", 50, 100)).toBe(true);
+    const first = buffer.active.viewportY;
+    expect(first).toBeLessThan(bottom);
+    touch("touchmove", 50, 180);
+    touch("touchend", 50, 180);
+    const older = buffer.active.viewportY;
+    expect(older).toBeLessThan(first);
+
+    touch("touchstart", 190, 100);
+    expect(touch("touchmove", 60, 150)).toBe(false);
+    touch("touchend", 60, 150);
+    expect(buffer.active.viewportY).toBe(older);
+
+    touch("touchstart", 50, 180);
+    touch("touchmove", 50, 40);
+    touch("touchend", 50, 40);
+    expect(buffer.active.viewportY).toBe(bottom);
+
+    mounted.runtime.setPaneSize({ forceCols: 120, fitToWidth: true });
+    await nextFrame();
+    const rowHeight = target.getBoundingClientRect().height / getBrowserTerminal().rows;
+    const beforeFitDrag = buffer.active.viewportY;
+    touch("touchstart", 50, 40);
+    touch("touchmove", 50, 180);
+    touch("touchend", 50, 180);
+    expect(beforeFitDrag - buffer.active.viewportY).toBe(Math.trunc(140 / rowHeight));
+    expect(mounted.inputs).toEqual([]);
+  });
+
+  it("only reports a fresh vertical pull starting at the edge, once on release", async () => {
+    const mounted = createTerminalHost({ width: 360, height: 240, forceCols: 87 });
+    await waitFor({ predicate: () => mounted.sizes.length > 0 });
+    const { buffer } = getBrowserTerminal();
+    const page = vi.fn();
+    mounted.runtime.setCallbacks({ callbacks: { onGridEdgePull: page } });
+    mounted.runtime.write({ text: "row\r\n".repeat(55) });
+    await waitFor({ predicate: () => buffer.active.baseY > 0 });
+    const target = mounted.host.querySelector<HTMLElement>(".xterm-screen")!;
+    function drag(dy: number, dx = 0, cancel = false) {
+      const touch = (type: string, x: number, y: number) => {
+        const point = new Touch({ identifier: 1, target, clientX: x, clientY: y });
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true,
+          changedTouches: [point], touches: type === "touchstart" || type === "touchmove" ? [point] : [] }));
+      };
+      touch("touchstart", 100, 100);
+      touch("touchmove", 100 + dx, 100 + dy);
+      touch(cancel ? "touchcancel" : "touchend", 100 + dx, 100 + dy);
+    }
+    drag(1000);
+    expect(buffer.active.viewportY).toBe(0);
+    drag(30);
+    drag(90, 150);
+    drag(100, 0, true);
+    expect(page).not.toHaveBeenCalled();
+    drag(100);
+    drag(-1000);
+    expect(page.mock.calls).toEqual([["earlier"]]);
+    drag(-100);
+    expect(page.mock.calls).toEqual([["earlier"], ["newer"]]);
+  });
+
   it("never lets the xterm viewport scroll horizontally, even when forceCols expands the host", async () => {
     await page.viewport(900, 600);
     // forceCols makes the host wider than the 360px container, mirroring 1:1
@@ -374,6 +456,23 @@ describe("terminal emulator runtime in a real browser", () => {
 
     const transform = mounted.host.style.transform;
     expect(transform).toMatch(/^scale\(0\.\d+\)$/);
+    // A scaled clipping ancestor must still contain the bottom row of xterm.
+    const screen = mounted.host.querySelector<HTMLElement>(".xterm-screen")!;
+    const checkViewport = () => {
+      const host = mounted.host.getBoundingClientRect();
+      expect(host.bottom).toBeGreaterThanOrEqual(screen.getBoundingClientRect().bottom - 1);
+      expect(Math.abs(host.height - mounted.root.clientHeight)).toBeLessThan(1);
+    };
+    checkViewport();
+    mounted.outer.style.height = "300px";
+    mounted.runtime.resize({ force: true });
+    checkViewport();
+    mounted.runtime.setPaneSize({ forceCols: 120, fitToWidth: false });
+    checkViewport();
+    mounted.runtime.setPaneSize({ fitToWidth: false });
+    checkViewport();
+    mounted.runtime.setPaneSize({ forceCols: 120, fitToWidth: true });
+    checkViewport();
     // The terminal still renders the full native column count.
     const terminal = window.__soloTerminal as { cols: number } | undefined;
     expect(terminal).toBeDefined();
@@ -401,6 +500,20 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(mounted.root.style.width).toBe("100%");
     expect(mounted.root.style.overflowX).toBe("auto");
     expect(mounted.root.style.overflowY).toBe("hidden");
+  });
+
+  it("restores the pan when a wider viewport clamps it before a single resize event", async () => {
+    const { outer, root, sizes } = createTerminalHost({ width: 360, height: 180, forceCols: 120 });
+    await waitFor({ predicate: () => sizes.length > 0 });
+    root.scrollLeft = 160;
+    await nextFrame();
+    expect(root.scrollLeft).toBe(160);
+    outer.style.width = "1600px";
+    expect(root.scrollLeft).toBe(0);
+    outer.style.width = "360px";
+    window.dispatchEvent(new Event("resize"));
+    await nextFrame();
+    expect(root.scrollLeft).toBe(160);
   });
 
   it("does not make the root scrollable in fit mode", async () => {

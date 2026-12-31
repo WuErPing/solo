@@ -93,16 +93,16 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMe
 const piProgram = "#{||:#{==:#{pane_current_command},pi},#{&&:#{==:#{pane_current_command},node},#{m:π*,#{pane_title}}}}"
 const pageableScreen = "#{&&:#{&&:#{alternate_on},#{==:#{pane_in_mode},0}}," + piProgram + "}"
 
-const gridFormat = "#{pane_width} " + pageableScreen + " #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{pane_in_mode} #{pane_dead} #{synchronize-panes} #{pane_pid} #{pane_current_command}"
+const gridFormat = "#{pane_width} " + pageableScreen + " #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{pane_in_mode} #{pane_dead} #{synchronize-panes} #{pane_pid} #{history_size} #{pane_current_command}"
 
 func parseGrid(line string) tmuxPaneMetadata {
-	fields := strings.SplitN(line, " ", 12)
+	fields := strings.SplitN(line, " ", 13)
 	if len(fields) < 2 {
 		return tmuxPaneMetadata{}
 	}
 	cols, _ := strconv.Atoi(fields[0])
 	meta := tmuxPaneMetadata{cols: cols, piPaging: fields[1] == "1"}
-	if len(fields) != 12 || cols < 1 {
+	if len(fields) != 13 || cols < 1 {
 		return meta
 	}
 	var c protocol.TmuxCursor
@@ -121,7 +121,11 @@ func parseGrid(line string) tmuxPaneMetadata {
 	c.Alternate = fields[6] == "1"
 	c.InMode = fields[7] != "0"
 	c.Blocked = fields[8] != "0" || fields[9] != "0"
-	c.Program = fields[11]
+	if lines, err := strconv.Atoi(fields[11]); err == nil && lines >= 0 {
+		c.HistoryLines = &lines
+	}
+	c.Program = fields[12]
+	c.CodexPaging = c.Program == "codex" && c.Alternate && !c.InMode && !c.Blocked
 	c.Blocked = c.Blocked || !programName.MatchString(c.Program)
 	meta.cursor = &c
 	return meta

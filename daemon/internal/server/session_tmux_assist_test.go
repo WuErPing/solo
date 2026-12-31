@@ -11,6 +11,7 @@ import (
 
 	"github.com/WuErPing/solo/daemon/internal/taskdb"
 	"github.com/WuErPing/solo/daemon/internal/tmuxassist"
+	"github.com/WuErPing/solo/protocol"
 )
 
 // Force every tmux subprocess, including the driver's, onto a private socket.
@@ -83,6 +84,13 @@ func TestTmuxAssistantPrivateServer(t *testing.T) {
 	start("auto")
 	wait("succeeded")
 	start("assist")
+	wait("review")
+	session := &Session{tmuxAssist: service}
+	page := &protocol.TmuxSendInputRequest{PaneID: target.PaneID, PanePID: target.PanePID + 1,
+		SessionName: target.SessionName, Mode: "key", Keys: "PageUp", ExpectedProgram: "codex"}
+	if err := session.dispatchTmuxInput(page); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("paging must not take over an active pane: %v", err)
+	}
 	wait("review")
 	service.TakeOver(target.PaneID)
 	wait("cancelled")

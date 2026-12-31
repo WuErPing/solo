@@ -28,6 +28,10 @@ func sendPaneInput(m *protocol.TmuxSendInputRequest) error {
 	return guardedInput(context.Background(), m, "")
 }
 
+func isPagingKey(m *protocol.TmuxSendInputRequest) bool {
+	return m.Mode == "key" && (m.Keys == "PageUp" || m.Keys == "PageDown" || m.Keys == "C-End")
+}
+
 func guardedInput(parent context.Context, m *protocol.TmuxSendInputRequest, guard string) error {
 	if !paneIDPattern.MatchString(m.PaneID) || m.PanePID <= 0 || m.SessionName == "" || m.Keys == "" {
 		return errors.New("invalid pane or empty input")
@@ -39,7 +43,7 @@ func guardedInput(parent context.Context, m *protocol.TmuxSendInputRequest, guar
 		guard = "#{&&:" + livePane + ",#{==:#{pane_current_command}," + m.ExpectedProgram + "}}"
 	}
 	var command string
-	paging := m.Mode == "key" && (m.Keys == "PageUp" || m.Keys == "PageDown" || m.Keys == "C-End")
+	paging := isPagingKey(m)
 	switch m.Mode {
 	case "key":
 		if m.SendEnter || (!paging && !shortcutPattern.MatchString(m.Keys)) {
@@ -57,7 +61,11 @@ func guardedInput(parent context.Context, m *protocol.TmuxSendInputRequest, guar
 		return errors.New("invalid pane input mode")
 	}
 	if paging {
-		if guard == "" {
+		// A Pi request without an explicit program must never page Codex.
+		// The expected-program guard already verifies livePane and the foreground.
+		if m.ExpectedProgram == "codex" {
+			guard = "#{&&:" + guard + ",#{alternate_on}}"
+		} else if guard == "" {
 			guard = pageableScreen
 		} else {
 			guard = "#{&&:" + guard + "," + pageableScreen + "}"

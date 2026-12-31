@@ -5,7 +5,7 @@
 - Status: **Implemented**
 - Author: Andy
 - Created: 2026-06-05
-- Updated: 2026-12-26
+- Updated: 2027-01-01
 
 ## 1. Overview
 
@@ -208,6 +208,14 @@ A host advertising `tmuxGrid` obtains the pane metadata and physical rows in the
 The interactive console always requests the physical grid without `cols`. Without a saved preference, windows with a short side below 600 logical pixels start in Wrap. Wider windows start in Fit. Both the live and legacy consoles use the same three-way selector. The DOM measures the available columns at the original font size. `tmux-reflow.ts` uses xterm's Unicode 11 cell widths to split each physical row and map the cursor and history boundary to display rows. Resizing reuses the captured rows. Patches restore the active SGR style at the first changed row and repaint its continuations. The desktop tmux window and input coordinates stay unchanged. Legacy hosts use xterm's own line wrapping with the docked editor.
 
 `tmux-grid-view.ts` maps the live cell to the xterm viewport, accounting for scrollback, horizontal pan and the scale applied by Fit mode. For a reader above the bottom, it records the physical row and continuation column at the top of the viewport. When the new grid has finished painting, it maps that position back to a display row, bounded by available scrollback. Width and scaling changes apply in a single resize. The original horizontal offset stays in memory only while the pane is mounted. It measures the DOM screen after writes and resizes and sends changed coordinates to the native editor. A bounded native multiline field retains the IME composition while the underlying terminal changes. Only short taps on the live view start input. The native field stays local until explicit submission. Sensitive prompts hide the composer and AI controls.
+
+#### History and fullscreen Codex
+
+The live console shows **Older output** when `cursor.historyLines` exceeds the requested history depth and the request is below 5000 lines. The daemon samples tmux's `history_size` alongside the grid, including on content hash hits. On older grid hosts a frame shorter than the requested range plus the pane height indicates the end of history.
+
+Fullscreen Codex manages its own transcript. For a live, verified Codex pane with `cursor.codexPaging`, the console indicates that paging moves the shared desktop view. Scroll within the captured frame normally. Starting a new vertical drag at the top and pulling down requests `PageUp`. Starting at the bottom and pulling up requests `PageDown`. The header arrow returns to the latest output with `Ctrl+End` and scrolls the local view to the bottom. Pausing refresh keeps gestures local.
+
+A shared page turn requires an explicit Codex target, a live alternate screen and the original session and pane PID. The host checks these conditions again in tmux immediately before dispatch. Editing, sensitive prompts, active assistance, text selection, cancelled touches and short pulls cannot trigger a shared page turn by swiping. Reads can follow a redraw, but the client never retries a paging key. An older host without the capability keeps local scrolling.
 
 #### Fullscreen Pi transcripts
 

@@ -190,8 +190,15 @@ func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, 
 }
 
 func (s *Session) handleTmuxSendInput(m *protocol.TmuxSendInputRequest) {
+	s.finishPaneInput(m.RequestID, m.Keys, m.SendEnter && m.Mode != "paste", s.dispatchTmuxInput(m))
+}
+
+func (s *Session) dispatchTmuxInput(m *protocol.TmuxSendInputRequest) error {
+	if isPagingKey(m) {
+		return s.tmuxAssist.PageIfIdle(m.PaneID, func() error { return sendPaneInput(m) })
+	}
 	s.tmuxAssist.TakeOver(m.PaneID)
-	s.finishPaneInput(m.RequestID, m.Keys, m.SendEnter && m.Mode != "paste", sendPaneInput(m))
+	return sendPaneInput(m)
 }
 
 func (s *Session) handleTmuxSendKeys(m *protocol.TmuxSendKeysRequest) {

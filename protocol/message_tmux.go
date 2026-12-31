@@ -103,15 +103,17 @@ func (m TmuxCapturePaneResponse) MsgType() string { return "tmux/capture_pane/re
 // TmuxCursor uses zero-based coordinates within the live pane, excluding history.
 // genzod
 type TmuxCursor struct {
-	X         int    `json:"x"`
-	Y         int    `json:"y"`
-	Rows      int    `json:"rows"`
-	Visible   bool   `json:"visible"`
-	Alternate bool   `json:"alternate"`
-	InMode    bool   `json:"inMode"`
-	Blocked   bool   `json:"blocked"`
-	Program   string `json:"program"`
-	PanePID   int    `json:"panePid"`
+	HistoryLines *int   `json:"historyLines,omitempty"`
+	CodexPaging  bool   `json:"codexPaging,omitempty"`
+	X            int    `json:"x"`
+	Y            int    `json:"y"`
+	Rows         int    `json:"rows"`
+	Visible      bool   `json:"visible"`
+	Alternate    bool   `json:"alternate"`
+	InMode       bool   `json:"inMode"`
+	Blocked      bool   `json:"blocked"`
+	Program      string `json:"program"`
+	PanePID      int    `json:"panePid"`
 }
 
 // TmuxCapturePaneResponsePayload is the payload for TmuxCapturePaneResponse.

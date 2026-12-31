@@ -55,7 +55,8 @@ const HOST_DIV_STYLE: CSSProperties = {
   width: "100%",
   height: "100%",
   overflow: "hidden",
-  overscrollBehavior: "none",
+  // Let horizontal drags reach the outer scroller in original-width mode.
+  overscrollBehaviorY: "none",
   paddingTop: 0,
   paddingBottom: 0,
   paddingLeft: 0,
@@ -137,6 +138,7 @@ interface TerminalEmulatorProps {
   snapshotText?: string;
   tmuxGrid?: TmuxGrid;
   onGridTap?: () => void;
+  onGridEdgePull?: (direction: "earlier" | "newer") => void;
   onGridPaste?: (text: string) => void;
   onGridAnchor?: (anchor: GridAnchor | null) => void;
   onInitialColsEstimated?: (cols: number) => void;
@@ -211,7 +213,7 @@ export default function TerminalEmulator({
   resizeRequestToken = 0,
   convertEol = false,
   snapshotText,
-  tmuxGrid, onGridTap, onGridAnchor, onGridPaste,
+  tmuxGrid, onGridTap, onGridAnchor, onGridPaste, onGridEdgePull,
   onInitialColsEstimated,
   forceCols,
   fitToWidth = false,
@@ -231,6 +233,7 @@ export default function TerminalEmulator({
   const xtermThemeRef = useRef(xtermTheme);
   const mountCallbacksRef = useRef({
     onInput,
+    onGridEdgePull,
     onResize,
     onTerminalKey,
     onPendingModifiersConsumed,
@@ -244,6 +247,7 @@ export default function TerminalEmulator({
     xtermThemeRef.current = xtermTheme;
     mountCallbacksRef.current = {
       onInput,
+      onGridEdgePull,
       onResize,
       onTerminalKey,
       onPendingModifiersConsumed,
@@ -467,13 +471,14 @@ export default function TerminalEmulator({
     runtimeRef.current?.setCallbacks({
       callbacks: {
         onInput,
+        onGridEdgePull,
         onResize,
         onTerminalKey,
         onPendingModifiersConsumed,
         onOpenExternalUrl: openExternalUrl,
       },
     });
-  }, [onInput, onPendingModifiersConsumed, onResize, onTerminalKey]);
+  }, [onInput, onGridEdgePull, onPendingModifiersConsumed, onResize, onTerminalKey]);
 
   useEffect(() => {
     runtimeRef.current?.setPendingModifiers({ pendingModifiers });

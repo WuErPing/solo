@@ -125,7 +125,7 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
   },
 }));
 
-const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false }));
+const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false, codex: false }));
 vi.mock("@/hooks/use-tmux-capture-pane", () => ({
   useTmuxCapturePane: (
     _serverId: string,
@@ -138,8 +138,8 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
       content: liveState.password ? "Password:\n" : contentRef.current,
       supportsGrid: liveState.active,
       cursor: liveState.active && !liveState.unavailable ? {
-        visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: "claude",
-        alternate: false, inMode: false, blocked: false,
+        visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: liveState.codex ? "codex" : "claude",
+        alternate: liveState.codex, codexPaging: liveState.codex, inMode: false, blocked: false,
       } : undefined,
       isLoading: false,
       isLoadingMore: false,
@@ -147,7 +147,7 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
       refetch: mockRefetch,
       scrollbackLines: 200,
       loadMoreHistory: mockLoadMoreHistory,
-      hasMoreHistory: true,
+      hasMoreHistory: !liveState.codex,
       autoRefresh: autoRefreshRef.current,
       setAutoRefresh: mockSetAutoRefresh,
       paneCols: paneColsRef.current,
@@ -156,7 +156,7 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
 }));
 
 const guarded = vi.hoisted(() => ({
-  enabled: false, send: vi.fn(), input: (_data: string) => {}, list: vi.fn(),
+  enabled: false, send: vi.fn(), pull: undefined as undefined | ((edge: "earlier" | "newer") => void), input: (_data: string) => {}, list: vi.fn(),
 }));
 
 vi.mock("@/utils/focus-terminal", () => ({ requestTerminalFocus: mockEmulatorHandle.requestFocus }));
@@ -164,7 +164,7 @@ vi.mock("@/utils/focus-terminal", () => ({ requestTerminalFocus: mockEmulatorHan
 vi.mock("@/components/terminal-emulator", () => ({
   default: function MockTerminalEmulator({
     onInput,
-    onGridTap,
+    onGridTap, onGridEdgePull,
     snapshotText,
     streamKey,
     forceCols,
@@ -174,6 +174,7 @@ vi.mock("@/components/terminal-emulator", () => ({
   }: {
     onInput: (data: string) => void;
     onGridTap?: () => void;
+    onGridEdgePull?: typeof guarded.pull;
     snapshotText?: string;
     streamKey?: string;
     forceCols?: number;
@@ -185,6 +186,7 @@ vi.mock("@/components/terminal-emulator", () => ({
     };
   }) {
     guarded.input = onInput;
+    guarded.pull = onGridEdgePull;
     emulatorPropsRef.current = {
       streamKey,
       forceCols,
@@ -211,7 +213,7 @@ vi.mock("@/utils/to-xterm-theme", () => ({
 vi.mock("@/utils/tmux-rpc", () => ({
   withLiveTmuxClient: async (_serverId: string, fn: (client: unknown) => Promise<unknown>) => {
     if (guarded.enabled) return fn({
-      getLastServerInfoMessage: () => ({ capabilities: { guardedTmuxInput: true } }),
+      getLastServerInfoMessage: () => ({ capabilities: { guardedTmuxInput: true, tmuxGrid: true } }),
       terminal: { tmuxSendInput: guarded.send },
       tmuxListAgents: guarded.list,
     });
@@ -266,7 +268,7 @@ import { TmuxPaneXtermScreen } from "./tmux-pane-xterm-screen";
 
 describe("TmuxPaneXtermScreen", () => {
   afterEach(() => {
-    liveState.active = false; liveState.password = false; liveState.unavailable = false;
+    liveState.active = false; liveState.password = false; liveState.unavailable = false; liveState.codex = false;
     guarded.enabled = false;
     cleanup();
     useTmuxRecoveryStore.setState({ drafts: {}, widths: {} });
@@ -276,6 +278,56 @@ describe("TmuxPaneXtermScreen", () => {
     paneColsRef.current = null;
     hookArgsRef.current.cols = undefined;
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
+  });
+
+  it("pages shared Codex only during live reading and hides redundant history controls", async () => {
+    guarded.enabled = true;
+    guarded.send.mockResolvedValue({ error: null });
+    liveState.active = true;
+    paneColsRef.current = 87;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    expect(guarded.pull).toBeUndefined();
+    liveState.codex = true;
+    rerender(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByRole("button", { name: "Terminal tools" }));
+    expect(screen.queryByText("Older output")).toBeNull();
+    expect(screen.queryByText("Latest")).toBeNull();
+    expect(screen.getByText(/shared Codex/i)).toBeDefined();
+    guarded.pull?.("earlier");
+    guarded.pull?.("earlier");
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(1));
+    expect(guarded.send).toHaveBeenCalledWith(expect.objectContaining({
+      expectedProgram: "codex", mode: "key", keys: "PageUp", sendEnter: false,
+    }));
+    autoRefreshRef.current = false;
+    rerender(<TmuxPaneXtermScreen />);
+    expect(guarded.pull).toBeUndefined();
+    autoRefreshRef.current = true;
+    liveState.password = true;
+    rerender(<TmuxPaneXtermScreen />);
+    expect(guarded.pull).toBeUndefined();
+    liveState.password = false;
+    rerender(<TmuxPaneXtermScreen />);
+    fireEvent.click(screen.getByTestId("tmux-xterm-surface"));
+    expect(guarded.pull).toBeUndefined();
+  });
+
+  it("honors jump to latest while an earlier page is awaiting its receipt", async () => {
+    guarded.enabled = true;
+    let release!: () => void;
+    guarded.send.mockResolvedValue({ error: null }).mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve({ error: null });
+    }));
+    liveState.active = true;
+    liveState.codex = true;
+    paneColsRef.current = 87;
+    render(<TmuxPaneXtermScreen />);
+    guarded.pull?.("earlier");
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest shared Codex output" }));
+    release();
+    await vi.waitFor(() => expect(guarded.send).toHaveBeenCalledTimes(2));
+    expect(guarded.send.mock.calls.map(([data]) => data.keys)).toEqual(["PageUp", "C-End"]);
   });
 
   it("expands at the prompt and keeps the draft isolated from terminal keystrokes", async () => {

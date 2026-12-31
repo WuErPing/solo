@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - See the host's provider concurrency, waiting tasks, daily run limits and cooldowns alongside quota readings. Open the matching tasks on that host and clear the provider filter in place. Quota cards load independently of the scheduler.
 - Fixed a missing query context when opening the scheduling sheet from Ideas on narrow screens.
+- Restored vertical touch scrolling in the Tmux console across all width modes and horizontal panning in original-width mode.
+- Fit mode now displays the full height of the terminal, including the latest output on narrow screens.
+- Preserved the horizontal scroll position when a rapid resize temporarily fits the entire Tmux pane.
 
 ### 0.22.0 · Task review
 

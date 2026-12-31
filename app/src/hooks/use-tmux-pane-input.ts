@@ -120,14 +120,16 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
   }, [draft.status, dismiss]);
 
   const sendKeys = useCallback(
-    async (keys: string, sendEnter = false, source: "draft" | "shortcut" | "raw" = "shortcut") => {
+    async (keys: string, sendEnter = false, source: "draft" | "shortcut" | "raw" | "page" = "shortcut") => {
       const session = active.current;
       if (!agent || !keys || session?.key !== key) return;
       const current = () => useTmuxRecoveryStore.getState().drafts[key] ?? emptyDraft;
       const previous = current();
       const raw = source === "raw";
       if (outcomeBlocked(raw, previous.status)) return;
-      if (!raw) update(key, { status: "sending", error: undefined });
+      // Reading the shared viewport must not flash a delivery banner or resize the terminal.
+      const reportDelivery = !raw && source !== "page";
+      if (reportDelivery) update(key, { status: "sending", error: undefined });
       await write(keys, raw, async (data) => {
         let dispatched = false;
         try {
@@ -172,7 +174,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
           update(key, failureState(error, dispatched, raw));
           return;
         }
-        if (!raw) {
+        if (reportDelivery) {
           update(key, {
             status: "sent",
             ...(source === "draft" && current().revision === previous.revision ? { text: "" } : {}),

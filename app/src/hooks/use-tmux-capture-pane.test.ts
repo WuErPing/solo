@@ -80,6 +80,23 @@ afterEach(async () => {
 });
 
 describe("useTmuxCapturePane", () => {
+  it("stops offering earlier output at the actual tmux history boundary, including hash hits", async () => {
+    const cursor = { x: 0, y: 0, rows: 55, alternate: true, program: "codex", historyLines: 0 };
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "x\n".repeat(55), contentHash: "a", cursor });
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.cursor).toBeDefined());
+    expect(result.current.hasMoreHistory).toBe(false);
+    act(() => result.current.loadMoreHistory());
+    expect(result.current.scrollbackLines).toBe(200);
+    mockClient.tmuxCapturePane.mockResolvedValue({ changed: false, cursor: { ...cursor, alternate: false, historyLines: 201 } });
+    act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.hasMoreHistory).toBe(true));
+    mockClient.tmuxCapturePane.mockResolvedValue({ content: "x\n".repeat(256), cursor: { ...cursor, alternate: false, historyLines: 201 } });
+    act(() => result.current.loadMoreHistory());
+    await waitFor(() => expect(result.current.content).toBe("x\n".repeat(256)));
+    expect(result.current.hasMoreHistory).toBe(false);
+  });
+
   it("refreshes the remote cursor on a content hash hit", async () => {
     const cursor = { x: 1, y: 4, rows: 20, visible: true, alternate: false, inMode: false,
       blocked: false, program: "bash", panePid: 9 };

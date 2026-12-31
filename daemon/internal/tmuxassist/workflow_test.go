@@ -359,3 +359,21 @@ func TestPromptStampAcrossContextSizes(t *testing.T) {
 		t.Fatal("changed prompt must invalidate approval")
 	}
 }
+
+func TestPageIfIdleProtectsHandoffsUntilReviewExpires(t *testing.T) {
+	r := record{Source: source, Job: Job{Status: "review", Destination: &codex}, Updated: time.Now().Unix()}
+	s := &Service{jobs: map[string]record{source.PaneID: r}}
+	calls := 0
+	page := func() error { calls++; return nil }
+	if err := s.PageIfIdle(codex.PaneID, page); err == nil || calls != 0 {
+		t.Fatal("paged the destination of an active review")
+	}
+	if err := s.PageIfIdle("%999", page); err != nil || calls != 1 {
+		t.Fatal("blocked an unrelated pane")
+	}
+	r.Updated -= 301
+	s.jobs[source.PaneID] = r
+	if err := s.PageIfIdle(codex.PaneID, page); err != nil || calls != 2 {
+		t.Fatal("expired review still blocks paging")
+	}
+}

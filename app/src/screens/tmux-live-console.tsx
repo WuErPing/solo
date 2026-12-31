@@ -63,7 +63,7 @@ function ConsoleBar({ entry }: { entry: TmuxEntry }) {
   </View>;
 }
 
-function Tools({ entry, jump }: { entry: TmuxEntry; jump: () => void }) {
+function Tools({ entry }: { entry: TmuxEntry }) {
   const { capture, input, sensitive } = entry;
   function slash() {
     entry.open("compose");
@@ -80,16 +80,50 @@ function Tools({ entry, jump }: { entry: TmuxEntry; jump: () => void }) {
         { key: "commands", label: "History", onPress: () => entry.showHistory(!entry.history) },
       ]} />}
     <ScrollView horizontal keyboardShouldPersistTaps="always" style={styles.tools}>
-      <ConsoleKey label="Latest" action={jump} />
-      <ConsoleKey label="Refresh" action={capture.refetch} />
-      <ConsoleKey label={capture.autoRefresh ? "Pause" : "Resume"} action={() => capture.setAutoRefresh(!capture.autoRefresh)} />
-      <ConsoleKey label="Older output" action={capture.loadMoreHistory} disabled={!capture.hasMoreHistory || capture.isLoadingMore} />
+      {(!capture.autoRefresh || capture.error) && <ConsoleKey label="Refresh" action={capture.refetch} />}
+      <ConsoleKey label={capture.autoRefresh ? "Pause refresh" : "Resume refresh"} action={() => capture.setAutoRefresh(!capture.autoRefresh)} />
+      {capture.hasMoreHistory && <ConsoleKey label="Older output" action={capture.loadMoreHistory} disabled={capture.isLoadingMore} />}
       <ConsoleKey label="Reader" action={() => router.replace("/tmux-pane")} />
     </ScrollView>
   </>;
 }
 
-function Surface({ entry, width, terminal }: {
+function useCodexPaging(entry: TmuxEntry) {
+  const { capture, grid, input, ai } = entry;
+  const { cursor } = grid;
+  const enabled = cursor.codexPaging && cursor.program === "codex" && cursor.alternate &&
+    !entry.blocked && !entry.editing && !entry.sensitive && !entry.history && !ai.active && !ai.busy &&
+    capture.autoRefresh && !capture.isLoadingMore && input.draft.status !== "failed";
+  const paging = useRef<{ key: string } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = !!enabled;
+    return () => {
+      active.current = false;
+      clearTimeout(timer.current);
+      paging.current = null;
+    };
+  }, [enabled]);
+
+  async function page(key: "PageUp" | "PageDown" | "C-End") {
+    // The pane writer orders an explicit jump after a pending swipe.
+    if (!active.current || (paging.current && (key !== "C-End" || paging.current.key === key))) return;
+    clearTimeout(timer.current);
+    const request = { key };
+    paging.current = request;
+    await input.sendKeys(key, false, "page");
+    // The key receipt can precede the Codex redraw. Retry only the read.
+    if (paging.current === request) timer.current = setTimeout(() => {
+      paging.current = null;
+      capture.refetch();
+    }, 250);
+  }
+  return enabled ? page : undefined;
+}
+
+function Surface({ entry, width, terminal, page }: {
+  page: ReturnType<typeof useCodexPaging>;
   entry: TmuxEntry; width: ReturnType<typeof useTmuxWidth>["terminal"]; terminal: React.RefObject<TerminalEmulatorHandle | null>;
 }) {
   const { theme } = useUnistyles();
@@ -120,6 +154,7 @@ function Surface({ entry, width, terminal }: {
     <TerminalEmulator ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
       testId="tmux-xterm-surface" convertEol xtermTheme={colors} tmuxGrid={entry.grid}
       snapshotText={entry.capture.content} onInput={entry.receive}
+      onGridEdgePull={page ? (edge) => void page(edge === "earlier" ? "PageUp" : "PageDown") : undefined}
       onGridPaste={entry.paste} onGridTap={() => entry.open()}
       onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />
     {entry.editing && entry.mode !== "terminal" && (
@@ -142,24 +177,28 @@ export function TmuxLiveConsole(props: ConsoleProps) {
   const { agent, input, ai } = entry;
   const width = useTmuxWidth(agent, entry.grid.cols);
   const terminal = useRef<TerminalEmulatorHandle>(null);
-  const hint = statusHint(entry);
+  const page = useCodexPaging(entry);
+  const hint = statusHint(entry) ?? (page ? "Pull again at either edge to page shared Codex" : undefined);
   return <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
     <TmuxConsoleHeader title={entry.agentName ?? props.cursor.program}
       subtitle={agent.sessionName + " / " + agent.windowName} width={width}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest output"
+      <Pressable accessibilityRole="button" accessibilityLabel={page ? "Jump to latest shared Codex output" : "Jump to latest output"}
         onPointerDown={Platform.OS === "web" ? (event) => event.preventDefault() : undefined}
-        onPress={() => terminal.current?.scrollToBottom()}
+        onPress={() => {
+          terminal.current?.scrollToBottom();
+          void page?.("C-End");
+        }}
         style={({ pressed }) => [styles.jump, pressed && styles.pressed]}>
         <ArrowDownToLine size={18} color={theme.colors.foregroundMuted} />
       </Pressable>
     </TmuxConsoleHeader>
-    <Surface entry={entry} width={width.terminal} terminal={terminal} />
+    <Surface entry={entry} width={width.terminal} terminal={terminal} page={page} />
     <TmuxSendFeedback draft={input.draft} dismiss={input.dismiss} />
     {hint && <Text style={styles.hint}>{hint}</Text>}
     {!entry.sensitive && <AssistantPanel ai={ai} />}
     {!entry.blocked && !entry.sensitive && entry.history && <ConsoleHistory entry={entry} />}
     {!entry.history && <SlashChoices entry={entry} />}
-    {entry.more && <Tools entry={entry} jump={() => terminal.current?.scrollToBottom()} />}
+    {entry.more && <Tools entry={entry} />}
     <ConsoleBar entry={entry} />
   </KeyboardAvoidingView>;
 }

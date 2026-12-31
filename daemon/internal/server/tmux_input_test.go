@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,5 +162,85 @@ func TestFullScreenPaging(t *testing.T) {
 	}
 	if string(got) != "\x1b[5~\x1b[6~\x1b[1;5F" {
 		t.Fatalf("unexpected keys %q", got)
+	}
+}
+
+func TestCodexPagingRequiresLiveFullscreenAndExplicitTarget(t *testing.T) {
+	if os.Getenv("SOLO_TEST_CODEX_STDIN") == "1" {
+		_, _ = io.Copy(os.Stdout, os.Stdin)
+		return
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("requires tmux")
+	}
+	root, err := os.MkdirTemp("/tmp", "solo-codex-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("TMUX", "")
+	// An isolated, byte-recording foreground process, without launching a real agent.
+	t.Setenv("SOLO_TEST_CODEX_STDIN", "1")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root+"/codex", bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa",
+		`stty raw -echo && printf '\033[?1049h' && exec `+root+"/codex -test.run=^TestCodexPagingRequiresLiveFullscreenAndExplicitTarget$ >"+root+"/got").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	defer exec.Command("tmux", "kill-session", "-t", "qa").Run()
+	m := protocol.TmuxSendInputRequest{SessionName: "qa", Mode: "key", Keys: "PageUp"}
+	if _, err := fmt.Sscan(string(out), &m.PaneID, &m.PanePID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if c := getTmuxPaneMetadata(m.PaneID).cursor; c != nil && c.Program == "codex" && c.Alternate {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := sendPaneInput(&m); err == nil {
+		t.Fatal("Pi paging must not leak into Codex")
+	}
+	c := getTmuxPaneMetadata(m.PaneID).cursor
+	if c == nil || !c.CodexPaging || c.HistoryLines == nil || *c.HistoryLines != 0 {
+		t.Fatalf("missing fullscreen paging or history depth: %+v", c)
+	}
+	m.ExpectedProgram = "codex"
+	for _, key := range []string{"PageUp", "PageDown", "C-End"} {
+		m.Keys = key
+		if err := sendPaneInput(&m); err != nil {
+			t.Fatalf("%s: %v, cursor: %+v", key, err, getTmuxPaneMetadata(m.PaneID).cursor)
+		}
+	}
+	for _, args := range [][]string{{"copy-mode", "-t", m.PaneID}, {"send-keys", "-t", m.PaneID, "-X", "cancel", ";", "set-window-option", "-t", m.PaneID, "synchronize-panes", "on"}} {
+		if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if err := sendPaneInput(&m); err == nil {
+			t.Fatalf("sent a page key after %v", args)
+		}
+	}
+	const want = "\x1b[5~\x1b[6~\x1b[1;5F"
+	var got []byte
+	for i := 0; i < 100; i++ {
+		got, err = os.ReadFile(root + "/got")
+		if len(got) >= len(want) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil || string(got) != want {
+		t.Fatalf("unexpected keys %q (%v)", got, err)
 	}
 }

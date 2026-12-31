@@ -101,6 +101,16 @@ function resolveRange(query: UseQueryResult<Capture>, fallback: Capture | undefi
   };
 }
 
+function canExpandHistory(data: Capture | undefined, requested: number) {
+  if (requested >= MAX_SCROLLBACK_LINES) return false;
+  const cursor = data?.cursor;
+  if (!data || !cursor) return true;
+  if (cursor.historyLines != null) return requested < cursor.historyLines;
+  // Older grid hosts send the physical rows, but no explicit history size.
+  // A short capture already includes everything they can return.
+  return data.content.replace(/\n$/, "").split("\n").length >= cursor.rows + requested;
+}
+
 function hasGrid(client: DaemonClient | null | undefined) {
   return client?.getLastServerInfoMessage?.()?.capabilities?.tmuxGrid;
 }
@@ -218,15 +228,14 @@ export function useTmuxCapturePane(
     });
   }, [client, live, autoRefresh, paneId, refetch]);
 
+  const hasMoreHistory = canExpandHistory(data, scrollbackLines);
   const loadMoreHistory = useCallback(() => {
-    if (!verified || scrollbackLines >= MAX_SCROLLBACK_LINES) return;
+    if (!verified || !hasMoreHistory) return;
     setRange((prev) => ({
       lines: Math.min(prev.lines + SCROLLBACK_INCREMENT, MAX_SCROLLBACK_LINES),
       fallback: data,
     }));
-  }, [verified, scrollbackLines, data]);
-
-  const hasMoreHistory = scrollbackLines < MAX_SCROLLBACK_LINES;
+  }, [verified, hasMoreHistory, data]);
 
   return useMemo(
     () => ({

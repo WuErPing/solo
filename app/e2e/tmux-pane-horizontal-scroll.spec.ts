@@ -93,6 +93,7 @@ setInterval(() => {}, 60_000);
       const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? "");
       const screen = root.querySelector(".xterm-screen") as HTMLElement;
       return { cols: term.cols, font: term.options.fontSize, text: lines.join("").slice(0, 400),
+        lastRowVisible: screen.getBoundingClientRect().bottom <= root.firstElementChild!.getBoundingClientRect().bottom + 1,
         left: root.scrollLeft,
         scaled: screen.getBoundingClientRect().width < screen.offsetWidth - 1,
         pan: getComputedStyle(root).overflowX === "auto" && root.scrollWidth > root.clientWidth,
@@ -119,7 +120,7 @@ setInterval(() => {}, 60_000);
     await expect.poll(async () => (await measure())?.left).toBeGreaterThan(0);
     await fit.click();
     await expect(fit).toHaveAttribute("aria-selected", "true");
-    await expect.poll(measure).toMatchObject({ cols: 200, text, scaled: true, fits: true, left: 0 });
+    await expect.poll(measure).toMatchObject({ cols: 200, text, scaled: true, fits: true, lastRowVisible: true, left: 0 });
     await wrap.click();
     await expect(wrap).toHaveAttribute("aria-selected", "true");
     await expect.poll(measure).toEqual(initial);
@@ -133,6 +134,49 @@ setInterval(() => {}, 60_000);
     await expect(original).toHaveAttribute("aria-selected", "true", { timeout: 15000 });
     await expect.poll(measure).toMatchObject({ left: 0, pan: true, scaled: false });
     expect(execFileSync("tmux", ["display-message", "-p", "-t", sessionName!, "#{pane_width}"], { encoding: "utf8" }).trim()).toBe("200");
+  });
+
+  test("one-finger swipes scroll the live pane in each width mode without starting input", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 600 });
+    await openTmuxPaneXterm(page, sessionName!);
+    const surface = page.getByTestId("tmux-xterm-surface");
+    const offset = () => surface.evaluate(() => {
+      const buffer = window.__soloTerminal?.buffer.active;
+      return buffer?.baseY ? buffer.baseY - buffer.viewportY : -1;
+    });
+    const cdp = await page.context().newCDPSession(page);
+    async function swipe(dx: number, dy: number) {
+      const box = await surface.boundingBox();
+      if (!box) throw new Error("Missing terminal surface");
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      for (let i = -3; i <= 3; i++) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: i === -3 ? "touchStart" : "touchMove",
+          touchPoints: [{ x: x + dx * i / 6, y: y + dy * i / 6 }],
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    try {
+      for (const mode of ["wrap", "original", "fit"]) {
+        await page.getByTestId("tmux-width-" + mode).click();
+        await expect.poll(offset).toBe(0);
+        await swipe(0, 144);
+        await expect.poll(offset).toBeGreaterThan(0);
+        if (mode === "original") {
+          const beforePan = await offset();
+          await swipe(-144, 0);
+          await expect.poll(() => surface.evaluate(root => root.scrollLeft)).toBeGreaterThan(0);
+          expect(await offset()).toBe(beforePan);
+        }
+        await swipe(0, -180);
+        await expect.poll(offset).toBe(0);
+        await expect(page.getByTestId("tmux-xterm-input")).toHaveCount(0);
+      }
+    } finally {
+      await cdp.detach();
+    }
   });
 
   test("retains the visible history row across widths, rotation and returning to live output", async ({ page }) => {

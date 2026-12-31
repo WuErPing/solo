@@ -218,6 +218,31 @@ func (s *Service) stop(r record) bool {
 	return s.save(&r, "cancelled", "Automation stopped. Previously submitted input may still be running.")
 }
 
+func (r record) usesPane(pane string) bool {
+	return active(r.Job.Status) && (r.Source.PaneID == pane ||
+		(r.Job.Destination != nil && r.Job.Destination.PaneID == pane) ||
+		slices.ContainsFunc(r.Job.Actions, func(a Action) bool { return a.Pane == pane }))
+}
+
+// PageIfIdle serializes viewport changes with assistant writes. Reading a
+// transcript must never cancel an automation, even for a stale input target.
+func (s *Service) PageIfIdle(pane string, page func() error) error {
+	if s == nil {
+		return page()
+	}
+	s.io.Lock()
+	defer s.io.Unlock()
+	s.mu.Lock()
+	for _, r := range s.jobs {
+		if r.usesPane(pane) && !expired(r) {
+			s.mu.Unlock()
+			return errors.New("Pane busy with terminal automation. Try paging when it finishes.")
+		}
+	}
+	s.mu.Unlock()
+	return page()
+}
+
 // Manual input wins over an active automation, including handoffs to other panes.
 func (s *Service) TakeOver(pane string) {
 	if s == nil {
@@ -228,10 +253,7 @@ func (s *Service) TakeOver(pane string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.jobs {
-		if !active(r.Job.Status) {
-			continue
-		}
-		if r.Source.PaneID == pane || slices.ContainsFunc(r.Job.Actions, func(a Action) bool { return a.Pane == pane }) {
+		if r.usesPane(pane) {
 			s.stop(r)
 		}
 	}

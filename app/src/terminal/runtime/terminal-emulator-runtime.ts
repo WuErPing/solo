@@ -31,6 +31,7 @@ export interface TerminalEmulatorRuntimeMountInput {
 }
 
 export interface TerminalEmulatorRuntimeCallbacks {
+  onGridEdgePull?: (direction: "earlier" | "newer") => void;
   onInput?: (data: string) => Promise<void> | void;
   onResize?: (input: { rows: number; cols: number }) => Promise<void> | void;
   onTerminalKey?: (input: {
@@ -337,7 +338,7 @@ export class TerminalEmulatorRuntime {
       if (input.root.scrollLeft !== Math.min(max, originalLeft)) originalLeft = input.root.scrollLeft;
     };
     input.root.addEventListener("scroll", rememberPan);
-    const fitAndEmitResize = (force: boolean): void => {
+    const fitAndEmitResize = (force: boolean, restorePan = false): void => {
       const currentTerminal = this.terminal;
       const currentFitAddon = this.fitAddon;
       if (!currentTerminal || !currentFitAddon) {
@@ -378,13 +379,18 @@ export class TerminalEmulatorRuntime {
           const nativeWidth = Math.ceil(cellWidth * forcedCols) + (currentTerminal.options.overviewRuler?.width ?? 0);
           const scale = this.fitToWidth ? Math.min(1, currentRootWidth / nativeWidth) : 1;
           input.host.style.width = nativeWidth + "px";
+          // The host clips its children before the transform scales both axes.
+          input.host.style.height = scale < 1 ? Math.ceil(currentRootHeight / scale) + "px" : "100%";
           input.host.style.flex = "0 0 auto";
           input.host.style.transform = scale < 1 ? "scale(" + scale + ")" : "";
           input.host.style.transformOrigin = scale < 1 ? "top left" : "";
           currentTerminal.resize(forcedCols, Math.max(1, Math.floor(currentRootHeight / (cellHeight * scale))));
-          if (original && (!wasOriginal || appliedWidth !== input.root.clientWidth)) input.root.scrollLeft = originalLeft;
+          if (original && (restorePan || !wasOriginal || appliedWidth !== input.root.clientWidth)) {
+            input.root.scrollLeft = originalLeft;
+          }
         } else {
           input.host.style.width = "100%";
+          input.host.style.height = "100%";
           input.host.style.flex = "1";
           input.host.style.transform = "";
           input.host.style.transformOrigin = "";
@@ -499,7 +505,9 @@ export class TerminalEmulatorRuntime {
     resizeObserver.observe(input.root);
     resizeObserver.observe(input.host);
 
-    const windowResizeHandler = () => fitAndEmitResize(false);
+    // A wide-then-narrow resize can clamp scrollLeft to zero but deliver
+    // only one resize event, with the same final width as before.
+    const windowResizeHandler = () => fitAndEmitResize(false, true);
     window.addEventListener("resize", windowResizeHandler);
     const windowFocusHandler = () => {
       this.handleVisibilityRestore();
@@ -920,18 +928,15 @@ export class TerminalEmulatorRuntime {
     terminal: Terminal;
   }): () => void {
     let touchScrollRemainderPx = 0;
-    const measuredLineHeight =
-      input.host.querySelector<HTMLElement>(".xterm-rows > div")?.getBoundingClientRect().height ??
-      0;
-    const touchScrollLineHeightPx =
-      measuredLineHeight > 0 ? measuredLineHeight : DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+    let touchScrollLineHeightPx = DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
 
     const activeTouch = {
       identifier: -1,
       startX: 0,
       startY: 0,
-      lastX: 0,
       lastY: 0,
+      top: false,
+      bottom: false,
       mode: null as "vertical" | "horizontal" | null,
     };
 
@@ -951,10 +956,17 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
+      // Fit can change the rendered cell height without remounting the terminal.
+      const screen = input.host.querySelector(".xterm-screen");
+      const height = screen?.getBoundingClientRect().height ?? 0;
+      touchScrollLineHeightPx = height > 0 ? height / input.terminal.rows : DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+      const { viewportY, baseY } = input.terminal.buffer.active;
+      const canPull = !!this.callbacks.onGridEdgePull && !input.terminal.hasSelection();
+      activeTouch.top = canPull && viewportY === 0;
+      activeTouch.bottom = canPull && viewportY === baseY;
       activeTouch.identifier = touch.identifier;
       activeTouch.startX = touch.clientX;
       activeTouch.startY = touch.clientY;
-      activeTouch.lastX = touch.clientX;
       activeTouch.lastY = touch.clientY;
       activeTouch.mode = null;
       touchScrollRemainderPx = 0;
@@ -982,21 +994,13 @@ export class TerminalEmulatorRuntime {
         }
       }
 
-      activeTouch.lastX = touch.clientX;
-      activeTouch.lastY = touch.clientY;
-
-      if (activeTouch.mode === "horizontal") {
-        // In original-width mode let the browser/xterm viewport handle
-        // horizontal panning natively.
-        return;
-      }
-
+      // Leave taps and original-width horizontal panning to the browser.
       if (activeTouch.mode !== "vertical") {
         return;
       }
 
-      const deltaY = touch.clientY - activeTouch.lastY;
-      touchScrollRemainderPx += deltaY;
+      touchScrollRemainderPx += touch.clientY - activeTouch.lastY;
+      activeTouch.lastY = touch.clientY;
       const lineDelta = Math.trunc(touchScrollRemainderPx / touchScrollLineHeightPx);
       if (lineDelta !== 0) {
         input.terminal.scrollLines(-lineDelta);
@@ -1007,10 +1011,18 @@ export class TerminalEmulatorRuntime {
     };
 
     const touchEndHandler = (event: TouchEvent) => {
-      const activeTouchEnded = Array.from(event.changedTouches).some(
-        (touch) => touch.identifier === activeTouch.identifier,
-      );
-      if (activeTouchEnded || event.touches.length === 0) {
+      const end = Array.from(event.changedTouches).find((touch) => touch.identifier === activeTouch.identifier);
+      // Reaching an edge, cancelling, selecting and restoring an offset are local.
+      // Only a separate, deliberate pull can move a shared application viewport.
+      if (end && !event.touches.length && activeTouch.mode === "vertical" && !input.terminal.hasSelection()) {
+        const dy = end.clientY - activeTouch.startY;
+        const { viewportY, baseY } = input.terminal.buffer.active;
+        if (Math.abs(dy) >= 56 && Math.abs(dy) > Math.abs(end.clientX - activeTouch.startX)) {
+          if (dy > 0 && activeTouch.top && viewportY === 0) this.callbacks.onGridEdgePull?.("earlier");
+          if (dy < 0 && activeTouch.bottom && viewportY === baseY) this.callbacks.onGridEdgePull?.("newer");
+        }
+      }
+      if (end || event.touches.length === 0) {
         touchScrollRemainderPx = 0;
         activeTouch.identifier = -1;
         activeTouch.mode = null;

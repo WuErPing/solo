@@ -480,6 +480,8 @@ export const TmuxAssistResponseSchema = z.object({
 export type TmuxAssistResponse = z.infer<typeof TmuxAssistResponseSchema>;
 
 export const TmuxCursorSchema = z.object({
+  historyLines: z.number().nullable().optional(),
+  codexPaging: z.boolean().optional(),
   x: z.number(),
   y: z.number(),
   rows: z.number(),
