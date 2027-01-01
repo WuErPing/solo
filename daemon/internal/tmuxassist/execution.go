@@ -184,8 +184,13 @@ func (r *record) prepareInput(f Frame, a Action) string {
 	if a.Kind == "run_command" {
 		// The complete marker never appears in the input echo. Only a line with
 		// this unpredictable token and an exit status is a completion receipt.
-		r.Marker = "SOLO_" + newID()
-		nonce := strings.TrimPrefix(r.Marker, "SOLO_")
+		// Both the echo and receipt are screened for sensitive prompts. A hex
+		// nonce containing "2fa" would look like an authentication request.
+		nonce := newID()
+		for sensitivePrompt.MatchString(nonce) {
+			nonce = newID()
+		}
+		r.Marker = "SOLO_" + nonce
 		keys = "printf '\\nBEGIN_%s\\n' '" + nonce + "' ; sh -c '" + strings.ReplaceAll(a.Value, "'", "'\\''") + "' ; printf '\\nSOLO_%s:%s\\n' '" + nonce + "' \"$?\""
 	}
 	return keys

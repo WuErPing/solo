@@ -18,6 +18,17 @@ func getTmuxPaneMetadata(paneID string) tmuxPaneMetadata {
 	return meta
 }
 
+func waitForFullscreenProgram(t *testing.T, paneID, program string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if c := getTmuxPaneMetadata(paneID).cursor; c != nil && c.Program == program && c.Alternate {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected fullscreen %s, got %+v", program, getTmuxPaneMetadata(paneID).cursor)
+}
+
 func TestGuardedPaneInput(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("requires tmux")
@@ -119,8 +130,9 @@ func TestFullScreenPaging(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires node to simulate the Pi terminal")
 	}
+	// Replace the shell so tmux sees node as the foreground program even under Bash.
 	cmd := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa",
-		`stty raw -echo && printf '\033[?1049h' && node -e 'process.stdin.pipe(process.stdout)' >`+file)
+		`stty raw -echo && printf '\033[?1049h' && exec node -e 'process.stdin.pipe(process.stdout)' >`+file)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -130,12 +142,7 @@ func TestFullScreenPaging(t *testing.T) {
 	if _, err := fmt.Sscan(string(out), &input.PaneID, &input.PanePID); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 100; i++ {
-		if _, err := os.Stat(file); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForFullscreenProgram(t, input.PaneID, "node")
 	input.Keys = "PageUp"
 	if err := sendPaneInput(&input); err == nil {
 		t.Fatal("accepted a fullscreen app other than Pi")
@@ -203,12 +210,7 @@ func TestCodexPagingRequiresLiveFullscreenAndExplicitTarget(t *testing.T) {
 	if _, err := fmt.Sscan(string(out), &m.PaneID, &m.PanePID); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 100; i++ {
-		if c := getTmuxPaneMetadata(m.PaneID).cursor; c != nil && c.Program == "codex" && c.Alternate {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForFullscreenProgram(t, m.PaneID, "codex")
 	if err := sendPaneInput(&m); err == nil {
 		t.Fatal("Pi paging must not leak into Codex")
 	}

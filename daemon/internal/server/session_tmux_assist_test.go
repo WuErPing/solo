@@ -40,8 +40,21 @@ func TestTmuxAssistantPrivateServer(t *testing.T) {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	tm("-f", "/dev/null", "new-session", "-d", "-s", "solo", "-x", "120", "-y", "24", "/bin/bash --noprofile --norc")
+	// A detached pane can exist before Bash has drawn its first prompt.
+	// Wait for an idle shell before asking the assistant to plan a command.
+	startBash := func(args ...string) {
+		t.Helper()
+		pane := tm(append(args, "-P", "-F", "#{pane_id}", "-e", "PS1=solo$ ", "/bin/bash", "--noprofile", "--norc")...)
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if strings.HasSuffix(tm("capture-pane", "-p", "-t", pane), "solo$") {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("no Bash prompt in %s: %q", pane, tm("capture-pane", "-p", "-t", pane))
+	}
 	defer tm("kill-server")
+	startBash("-f", "/dev/null", "new-session", "-d", "-s", "solo", "-x", "120", "-y", "24")
 	ctx := t.Context()
 	term := assistantTerminal{}
 	list := term.List(ctx)
@@ -106,7 +119,7 @@ func TestTmuxAssistantPrivateServer(t *testing.T) {
 		t.Fatal("synchronized pane readable")
 	}
 	tm("set-window-option", "synchronize-panes", "off")
-	tm("new-window", "-d", "-n", "second", "/bin/bash --noprofile --norc")
+	startBash("new-window", "-d", "-n", "second")
 	list = term.List(ctx)
 	if len(list) != 2 {
 		t.Fatal(list)

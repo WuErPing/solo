@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/cryptotest"
 	"time"
 
 	"github.com/WuErPing/solo/protocol"
@@ -93,6 +94,24 @@ func TestReviewAndGuard(t *testing.T) {
 		t.Fatal("sent after prompt changed")
 	}
 }
+
+func TestCommandReceiptDoesNotTriggerSensitivePrompt(t *testing.T) {
+	// Exercise a repeatable sequence of hex IDs, including ones containing "2fa".
+	cryptotest.SetGlobalRandom(t, 1)
+	for range 1024 {
+		var r record
+		keys := r.prepareInput(Frame{}, Action{Kind: "run_command", Value: "pwd"})
+		for _, screen := range []string{keys, r.Marker + ":0\n$"} {
+			if (Frame{Screen: screen}).protected() {
+				t.Fatalf("generated a sensitive prompt: %q", screen)
+			}
+		}
+	}
+	if !(Frame{Screen: "Enter 2FA:"}).protected() {
+		t.Fatal("missed a real authentication prompt")
+	}
+}
+
 func TestNeverReplay(t *testing.T) {
 	f := &fakeTerminal{frame: Frame{Program: "bash", Screen: "$ ", Identity: "first"}}
 	db := &memory{}

@@ -1,5 +1,4 @@
 /** @vitest-environment jsdom */
-import { DatabaseSync } from "node:sqlite";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -31,6 +30,8 @@ vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => runtime.visible
 vi.mock("@/stores/local-ideas", () => import("@/stores/local-ideas.native"));
 vi.mock("expo-sqlite", () => ({
   openDatabaseSync: () => {
+    // Node 22 omits node:sqlite from the builtins Vitest externalizes for jsdom.
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
     const db = new DatabaseSync(":memory:");
     return {
       execSync: (sql: string) => db.exec(sql),
