@@ -112,6 +112,33 @@ func TestChannelHandshakeEstablishes(t *testing.T) {
 	}
 }
 
+func TestOnOpenAfterHandshake(t *testing.T) {
+	pub, _, err := e2ee.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &failSendTransport{}
+	client := e2ee.NewClientChannel(transport, pub)
+	defer client.Close()
+
+	// Deliver ready synchronously so registration always loses the race.
+	transport.handler([]byte(`{"type":"e2ee_ready"}`))
+	if !client.IsOpen() {
+		t.Fatal("expected an open channel before registering OnOpen")
+	}
+	calls := 0
+	client.OnOpen(func() {
+		if !client.IsOpen() {
+			t.Error("expected the callback to observe an open channel")
+		}
+		calls++
+	})
+	transport.handler([]byte(`{"type":"e2ee_ready"}`))
+	if calls != 1 {
+		t.Fatalf("late OnOpen calls = %d, want 1", calls)
+	}
+}
+
 func TestChannelBidirectionalMessages(t *testing.T) {
 	daemonTransport, clientTransport := newTransportPair()
 

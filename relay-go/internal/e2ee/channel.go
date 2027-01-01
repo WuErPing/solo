@@ -187,11 +187,19 @@ func (c *EncryptedChannel) OnMessage(fn func([]byte)) {
 	c.mu.Unlock()
 }
 
-// OnOpen registers a callback that fires when the channel enters the open state.
+// OnOpen calls fn once when the channel opens, or immediately if already open.
+// Registrations after close are ignored.
 func (c *EncryptedChannel) OnOpen(fn func()) {
 	c.mu.Lock()
-	c.onOpenFns = append(c.onOpenFns, fn)
+	state := c.state
+	if state == stateHandshaking {
+		c.onOpenFns = append(c.onOpenFns, fn)
+	}
 	c.mu.Unlock()
+
+	if state == stateOpen {
+		fn()
+	}
 }
 
 // OnClose registers a callback that fires when the channel closes.
@@ -339,6 +347,7 @@ func (c *EncryptedChannel) transitionToOpen() {
 	c.pendingSends = nil
 	sharedKey := c.sharedKey
 	cbs := c.onOpenFns
+	c.onOpenFns = nil
 	c.mu.Unlock()
 
 	for _, cb := range cbs {
