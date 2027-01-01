@@ -46,6 +46,60 @@ function setup() {
 describe("tmux grid interaction", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("requests a page once at the top and releases history on return, skipping hidden caret layout", () => {
+    const { term, input, view, scroll, frame, root } = setup();
+    const onHistory = vi.fn();
+    const read = vi.spyOn(root, "getBoundingClientRect");
+    view.update({ ...input, text: "line\n".repeat(100), onHistory });
+    term.buffer.active.baseY = 94;
+    for (const viewportY of [60, 20, 3, 2, 0]) {
+      term.buffer.active.viewportY = viewportY;
+      scroll();
+      frame();
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(onHistory.mock.calls).toEqual([["older"]]);
+    view.jumpToLatest();
+    expect(onHistory.mock.calls).toEqual([["older"], ["latest"]]);
+    view.dispose();
+  });
+
+  it("keeps focus when a rolling blank row consumes the wire sentinel", () => {
+    const { input, term, view } = setup();
+    const onMiss = vi.fn();
+    const editing = { ...input, grid: { ...grid, editing: true }, onMiss };
+    view.update({ ...editing, hash: "1", text: "a\nb\n\n" });
+    term.blur.mockClear();
+    view.update({ ...editing, hash: "2", text: "", patch: {
+      base: "1", drop: 1, keep: 3, rows: [""], tail: 0,
+    } });
+    expect(onMiss).not.toHaveBeenCalled();
+    expect(term.blur).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
+  it("applies ordered patches while a write is pending and paints only the latest frame", () => {
+    const { input, view, write } = setup();
+    const commits: (() => void)[] = [];
+    write.mockClear().mockImplementation((_text, done) => { commits.push(done); });
+    view.update({ ...input, text: "a\nb\nc\n", hash: "1" });
+    for (const n of [2, 3, 4]) {
+      view.update({ ...input, hash: String(n), text: "", patch: {
+        base: String(n - 1), drop: 0, keep: 2, tail: 1, rows: [String(n)],
+      } });
+    }
+    expect(write).toHaveBeenCalledOnce();
+    commits.shift()!();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls.at(-1)?.[0]).toContain("4");
+    commits.shift()!();
+    const miss = vi.fn();
+    view.update({ ...input, text: "", hash: "6", patch: { base: "5", drop: 0, keep: 1, rows: [], tail: 1 }, onMiss: miss });
+    expect(miss).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledTimes(2);
+    view.dispose();
+  });
+
   it("does not focus on a drag, copy selection, or when viewing history", () => {
     const { pointer, term, view, input } = setup();
     expect(term.options.disableStdin).toBe(true);

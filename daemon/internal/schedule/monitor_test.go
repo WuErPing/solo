@@ -31,3 +31,24 @@ func TestOverviewWorkerWarningAndTimeline(t *testing.T) {
 		t.Fatal("stale provider", a)
 	}
 }
+
+func TestHomeRowsAgreeWithOverview(t *testing.T) {
+	st := NewStore()
+	st.Ideas.records["note"] = protocol.Idea{ID: "note"}
+	st.Ideas.records["done"] = protocol.Idea{ID: "done", Runs: []protocol.IdeaRun{{Status: "failed", StartedAt: "now", Summary: "private"}}}
+	st.schedules["sched"] = &protocol.StoredSchedule{ID: "sched", Status: "active", Prompt: "demo"}
+	full, err := st.Overview(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.HomeRows(nil)
+	if err != nil || len(rows) != len(full) || len(rows) != 2 {
+		t.Fatal(len(rows), err)
+	}
+	for i, row := range rows {
+		expected := full[i]
+		if row.Status != expected.Status || row.LastStatus != expected.LastStatus || row.LastAt != expected.LastAt || row.Summary != "" || row.ID != expected.ID {
+			t.Fatalf("%+v vs %+v", row, expected)
+		}
+	}
+}

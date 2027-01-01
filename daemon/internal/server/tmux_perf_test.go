@@ -58,10 +58,10 @@ func TestPaneFrameBudget(t *testing.T) {
 	previous := strings.Repeat(strings.Repeat("a", 90)+"\n", 200) + "old\n"
 	next := strings.TrimSuffix(previous, "old\n") + "new\n"
 	hash := computeContentHash(previous)
-	if frames.update(pane, 90, nil, hash, previous) != nil {
+	if frames.update(pane, tmuxPaneMetadata{cols: 90}, nil, hash, previous) != nil {
 		t.Fatal("unexpected initial patch")
 	}
-	delta := frames.update(pane, 90, &hash, computeContentHash(next), next)
+	delta := frames.update(pane, tmuxPaneMetadata{cols: 90}, &hash, computeContentHash(next), next)
 	wire, err := json.Marshal(delta)
 	if err != nil || delta == nil || len(wire) > len(next)/20 {
 		t.Fatalf("patch exceeds 5%% budget: %s", wire)
@@ -73,13 +73,13 @@ func TestPaneFrameBudget(t *testing.T) {
 	}{
 		{3, 90, "stale"}, {4, 90, hash}, {3, 80, hash},
 	} {
-		frames.update(pane, 90, nil, hash, previous)
+		frames.update(pane, tmuxPaneMetadata{cols: 90}, nil, hash, previous)
 		other := &protocol.TmuxPaneInfo{PaneID: "%1", PanePID: miss.pid}
-		if frames.update(other, miss.cols, &miss.base, "new", next) != nil {
+		if frames.update(other, tmuxPaneMetadata{cols: miss.cols}, &miss.base, "new", next) != nil {
 			t.Fatal("need a full snapshot")
 		}
 	}
-	frames.update(pane, 90, nil, hash, strings.Repeat("x", 2<<20+1))
+	frames.update(pane, tmuxPaneMetadata{cols: 90}, nil, hash, strings.Repeat("x", 2<<20+1))
 	if frames.body != "" {
 		t.Fatal("oversized frame retained")
 	}
@@ -170,4 +170,97 @@ func BenchmarkPaneDelta(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestTmuxControlAndHistory(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("requires tmux")
+	}
+	root, err := os.MkdirTemp("/tmp", "solo-live-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("TMUX", "")
+	t.Setenv("SOLO_TMUX_CONTROL", "1")
+	tm := func(a ...string) string {
+		t.Helper()
+		b, e := exec.Command("tmux", a...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v %v %s", a, e, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	id := tm("-f", "/dev/null", "new-session", "-d", "-s", "pages", "-x", "85", "-y", "22", "-P", "-F", "#{pane_id}", "seq 1 650; cat")
+	defer tm("kill-server")
+	updates := make(chan struct{}, 1)
+	w := NewTmuxPaneWatcher(nil, func(protocol.WSOutboundMessage) {
+		select {
+		case updates <- struct{}{}:
+		default:
+		}
+	})
+	defer w.Stop()
+	deadline := time.Now().Add(4 * time.Second)
+	for !w.control("pages", id) || !strings.Contains(tm("capture-pane", "-p", "-t", id), "650") {
+		if time.Now().After(deadline) {
+			t.Fatal("stream not ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if size := tm("display-message", "-p", "-t", id, "#{pane_width}x#{pane_height}"); size != "85x22" {
+		t.Fatal(size)
+	}
+	original, meta, err := captureTmuxPane(id, -200, 0)
+	if err != nil || meta.pane == nil {
+		t.Fatal(err)
+	}
+	req := &protocol.TmuxCapturePaneRequest{PaneID: id, SessionName: "pages", PanePID: meta.pane.PanePID}
+	var frames paneFrames
+	frames.update(meta.pane, meta, nil, "base", original)
+	page, ok := frames.refresh(req, 400)
+	full, _, err := captureTmuxPane(id, -400, 0)
+	if !ok || err != nil || page.content != full {
+		t.Fatal("page mismatch", ok, err)
+	}
+	frames.update(meta.pane, page.meta, nil, "page", page.content)
+	// Repeated requests cannot indefinitely reuse an unverified prefix.
+	frames.captured = time.Now().Add(-10 * time.Second)
+	baseHash := "page"
+	req.LastContentHash = &baseHash
+	rebased, err := frames.read(req, -400, 0)
+	if err != nil || rebased.content != full || !rebased.meta.historyRead.After(frames.captured) {
+		t.Fatal("missing full history recheck", err)
+	}
+	select {
+	case <-updates:
+	default:
+	}
+	tm("send-keys", "-t", id, "after-page", "Enter")
+	select {
+	case <-updates:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing activity")
+	}
+	next, ok := frames.refresh(req, 400)
+	full, _, err = captureTmuxPane(id, -400, 0)
+	if !ok || err != nil || next.content != full || !strings.Contains(full, "after-page") {
+		t.Fatal("real-time mismatch", ok, err)
+	}
+}
+
+func TestRollingFrameBudget(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&b, "%04d %s\n", i, strings.Repeat("x", 90))
+	}
+	before := b.String()
+	_, tail, _ := strings.Cut(before, "\n")
+	delta := paneDelta(before, tail+"new\n", "0123456789abcdef")
+	data, err := json.Marshal(delta)
+	if err != nil || delta == nil || delta.Drop != 1 || len(data) >= 1024 {
+		t.Fatal("rolling frame exceeds budget", len(data), err)
+	}
+	t.Logf("rolling row, full=%d B delta=%d B", len(before), len(data))
 }

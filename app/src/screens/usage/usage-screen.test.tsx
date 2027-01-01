@@ -8,11 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageResult } from "@/hooks/use-usage";
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { useUsageLayouts } from "@/stores/usage-layout";
-import { UsageEditor } from "./usage-order";
+import { UsageCards, UsageEditor } from "./usage-order";
 import { UsageDashboardScreen } from "./usage-dashboard-screen";
 import { UsageScreen } from "@/screens/usage/usage-screen";
 
-const { usageResult } = vi.hoisted(() => ({
+const { usageResult, schedule } = vi.hoisted(() => ({
+  schedule: vi.fn(),
   usageResult: {
     current: null as UsageResult | null,
   },
@@ -47,7 +48,7 @@ vi.mock("@/hooks/use-aggregated-usage", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({ useHostAvailability: () => "online" }));
-vi.mock("../tasks/use-tasks", () => ({ useUsageSchedule: () => undefined }));
+vi.mock("../tasks/use-tasks", () => ({ useUsageSchedule: schedule }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   View: ({ children, testID, accessibilityLabel, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -205,6 +206,14 @@ describe("UsageScreen", () => {
     container?.remove();
     container = null;
     usageResult.current = null;
+  });
+
+  it("keeps cached cards rendered but disables offscreen scheduler reads", async () => {
+    const group = { serverId: "far", snapshots: [makeUsageQuotaSnapshot({ provider: "kimi" })], errors: {} };
+    await act(async () => { root?.render(<UsageCards group={group} active={false} now={0} onEdit={vi.fn()} />); });
+    expect(schedule).toHaveBeenLastCalledWith("far", true, false);
+    await act(async () => { root?.render(<UsageCards group={group} active now={0} onEdit={vi.fn()} />); });
+    expect(schedule).toHaveBeenLastCalledWith("far", true, true);
   });
 
   it("retains direct drag handles on phones if other hosts have no cards", async () => {

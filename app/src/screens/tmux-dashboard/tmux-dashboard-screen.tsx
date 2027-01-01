@@ -23,7 +23,9 @@ import {
   type TmuxAgentOrPane,
 } from "@/hooks/use-tmux-agents";
 import { useTmuxStatusLines, tmuxStatusLineQueryKey } from "@/hooks/use-tmux-status-lines";
-import { tmuxCapturePanePanePrefix } from "@/hooks/use-tmux-capture-pane";
+import { beginPaneOpen } from "@/hooks/tmux-frame";
+import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
+import { DEFAULT_SCROLLBACK_LINES, tmuxCapturePanePanePrefix } from "@/hooks/use-tmux-capture-pane";
 import { useTmuxNewSession } from "@/hooks/use-tmux-new-session";
 import { useTmuxKillSession } from "@/hooks/use-tmux-kill-session";
 import { useTmuxDeleteCommandHistory } from "@/hooks/use-tmux-delete-command-history";
@@ -222,6 +224,8 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
 
   const openPane = (item: TmuxAgentOrPane, xterm: boolean) => {
     setSelectedAgent(item);
+    const target = useTmuxRecoveryStore.getState().target;
+    if (target) beginPaneOpen(getHostRuntimeStore().getClient(item.serverId), target, DEFAULT_SCROLLBACK_LINES);
     router.push(xterm ? "/tmux-pane-xterm" : "/tmux-pane");
   };
 

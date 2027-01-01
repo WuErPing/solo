@@ -19,6 +19,13 @@ import {
 } from "@/utils/terminal-keys";
 import { renderTerminalSnapshotToAnsi } from "./terminal-snapshot";
 
+// Android WebView can composite the tmux grid on a single canvas, avoiding
+// hundreds of DOM cell mutations per swipe. The add-on falls back to DOM
+// rendering when context creation fails or the context is lost.
+export function shouldUseGridGpu(width: number, snapshot: boolean, agent: string) {
+  return width <= 0 || width >= 600 || (snapshot && /Android.*\bwv\b/i.test(agent));
+}
+
 export interface TerminalEmulatorRuntimeMountInput {
   root: HTMLDivElement;
   host: HTMLDivElement;
@@ -292,9 +299,9 @@ export class TerminalEmulatorRuntime {
     };
     registerProtocolQuerySuppression();
 
-    const isLikelyMobile = input.root.offsetWidth > 0 && input.root.offsetWidth < 600;
+    const accelerate = shouldUseGridGpu(rootWidth, !!input.fixedFontSize, navigator.userAgent);
     let webglAddonRaf: number | null = null;
-    if (!isLikelyMobile) {
+    if (accelerate) {
       webglAddonRaf = requestAnimationFrame(() => {
         webglAddonRaf = null;
         try {
@@ -304,8 +311,10 @@ export class TerminalEmulatorRuntime {
             disposeWebglRenderer();
           });
           terminal.loadAddon(webglAddon);
-          imageAddon = new ImageAddon();
-          terminal.loadAddon(imageAddon);
+          if (rootWidth <= 0 || rootWidth >= 600) {
+            imageAddon = new ImageAddon();
+            terminal.loadAddon(imageAddon);
+          }
           registerProtocolQuerySuppression();
           this.fitAndEmitResize?.(true);
         } catch {

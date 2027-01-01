@@ -55,18 +55,27 @@ func computeContentHash(content string) string {
 }
 
 type tmuxPaneMetadata struct {
-	pane     *protocol.TmuxPaneInfo
-	cols     int
-	piPaging bool
-	cursor   *protocol.TmuxCursor
+	pane         *protocol.TmuxPaneInfo
+	cols         int
+	historyLimit int
+	historyRead  time.Time
+	piPaging     bool
+	cursor       *protocol.TmuxCursor
 }
 
 func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMetadata, error) {
+	return captureTmuxRange(paneID, startLine, cols, 0)
+}
+
+func captureTmuxRange(paneID string, startLine, cols, end int) (string, tmuxPaneMetadata, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCommandTimeout)
 	defer cancel()
 	// Read metadata and physical rows in the same tmux command queue. -J
 	// joins soft wraps and destroys the mapping from cursor_y to screen row.
-	args := []string{"display-message", "-p", "-t", paneID, gridFormat + "\n#{pane_id}\t#{session_name}\t#{pane_index}\t#{window_name}\t#{pane_current_path}", ";", "capture-pane", "-t", paneID, "-p", "-e", "-S", strconv.Itoa(startLine)}
+	args := []string{"display-message", "-p", "-t", paneID, gridFormat + "\n#{history_limit}\t#{pane_id}\t#{session_name}\t#{pane_index}\t#{window_name}\t#{pane_current_path}", ";", "capture-pane", "-t", paneID, "-p", "-e", "-S", strconv.Itoa(startLine)}
+	if end < 0 {
+		args = append(args, "-E", strconv.Itoa(end))
+	}
 	if cols > 0 {
 		args = append(args, "-J")
 	}
@@ -83,6 +92,8 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMe
 	if !ok {
 		return "", tmuxPaneMetadata{}, fmt.Errorf("missing pane metadata")
 	}
+	limit, identity, _ := strings.Cut(identity, "\t")
+	meta.historyLimit, _ = strconv.Atoi(limit)
 	fields := strings.SplitN(identity, "\t", 5)
 	if len(fields) == 5 && meta.cursor != nil && fields[0] == paneID {
 		index, _ := strconv.Atoi(fields[2])

@@ -30,11 +30,13 @@ type TmuxPaneWatcher struct {
 	stopCh               chan struct{}
 	wake                 chan struct{}
 	paneUntil, listUntil time.Time
+	controls             map[string]*controlLease
 }
 
 func NewTmuxPaneWatcher(logger *slog.Logger, broadcast func(protocol.WSOutboundMessage)) *TmuxPaneWatcher {
 	return &TmuxPaneWatcher{
 		logger:       logger,
+		controls:     make(map[string]*controlLease),
 		broadcast:    broadcast,
 		interval:     defaultTmuxWatchInterval,
 		lastActivity: make(map[string]int64),
@@ -141,6 +143,10 @@ func (w *TmuxPaneWatcher) poll() {
 		return
 	}
 
+	w.notify(changed)
+}
+
+func (w *TmuxPaneWatcher) notify(changed []string) {
 	w.broadcast(protocol.NewSessionMessage(&protocol.TmuxPaneChangedNotification{
 		Type: "tmux/pane_changed",
 		Payload: protocol.TmuxPaneChangedPayload{

@@ -52,9 +52,8 @@ export async function initializeHostRuntime(args: {
     signal,
   } = args;
 
-  const settings = await loadSettings();
+  const [settings] = await Promise.all([loadSettings(), store.loadFromStorage()]);
   const isDesktopManaged = shouldManageDesktop && settings.manageBuiltInDaemon;
-  await store.loadFromStorage();
 
   if (!isDesktopManaged) {
     setPhase("connecting");

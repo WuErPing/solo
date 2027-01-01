@@ -117,6 +117,10 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
     })),
   });
 
+  const refreshers = useMemo(() => new Map(connectedHosts.map(h =>
+    [h.serverId, providerRefresh(queryClient, h.serverId)] as const
+  )), [connectedHosts, queryClient]);
+
   const result = useMemo(() => {
     const groups: AggregatedUsageGroup[] = [];
     let anyError: string | null = null;
@@ -147,7 +151,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
           serverId: host.serverId,
           serverLabel: host.serverLabel,
           saved: query.data.saved,
-          refreshProvider: online && !query.data.saved ? providerRefresh(queryClient, host.serverId) : undefined,
+          refreshProvider: online && !query.data.saved ? refreshers.get(host.serverId) : undefined,
           snapshots: query.data.snapshots ?? [],
           errors: query.data.errors ?? {},
           cachedAt: query.data.cachedAt ?? null,
@@ -166,7 +170,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
       isRevalidating,
       error: anyError,
     };
-  }, [queries, connectedHostIds, configuredHosts, queryClient]);
+  }, [queries, connectedHostIds, configuredHosts, refreshers]);
 
   const refreshAll = useCallback(
     (options?: { forceRefresh?: boolean }) => {

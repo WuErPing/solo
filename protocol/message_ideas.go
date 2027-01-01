@@ -85,8 +85,9 @@ type Idea struct {
 
 // genzod
 type IdeasRequest struct {
-	Mode     string `json:"mode,omitempty"`
-	Expected string `json:"expected,omitempty"`
+	WatchHome bool   `json:"watchHome,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	Expected  string `json:"expected,omitempty"`
 
 	Source    string    `json:"source,omitempty"`
 	Before    int       `json:"before,omitempty"`
@@ -221,3 +222,10 @@ type SchedulerSnapshot struct {
 	Workflows       []WorkflowSummary `json:"workflows,omitempty"`
 	Warning         string            `json:"warning,omitempty"`
 }
+
+type HomeChanged struct {
+	Type    string   `json:"type"`
+	Payload struct{} `json:"payload"`
+}
+
+func (m HomeChanged) MsgType() string { return "tasks/home_changed" }

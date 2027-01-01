@@ -78,12 +78,13 @@ function movable(cards: Cards, id: string) {
   return cards.visible.some((other) => other !== id && cards.pinned.includes(other) === cards.pinned.includes(id));
 }
 
-export function UsageCards({ group, now, onEdit, list }: {
+export function UsageCards({ group, now, onEdit, list, active = true }: {
+  active?: boolean;
   group: Group; now: number; onEdit: () => void;
   list?: { refreshing: boolean; onRefresh: () => void };
 }) {
   const cards = useCards(group);
-  const overview = useUsageSchedule(group.serverId, cards.visible.length > 0);
+  const overview = useUsageSchedule(group.serverId, cards.visible.length > 0, active);
   if (!cards.visible.length) {
     if (!cards.hidden.length) return null;
     return <View style={styles.empty}>

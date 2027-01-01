@@ -49,7 +49,7 @@ vi.mock("@xterm/xterm", () => ({
   },
 }));
 
-import { TerminalEmulatorRuntime } from "./terminal-emulator-runtime";
+import { TerminalEmulatorRuntime, shouldUseGridGpu } from "./terminal-emulator-runtime";
 
 interface StubTerminal {
   write: (text: string, callback?: () => void) => void;
@@ -106,6 +106,14 @@ function createRuntimeWithTerminal(): {
 }
 
 describe("terminal-emulator-runtime", () => {
+  it("uses the GPU for narrow Android snapshot WebViews while preserving the mobile browser renderer", () => {
+    const ua = "Mozilla/5.0 (Linux; Android 16; device Build/test; wv)";
+    expect(shouldUseGridGpu(380, true, ua)).toBe(true);
+    expect(shouldUseGridGpu(380, false, ua)).toBe(false);
+    expect(shouldUseGridGpu(380, true, "Mozilla/5.0 (Linux; Android 16)")).toBe(false);
+    expect(shouldUseGridGpu(380, true, "iPhone")).toBe(false);
+    expect(shouldUseGridGpu(1000, false, "desktop")).toBe(true);
+  });
   const originalWindow = (globalThis as { window?: unknown }).window;
 
   beforeEach(() => {

@@ -55,14 +55,12 @@ func (s *Session) taskAction(m *protocol.IdeasRequest, out *protocol.IdeasRespon
 		checks, err := s.inspectTask(m)
 		out.Checks = checks
 		return err
-	case "overview", "home":
+	case "home":
+		return s.readHome(m.WatchHome, out)
+	case "overview":
 		rows, err := taskOverview(st, s.loopStore)
 		if err != nil {
 			return err
-		}
-		if m.Action == "home" {
-			homeSummary(rows, out)
-			return nil
 		}
 		out.Tasks = rows
 	}

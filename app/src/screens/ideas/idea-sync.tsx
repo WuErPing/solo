@@ -43,11 +43,11 @@ export function HostIdeaSync({ serverId, book }: { serverId: string; book: IdeaL
     let timer: ReturnType<typeof setTimeout> | undefined;
     const request = requestIdeas(serverId, client);
     async function sync(delay: number) {
-      if (!book.snapshot().changes.some((c) => !c.conflict)) return;
+      if (!book.hasPending()) return;
       await book.flush(request, advanced);
       if (stopped) return;
       void cache.invalidateQueries({ queryKey: ["tasks", serverId] });
-      if (book.snapshot().changes.some((c) => !c.conflict)) {
+      if (book.hasPending()) {
         timer = setTimeout(() => void sync(Math.min(delay * 2, 60000)), delay);
       }
     }
@@ -65,7 +65,7 @@ export function IdeaSync() {
   return (
     <>
       {hosts.map(({ serverId }) => {
-        const book = getIdeaLibrary(serverId);
+        const book = getIdeaLibrary(serverId, true);
         return book && <HostIdeaSync key={serverId} serverId={serverId} book={book} />;
       })}
     </>

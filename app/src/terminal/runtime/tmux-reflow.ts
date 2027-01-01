@@ -1,6 +1,6 @@
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type { IUnicodeVersionProvider, Terminal } from "@xterm/xterm";
-import type { TmuxGrid } from "./tmux-grid";
+import { rollingDrop, type TmuxGrid } from "./tmux-grid";
 
 // Use the same Unicode table as the renderer. xterm exposes registration,
 // but no getter for the active provider. The addon only needs this registry.
@@ -75,7 +75,19 @@ export function displayRow({ starts, grid, lines }: GridLayout, pos: ReadingPosi
 
 // A new capture can prepend history or drop older rows. Use neighboring
 // lines to disambiguate repeated text without saving a copy of the pane.
-export function relocateReading(before: string[], after: string[], pos: ReadingPosition): ReadingPosition {
+export function relocateReading(
+  before: string[], after: string[], pos: ReadingPosition,
+  previous?: TmuxGrid["cursor"], current?: TmuxGrid["cursor"],
+): ReadingPosition {
+  const added = after.length - before.length;
+  // A redraw of the live prompt can race a page request. Compare just
+  // immutable history when both captures report the same physical grid.
+  const live = previous?.historyLines != null && previous.historyLines === current?.historyLines &&
+    previous.rows === current.rows ? current.rows : 0;
+  const history = before.length - live;
+  if (added > 0 && history > 0 && before.every((row, i) => i >= history || row === after[i + added])) {
+    return { line: pos.line + added, column: pos.column };
+  }
   const text = before[pos.line];
   let line = Math.min(pos.line, after.length - 1);
   let best = -1;
@@ -103,6 +115,11 @@ function copyWrappedRow(out: string[], previous: GridLayout | undefined, i: numb
   return true;
 }
 
+function rowShift(source: string[] | undefined, lines: string[]) {
+  if (!source || source[0] === lines[0]) return 0;
+  return Math.max(0, rollingDrop(source, lines));
+}
+
 export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number, previous?: GridLayout): GridLayout {
   if (cols < 2 || cols === grid.cols) return { lines, grid };
   if (cols > grid.cols) return { lines, grid: { ...grid, cols } };
@@ -110,6 +127,7 @@ export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number, previo
   const first = lines.length - cursor.rows;
   const caretRow = cursor.visible ? first + cursor.y : -1;
   const reuse = previous?.grid.cols === cols ? previous : undefined;
+  const shift = rowShift(reuse?.source, lines);
   const output: string[] = [];
   const starts: number[] = [];
   let history = 0;
@@ -117,7 +135,7 @@ export function reflowGrid(lines: string[], grid: TmuxGrid, cols: number, previo
   for (let i = 0; i < lines.length; i++) {
     starts.push(output.length);
     if (i === first) history = output.length;
-    if (i !== caretRow && copyWrappedRow(output, reuse, i, lines[i])) continue;
+    if (i !== caretRow && copyWrappedRow(output, reuse, i + shift, lines[i])) continue;
     const at = appendRow(output, lines[i], cols, i === caretRow ? cursor.x : -1);
     if (at) position = at;
   }

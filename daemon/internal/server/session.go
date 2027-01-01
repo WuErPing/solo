@@ -58,6 +58,9 @@ type Session struct {
 
 	memoryBridge  MemoryBridge
 	scheduleStore *schedule.Store
+	homeCache     *homeCache
+	homeOnce      sync.Once
+	homeUntil     atomic.Int64
 	loopStore     *loop.Store
 	loopEngine    *loop.Engine
 	plantUML      PlantUMLRenderer

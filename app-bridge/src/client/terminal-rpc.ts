@@ -544,7 +544,7 @@ export class TerminalRpc {
     lastContentHash?: string,
     cols?: number,
     requestId?: string,
-    target?: { sessionName: string; panePid: number },
+    target?: { sessionName: string; panePid: number; stream?: boolean },
   ): Promise<TmuxCapturePanePayload> {
     return this.client.sendCorrelatedSessionRequest({
       requestId,
@@ -553,6 +553,7 @@ export class TerminalRpc {
         ...(target && { sessionName: target.sessionName, panePid: target.panePid }),
         paneId,
         ...(startLine === undefined ? {} : { startLine }),
+        ...(target?.stream && { stream: true }),
         ...(lastContentHash === undefined ? {} : { lastContentHash }),
         ...(cols === undefined ? {} : { cols }),
       },

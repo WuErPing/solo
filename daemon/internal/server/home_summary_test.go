@@ -22,3 +22,26 @@ func TestHomeSummary(t *testing.T) {
 		t.Fatal("mutated shared state")
 	}
 }
+
+func TestHomeCacheReusesOnlyCurrentRevision(t *testing.T) {
+	var cache homeCache
+	changed := make(chan struct{})
+	calls := 0
+	load := func() ([]protocol.TaskSummary, error) {
+		calls++
+		return []protocol.TaskSummary{{Status: "waiting"}}, nil
+	}
+	for i := 0; i < 3; i++ {
+		var out protocol.IdeasResponsePayload
+		if i == 2 {
+			close(changed)
+			changed = make(chan struct{})
+		}
+		if err := cache.read(changed, &out, load); err != nil || out.PendingCount == nil || *out.PendingCount != 1 {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}

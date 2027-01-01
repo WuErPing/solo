@@ -2,7 +2,8 @@ import type { DaemonClient } from "@server/client/daemon-client";
 import type { TmuxCursor } from "@server/generated/protocol-schemas";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { captureTarget, paneSnapshot } from "./tmux-frame";
+import { PaneRefresh } from "./tmux-refresh";
+import { captureTarget, paneSnapshot, type PaneDelta } from "./tmux-frame";
 import { TmuxPaneVerified, VerifiedCaptureTarget } from "@/contexts/tmux-pane-verified";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
@@ -53,6 +54,8 @@ export function computeAdaptiveQueryInterval(
 
 export interface TmuxCapturePaneResult {
   content: string;
+  contentHash?: string;
+  delta?: PaneDelta;
   isLoading: boolean;
   isLoadingMore: boolean;
   error: string | null;
@@ -62,6 +65,7 @@ export interface TmuxCapturePaneResult {
   historyBlocked?: boolean;
   scrollbackLines: number;
   loadMoreHistory: () => void;
+  releaseHistory?: () => void;
   setReadingHistory?: (reading: boolean, canPause?: boolean) => void;
   hasMoreHistory: boolean;
   autoRefresh: boolean;
@@ -90,7 +94,8 @@ export function tmuxCapturePanePanePrefix(
   return ["tmux-capture-pane", serverId, paneId];
 }
 
-type Capture = Pick<TmuxCapturePaneResult, "content" | "error" | "defaultFg" | "defaultBg" | "paneCols" | "piPaging" | "cursor"> & {
+type Capture = Pick<TmuxCapturePaneResult, "content" | "delta" | "error" | "defaultFg" | "defaultBg" | "paneCols" | "piPaging" | "cursor"> & {
+  streaming?: boolean;
   contentHash?: string;
 };
 
@@ -197,6 +202,7 @@ export function useTmuxCapturePane(
   const queryKey = useMemo(() => [
     ...tmuxCapturePaneQueryKey(serverId, paneId, scrollbackLines, cols), ...(paneIdentity ? [paneIdentity] : []),
   ], [serverId, paneId, scrollbackLines, cols, paneIdentity]);
+  const [refresh] = useState(() => new PaneRefresh());
   const query = useQuery<Capture>({
     queryKey,
     enabled: canRead,
@@ -205,7 +211,7 @@ export function useTmuxCapturePane(
     refetchOnWindowFocus: false,
     refetchInterval:
       canRead && isAppVisible && polling
-        ? (query) => computeAdaptiveQueryInterval(query, Date.now())
+        ? (query) => refresh.interval(computeAdaptiveQueryInterval(query, Date.now()), query.state.data?.streaming)
         : false,
     placeholderData: (previous, query) => {
       const key = query?.queryKey;
@@ -215,6 +221,7 @@ export function useTmuxCapturePane(
     retry: 1,
     queryFn: async ({ client: cache, signal }) => {
       const previous = (target && range.fallback) || cache.getQueryData<Capture>(queryKey);
+      const started = Date.now();
       const payload = await withLiveTmuxClient(serverId, (c) => {
         if (signal.aborted) throw new Error("Pane capture cancelled");
         if (target && !cols && c.getLastServerInfoMessage?.()?.capabilities?.tmuxDelta) {
@@ -223,12 +230,13 @@ export function useTmuxCapturePane(
         }
         return c.tmuxCapturePane(paneId, -scrollbackLines, previous?.contentHash, cols);
       });
+      if (!signal.aborted && !payload.error) refresh.record(Date.now() - started);
       if (payload.error && previous) {
         return { ...previous, contentHash: undefined, error: payload.error };
       }
       if (payload.changed === false && !payload.error && previous) {
         return {
-          ...previous, cursor: payload.cursor, error: null, paneCols: payload.paneCols ?? previous.paneCols,
+          ...previous, streaming: payload.streaming, cursor: payload.cursor, error: null, paneCols: payload.paneCols ?? previous.paneCols,
           piPaging: payload.piPaging === true,
         };
       }
@@ -260,39 +268,36 @@ export function useTmuxCapturePane(
     wasLive.current = live;
   }, [live, polling, refetch, target]);
 
-  // Push-driven refetch: the daemon broadcasts tmux/pane_changed when it
-  // detects pane activity, so we refetch immediately instead of waiting
-  // for the next adaptive-poll tick.
+  const inputRead = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (!client || !live || !polling) return;
-    return client.on?.("tmux/pane_changed", (message) => {
-      if (readable.current && message.payload.paneIds.includes(paneId)) {
-        void refetch({ cancelRefetch: false });
-      }
-    });
-  }, [client, live, polling, paneId, refetch]);
+    if (!client || !live) return;
+    const actions = refresh.subscribe(
+      () => refetch({ cancelRefetch: false }),
+      () => Boolean(queryClient.isFetching({ queryKey, exact: true })),
+    );
+    inputRead.current = actions.input;
+    const off = polling ? client.on?.("tmux/pane_changed", (message) => {
+      if (readable.current && message.payload.paneIds.includes(paneId)) actions.push();
+    }) : undefined;
+    return () => {
+      inputRead.current = undefined;
+      actions.dispose();
+      off?.();
+    };
+  }, [client, live, polling, paneId, refetch, refresh, queryClient, queryKey]);
 
   const shrink = mode === "checking" && !readingHistory && scrollbackLines > DEFAULT_SCROLLBACK_LINES;
   if (shrink) setRange({ lines: DEFAULT_SCROLLBACK_LINES, fallback: data });
   useResumeCapture(mode === "checking" && live && !shrink, refetch, done, queryKey);
 
-  // Share an in-flight capture and request exactly one trailing frame for
-  // all keystrokes acknowledged during that read. Never cancel a slow echo.
-  const afterInput = useMemo(() => {
-    let pending = false;
-    return () => {
-      if (!readable.current || pending) return;
-      if (!queryClient.isFetching({ queryKey, exact: true })) {
-        void refetch({ cancelRefetch: false });
-        return;
-      }
-      pending = true;
-      void refetch({ cancelRefetch: false }).then(() => {
-        pending = false;
-        if (readable.current) void refetch({ cancelRefetch: false });
-      });
-    };
-  }, [queryClient, queryKey, refetch]);
+  const afterInput = useCallback(() => {
+    if (readable.current) inputRead.current?.();
+  }, []);
+
+  const releaseHistory = useCallback(() => {
+    setRange(prev => prev.lines > DEFAULT_SCROLLBACK_LINES
+      ? { lines: DEFAULT_SCROLLBACK_LINES, fallback: data } : prev);
+  }, [data]);
 
   const hasMoreHistory = canExpandHistory(data, scrollbackLines);
   const loadMoreHistory = useCallback(() => {
@@ -306,6 +311,8 @@ export function useTmuxCapturePane(
   return useMemo(
     () => ({
       content: data?.content ?? "",
+      contentHash: data?.contentHash,
+      delta: data?.delta,
       isLoading: isLoading || (!verified && !data),
       isLoadingMore,
       error:
@@ -317,7 +324,7 @@ export function useTmuxCapturePane(
         if (readable.current) void refetch();
       },
       scrollbackLines,
-      loadMoreHistory,
+      loadMoreHistory, releaseHistory,
       setReadingHistory, readingHistory, historyBlocked, afterInput,
       hasMoreHistory,
       autoRefresh,
@@ -329,6 +336,6 @@ export function useTmuxCapturePane(
       supportsGrid,
       piPaging: data?.piPaging === true,
     }),
-    [data, afterInput, readingHistory, historyBlocked, setReadingHistory, supportsGrid, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, hasMoreHistory, autoRefresh],
+    [data, afterInput, readingHistory, historyBlocked, setReadingHistory, supportsGrid, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, releaseHistory, hasMoreHistory, autoRefresh],
   );
 }

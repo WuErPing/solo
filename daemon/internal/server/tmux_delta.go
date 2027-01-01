@@ -10,12 +10,13 @@ import (
 // Keep only the last eligible capture for this connection. A miss, client
 // switch, oversized frame or out-of-order request costs one full snapshot.
 type paneFrames struct {
-	mu             sync.Mutex
-	id, hash, body string
-	pid, cols      int
+	mu                sync.Mutex
+	id, hash, session string
+	windowBase
+	pid int
 }
 
-func (f *paneFrames) update(p *protocol.TmuxPaneInfo, cols int, base *string, hash, body string) *protocol.TmuxPaneDelta {
+func (f *paneFrames) update(p *protocol.TmuxPaneInfo, meta tmuxPaneMetadata, base *string, hash, body string) *protocol.TmuxPaneDelta {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(body) > 2<<20 {
@@ -24,8 +25,12 @@ func (f *paneFrames) update(p *protocol.TmuxPaneInfo, cols int, base *string, ha
 		return nil
 	}
 	prev := f.body
-	matches := base != nil && *base != "" && *base == f.hash && f.pid == p.PanePID && f.id == p.PaneID && f.cols == cols
-	f.id, f.pid, f.cols, f.hash, f.body = p.PaneID, p.PanePID, cols, hash, body
+	matches := base != nil && *base != "" && *base == f.hash && f.pid == p.PanePID && f.id == p.PaneID && f.cols == meta.cols && f.session == p.SessionName
+	f.id, f.pid, f.session, f.hash = p.PaneID, p.PanePID, p.SessionName, hash
+	f.windowBase = windowBase{cols: meta.cols, body: body, captured: meta.historyRead}
+	if c := meta.cursor; c != nil && !c.Alternate && c.HistoryLines != nil && meta.historyLimit > *c.HistoryLines {
+		f.history, f.height = *c.HistoryLines, c.Rows
+	}
 	if !matches || prev == body {
 		return nil
 	}

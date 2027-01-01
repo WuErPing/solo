@@ -11,7 +11,7 @@ type Reference = { id: string; version: number };
 type Draft = { title: string; prompt: string };
 
 export type IdeasAction =
-  | { action: "list" | "overview" | "home" }
+  | { action: "list" | "overview" | "home"; watchHome?: boolean }
   | { action: "dispatch"; mode: "active" | "draining" | "paused" }
   | { action: "preflight"; id?: string; source?: string; plan?: IdeaPlan }
   | { action: "runNow" | "retrySafe"; source: string; id: string; expected: string }
@@ -22,6 +22,8 @@ export type IdeasAction =
   | ({ action: "enqueue"; id: string; plan: IdeaPlan } & Draft)
   | ({ action: "schedule" | "plan"; plan: IdeaPlan } & Reference)
   | ({ action: "pause" | "resume" | "stop" | "delete" | "cancel" } & Reference);
+
+export const HomeChangedSchema = z.object({ type: z.literal("tasks/home_changed"), payload: z.object({}) });
 
 export const IdeasRequestSchema = Request.extend({
   type: z.literal("ideas/request"),

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.30.0 · Performance checks
+
+- Track first Home load and reload, browser click and key latency, xterm writes and missed patches in the isolated performance run. Check burst notifications on a delayed connection and enforce a 1 KiB rolling patch budget in CI.
+- Enable optional timing gates with `SOLO_PERF_STRICT=1`. Normal sessions retain no performance samples.
+
+### 0.29.0 · Startup, Home and Usage
+
+- Read settings and saved hosts together. Give the last host first access to connection probes and stagger attempts across hosts.
+- Load the offline Home summary independently of Ideas drafts. Share short-lived summaries across clients and refresh Home on task changes.
+- Virtualize multi-host Usage and pause schedule updates and clocks for offscreen groups. Keep single-host drag ordering.
+
+### 0.28.0 · Live panes and history
+
+- Read older pages separately from the 200-line live window. Verify overlap, dimensions and pane identity before joining pages.
+- Adapt capture timing to request latency, prioritize input and revalidate the current pane on reconnect. Set `SOLO_TMUX_CONTROL=1` on the daemon to opt in to read-only tmux control clients and faster activity notifications.
+
+### 0.27.0 · Terminal rendering
+
+- Start the verified first capture when opening a dashboard pane. Load earlier rows at the top of the console and release the larger range at the live edge.
+- Use WebGL for narrow Android terminal WebViews when available, with a DOM fallback.
+- Pass row patches to the WebView, reuse measured wraps and append rolling output without clearing the terminal. Combine pending paints and recover from a missing base with a complete frame.
+
 ### 0.26.0 · Home and Usage
 
 - Home loads task counts and alerts after the first paint. The last summary stays available offline independently of the full task list.

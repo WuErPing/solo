@@ -120,7 +120,9 @@ function advanceDrafts(state: LibraryState, byId: Map<string, Idea>) {
 type HomeSummary = { tasks: TaskSummary[]; pendingCount?: number };
 
 export class IdeaLibrary {
-  private state: LibraryState;
+  private storageIssue?: string;
+  private loaded?: LibraryState;
+  private queued: LibraryState["changes"];
   private listeners = new Set<() => void>();
   private current?: Promise<void>;
   private generation = 0;
@@ -134,12 +136,27 @@ export class IdeaLibrary {
     private host: string,
     private storage: IdeaStorage,
   ) {
-    this.state = {
-      remote: storage.read(host, "remote") ?? [],
-      changes: storage.read(host, "changes") ?? [],
-      drafts: storage.read(host, "drafts") ?? [],
-      advanced: storage.read(host, "advanced") ?? false,
-    };
+    this.queued = storage.read(host, "changes") ?? [];
+  }
+
+  hasPending() {
+    return (this.loaded?.changes ?? this.queued).some(c => !c.conflict);
+  }
+
+  // Home, Tasks and the background worker need no draft or remote state
+  // until the user opens Ideas or a local change needs to be replayed.
+  private get state(): LibraryState {
+    if (!this.loaded) {
+      this.loaded = {
+        issue: this.storageIssue,
+        remote: this.storage.read(this.host, "remote") ?? [],
+        changes: this.queued,
+        drafts: this.storage.read(this.host, "drafts") ?? [],
+        advanced: this.storage.read(this.host, "advanced") ?? false,
+      };
+      this.queued = [];
+    }
+    return this.loaded;
   }
 
   snapshot = () => this.state;
@@ -154,7 +171,7 @@ export class IdeaLibrary {
   };
 
   private publish(patch: Partial<LibraryState>) {
-    this.state = { ...this.state, ...patch };
+    this.loaded = { ...this.state, ...patch };
     for (const notify of this.listeners) notify();
   }
 
@@ -173,7 +190,9 @@ export class IdeaLibrary {
     try {
       fn();
     } catch {
-      this.publish({ issue: "Could not save on this device. Check free space and retry." });
+      const issue = "Could not save on this device. Check free space and retry.";
+      if (this.loaded) this.publish({ issue });
+      else this.storageIssue = issue;
     }
   }
 
@@ -221,7 +240,7 @@ export class IdeaLibrary {
       // The editor owns the input while typing. Publish on close or save,
       // avoiding a list and modal render on every native IME event.
       this.storage.write(this.host, { drafts });
-      this.state = { ...this.state, drafts };
+      this.loaded = { ...this.state, drafts };
       if (this.state.issue) this.publish({ issue: undefined });
     });
   }

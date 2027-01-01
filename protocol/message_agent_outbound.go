@@ -23,6 +23,7 @@ type ServerInfoPayload struct {
 type ServerCapabilities struct {
 	AgentCenter          bool `json:"agentCenter,omitempty"`
 	UsageProviderRefresh bool `json:"usageProviderRefresh,omitempty"`
+	HomeEvents           bool `json:"homeEvents,omitempty"`
 	HomeSummary          bool `json:"homeSummary,omitempty"`
 	TaskControl          bool `json:"taskControl,omitempty"`
 
@@ -32,6 +33,7 @@ type ServerCapabilities struct {
 	IdeaAgentSessions    bool               `json:"ideaAgentSessions,omitempty"`
 	Tasks                bool               `json:"tasks,omitempty"`
 	Ideas                bool               `json:"ideas,omitempty"`
+	TmuxStream           bool               `json:"tmuxStream,omitempty"`
 	TmuxDelta            bool               `json:"tmuxDelta,omitempty"`
 	TmuxGrid             bool               `json:"tmuxGrid,omitempty"`
 	TmuxAssistant        bool               `json:"tmuxAssistant,omitempty"`

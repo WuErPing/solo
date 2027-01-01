@@ -1,6 +1,6 @@
 import { ReadIssue } from "@/components/host-read-state";
-import { useCallback, useState } from "react";
-import { View, Text, ScrollView, RefreshControl } from "react-native";
+import { memo, useCallback, useState } from "react";
+import { FlatList, View, Text, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useNowMs } from "@/hooks/use-now";
@@ -8,9 +8,20 @@ import { useIsFocused } from "@/hooks/use-is-focused";
 import { Gauge, LayoutDashboard } from "lucide-react-native";
 import { HostHeader } from "@/components/headers/host-header";
 import { Button } from "@/components/ui/button";
-import { useAggregatedUsage } from "@/hooks/use-aggregated-usage";
+import { useAggregatedUsage, type AggregatedUsageGroup } from "@/hooks/use-aggregated-usage";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { UsageActions, UsageCards, UsageEditor } from "./usage-order";
+
+const viewport = { viewAreaCoveragePercentThreshold: 1 };
+const hostKey = (group: AggregatedUsageGroup) => group.serverId;
+const HostCards = memo(function HostCards({ active, compact, edit, ...group }: AggregatedUsageGroup & {
+  active: boolean; compact: boolean; edit: (id: string) => void;
+}) {
+  const now = useNowMs(30_000, active && group.snapshots.length > 0);
+  return <View style={compact ? styles.usageGridCompact : styles.usageGrid}>
+    <UsageCards group={group} now={now} active={active} onEdit={() => edit(group.serverId)} />
+  </View>;
+});
 
 export function UsageDashboardScreen() {
   const { theme } = useUnistyles();
@@ -34,8 +45,12 @@ export function UsageDashboardScreen() {
   const recovering = configuredHosts.some((host) => !host.isConnected && host.availability !== "offline");
   // A connected host without quota providers should not disable direct dragging.
   const groups = readings.filter((group) => group.snapshots.length || Object.keys(group.errors).length);
-  const hasSnapshots = groups.some((group) => group.snapshots.length > 0);
-  const now = useNowMs(30_000, isFocused && hasSnapshots);
+  const single = isCompact && groups.length === 1 && !isInitialLoad;
+  const now = useNowMs(30_000, single && isFocused && editor === null);
+  const [visible, setVisible] = useState<Set<number> | null>(null);
+  const onVisible = useCallback(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    setVisible(new Set(viewableItems.flatMap(row => row.index == null ? [] : [row.index])));
+  }, []);
   const hasData = groups.length > 0;
 
   return (
@@ -47,11 +62,16 @@ export function UsageDashboardScreen() {
       />
 
       {editor !== null ? <UsageEditor groups={groups} initialHost={editor} /> :
-        isCompact && groups.length === 1 && !isInitialLoad ? <>
+        single ? <>
           <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} />
           <UsageCards group={groups[0]} now={now} onEdit={() => setEditor(groups[0].serverId)}
             list={{ refreshing: isRevalidating, onRefresh: handleRefresh }} />
-        </> : <ScrollView
+        </> : <FlatList
+        data={groups} keyExtractor={hostKey}
+        initialNumToRender={2} maxToRenderPerBatch={3} windowSize={5}
+        viewabilityConfig={viewport} onViewableItemsChanged={onVisible}
+        renderItem={({ item, index }) => <HostCards {...item} compact={isCompact} edit={setEditor}
+          active={isFocused && (visible?.has(index) ?? index === 0)} />}
         style={styles.scrollView}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}
         refreshControl={
@@ -61,15 +81,13 @@ export function UsageDashboardScreen() {
             tintColor={theme.colors.foregroundMuted}
           />
         }
-      >
-        <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} />
-
-        {isInitialLoad ? (
+        ListHeaderComponent={error ? <ReadIssue message={error} retry={handleRefresh} busy={isRevalidating} /> : undefined}
+        ListEmptyComponent={isInitialLoad ? (
           <View style={styles.loadingContainer}>
             <Gauge size={32} color={theme.colors.foregroundMuted} />
             <Text style={styles.loadingText}>Loading usage...</Text>
           </View>
-        ) : error && !hasData ? null : !hasData ? (
+        ) : !error && !hasData ? (
           <View style={styles.emptyContainer}>
             <LayoutDashboard size={48} color={theme.colors.foregroundMuted} />
             {configuredHosts.length === 0 ? (
@@ -99,13 +117,8 @@ export function UsageDashboardScreen() {
               </>
             )}
           </View>
-        ) : (
-          <View style={isCompact ? styles.usageGridCompact : styles.usageGrid}>
-            {groups.map((group) => <UsageCards key={group.serverId} group={group} now={now}
-              onEdit={() => setEditor(group.serverId)} />)}
-          </View>
-        )}
-      </ScrollView>}
+        ) : undefined}
+      />}
     </View>
   );
 }

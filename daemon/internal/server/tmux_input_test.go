@@ -20,7 +20,7 @@ func getTmuxPaneMetadata(paneID string) tmuxPaneMetadata {
 
 func waitForFullscreenProgram(t *testing.T, paneID, program string) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
 		if c := getTmuxPaneMetadata(paneID).cursor; c != nil && c.Program == program && c.Alternate {
 			return
 		}
@@ -176,6 +176,11 @@ func TestFullScreenPaging(t *testing.T) {
 
 func TestCodexPagingRequiresLiveFullscreenAndExplicitTarget(t *testing.T) {
 	if os.Getenv("SOLO_TEST_CODEX_STDIN") == "1" {
+		// Only the reader can signal readiness. The shell may finish exec
+		// long before the instrumented test binary completes initialization.
+		if _, err := os.Stderr.WriteString("\x1b[?1049h"); err != nil {
+			t.Fatal(err)
+		}
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 		return
 	}
@@ -203,7 +208,7 @@ func TestCodexPagingRequiresLiveFullscreenAndExplicitTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa",
-		`stty raw -echo && printf '\033[?1049h' && exec `+root+"/codex -test.run=^TestCodexPagingRequiresLiveFullscreenAndExplicitTarget$ >"+root+"/got").CombinedOutput()
+		`stty raw -echo && exec `+root+"/codex -test.run=^TestCodexPagingRequiresLiveFullscreenAndExplicitTarget$ >"+root+"/got").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v %s", err, out)
 	}

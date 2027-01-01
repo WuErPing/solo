@@ -43,6 +43,18 @@ function createStore(overrides: Partial<BootstrapStore> = {}): BootstrapStore {
 }
 
 describe("initializeHostRuntime", () => {
+  it("starts reading saved hosts without waiting for settings", async () => {
+    const store = createStore();
+    const settings = createDeferred<ReturnType<typeof createSettings>>();
+    const done = initializeHostRuntime({
+      shouldManageDesktop: false, loadSettings: () => settings.promise, store,
+      setPhase: vi.fn(), setError: vi.fn(), isCancelled: () => false,
+    });
+    expect(store.loadFromStorage).toHaveBeenCalledOnce();
+    settings.resolve(createSettings({ manageBuiltInDaemon: false }));
+    await done;
+  });
+
   it("uses effective desktop settings to skip desktop-managed bootstrap when daemon management is disabled", async () => {
     const store = createStore();
     const setPhase = vi.fn();

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Terminal } from "@xterm/headless";
 import { gridWrite, type TmuxGrid } from "./tmux-grid";
-import { reflowGrid } from "./tmux-reflow";
+import { reflowGrid, relocateReading } from "./tmux-reflow";
 
 const grid: TmuxGrid = {
   cursor: { x: 5, y: 1, rows: 3, visible: true, alternate: false, inMode: false, blocked: false, panePid: 123, program: "bash" },
@@ -9,6 +9,33 @@ const grid: TmuxGrid = {
 };
 
 describe("tmux local wrap", () => {
+  it("preserves the exact prepend offset even when both pages begin with blanks", () => {
+    const before = ["", "", "", "live"];
+    const after = [...Array<string>(199).fill(""), "old", ...before];
+    expect(relocateReading(before, after, { line: 0, column: 0 })).toEqual({ line: 200, column: 0 });
+    after[after.length - 1] = "updated prompt";
+    const cursor = { ...grid.cursor, historyLines: 350, rows: 1 };
+    expect(relocateReading(before, after, { line: 0, column: 0 }, cursor, cursor)).toEqual({ line: 200, column: 0 });
+  });
+
+  it("keeps the xterm buffer and cursor exact across repeated one-line scrolls", async () => {
+    const term = new Terminal({ cols: 80, rows: 3, scrollback: 197, allowProposedApi: true });
+    let last: string[] | null = null;
+    try {
+      for (let i = 0; i < 25; i++) {
+        const lines = Array.from({ length: 200 }, (_, j) => "行 " + (i + j));
+        const out = gridWrite(last, lines, 3, grid.cursor);
+        await new Promise<void>(resolve => term.write(out, resolve));
+        const buf = term.buffer.active;
+        expect(buf.length).toBe(200);
+        expect(buf.getLine(0)?.translateToString(true)).toBe(lines[0]);
+        expect(buf.getLine(199)?.translateToString(true)).toBe(lines[199]);
+        expect([buf.cursorX, buf.cursorY]).toEqual([5, 1]);
+        last = lines;
+      }
+    } finally { term.dispose(); }
+  });
+
   it("reuses wrapped rows without retaining caret padding or stale text across frames", () => {
     const rows = ["\x1b[31m12345中\x1b[0m", "hello", "$", ""];
     const previous = reflowGrid(rows, { ...grid, cursor: { ...grid.cursor, x: 17 } }, 4);

@@ -40,10 +40,14 @@ func configureTasks(st *schedule.Store, ls *loop.Store, policy automation.Policy
 }
 
 func taskOverview(st *schedule.Store, ls *loop.Store) ([]protocol.TaskSummary, error) {
+	return taskRows(st, ls, st.Overview)
+}
+
+func taskRows(st *schedule.Store, ls *loop.Store, rowsFor func([]protocol.LoopTemplateSummary) ([]protocol.TaskSummary, error)) ([]protocol.TaskSummary, error) {
 	if ls == nil {
-		return st.Overview(nil)
+		return rowsFor(nil)
 	}
-	rows, err := st.Overview(ls.ListTemplates())
+	rows, err := rowsFor(ls.ListTemplates())
 	ls.Decorate(rows)
 	workers := ls.Running()
 	for i, r := range rows {

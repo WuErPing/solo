@@ -235,6 +235,7 @@ export const IdeaSchema = z.object({
 export type Idea = z.infer<typeof IdeaSchema>;
 
 export const IdeasRequestSchema = z.object({
+  watchHome: z.boolean().optional(),
   mode: z.string().optional(),
   expected: z.string().optional(),
   source: z.string().optional(),

@@ -74,6 +74,7 @@ export const TmuxCapturePaneRequestSchema = z.object({
   sessionName: z.string().optional(),
   paneId: z.string(),
   startLine: z.number().int().optional(),
+  stream: z.boolean().optional(),
   lastContentHash: z.string().optional(),
   cols: z.number().int().optional(),
   requestId: z.string(),
@@ -85,6 +86,7 @@ export const TmuxCapturePaneResponseSchema = z.object({
     requestId: z.string(),
     content: z.string(),
     changed: z.boolean().optional(),
+    streaming: z.boolean().optional(),
     contentHash: z.string().optional(),
     pane: TmuxPaneInfoSchema.optional(),
     delta: z.object({

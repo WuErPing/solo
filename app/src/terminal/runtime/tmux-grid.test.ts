@@ -16,6 +16,25 @@ describe("tmux grid", () => {
     expect(gridWrite(lines, gridLines("old\n123\nnew\n\n"), 3, grid.cursor)).toContain("\x1b[2;1H");
     expect(gridWrite(lines, gridLines("new\n123\nabc\n\n"), 3, grid.cursor)).toContain("\x1b[3J");
   });
+  it("appends or rolls long captures without clearing the screen or resending history", () => {
+    for (const length of [200, 1000, 5000]) {
+      const before = Array.from({ length }, (_, n) => n + "a".repeat(86));
+      for (const drop of [0, 1, 3]) {
+        const next = [...before.slice(drop), "tail", "another", "end"];
+        const out = gridWrite(before, next, 32, grid.cursor);
+        expect(out).not.toContain("\x1b[3J");
+        expect(out).toContain("\r\ntail\r\nanother\r\nend");
+        expect(out.length).toBeLessThan(1024);
+      }
+    }
+  });
+
+  it("fully restores a changed history or a shifted style boundary", () => {
+    const before = ["\x1b[31mred", "b", "c", "d", "e", "f", "g"];
+    expect(gridWrite(before, [...before.slice(1), "next"], 3, grid.cursor)).toContain("\x1b[3J");
+    expect(gridWrite(before, ["b", "c", "d", "different", "f", "g", "next"], 3, grid.cursor)).toContain("\x1b[3J");
+  });
+
   it("accounts for scale and horizontal pan and hides stale positions", () => {
     const box = { left: 0, top: 0, width: 200, height: 100 };
     expect(gridAnchor(grid, 1, 5, { ...box, left: -20 }, box)).toEqual({ x: 10, y: 20, height: 20 });

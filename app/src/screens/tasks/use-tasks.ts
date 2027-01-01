@@ -16,7 +16,10 @@ export type Overview = { pendingCount?: number; tasks: TaskSummary[]; scheduler?
 async function overview(client: DaemonClient, summary: boolean): Promise<Overview> {
   const caps = client.getLastServerInfoMessage()?.capabilities;
   if (caps?.tasks) {
-    const response = await client.schedules.ideas({ action: summary ? "home" : "overview" });
+    const response = await client.schedules.ideas({
+      action: summary ? "home" : "overview",
+      ...(summary && caps.homeEvents && { watchHome: true }),
+    });
     if (response.error) throw new Error(response.error);
     return { tasks: response.tasks ?? [], scheduler: response.scheduler, pendingCount: response.pendingCount ?? undefined };
   }
@@ -97,7 +100,7 @@ function overviewQuery(serverId: string, client: DaemonClient | null, home = fal
         throw new Error("Host connection changed.");
       }
       if (!signal.aborted) {
-        const book = getIdeaLibrary(serverId);
+        const book = getIdeaLibrary(serverId, true);
         if (summary) book?.saveHome({ tasks: data.tasks, pendingCount: data.pendingCount });
         else book?.saveTasks(data.tasks);
       }
@@ -108,7 +111,7 @@ function overviewQuery(serverId: string, client: DaemonClient | null, home = fal
 
 // Mounted once per visible host after the first quota card. Never delay Usage
 // or invoke the legacy three-request fallback just to annotate a reading.
-export function useUsageSchedule(serverId: string, hasCards: boolean) {
+export function useUsageSchedule(serverId: string, hasCards: boolean, active = true) {
   const host = useHostRuntimeSnapshot(serverId);
   const client = host?.client ?? null;
   const caps = client?.getLastServerInfoMessage()?.capabilities;
@@ -117,9 +120,26 @@ export function useUsageSchedule(serverId: string, hasCards: boolean) {
   const enabled = hasCards && focused && visible && isHostRuntimeConnected(host) && !!caps?.tasks && !!caps.taskControl;
   const query = useQuery({
     ...overviewQuery(serverId, client),
-    enabled, staleTime: 5000, refetchInterval: 30000, retry: false,
+    enabled: enabled && active, staleTime: 5000, refetchInterval: 30000, retry: false,
   });
   return enabled && !query.error ? query.data : undefined;
+}
+
+function useHomeEvents(hosts: readonly { serverId: string }[], active: boolean) {
+  const cache = useQueryClient();
+  useEffect(() => {
+    if (!active) return;
+    const subscriptions = hosts.map(({ serverId }) => {
+      const client = getHostRuntimeStore().getClient(serverId);
+      if (!client?.getLastServerInfoMessage()?.capabilities?.homeEvents) return;
+      return client.on("tasks/home_changed", () => {
+        const queryKey = ["tasks", serverId, "home"];
+        void cache.cancelQueries({ queryKey });
+        void cache.invalidateQueries({ queryKey });
+      });
+    });
+    return () => subscriptions.forEach(off => off?.());
+  }, [cache, active, hosts]);
 }
 
 export function useTasks(home = false, filter = "") {
@@ -138,18 +158,25 @@ export function useTasks(home = false, filter = "") {
   const focused = useIsFocused();
   const visible = useAppVisible();
   const enabled = visible && focused;
+  useHomeEvents(connected, home && enabled && ready);
+  const online = new Set(connected.map(h => h.serverId));
   const queries = useQueries({
     queries: selected.map(({ serverId }) => {
       const client = getHostRuntimeStore().getClient(serverId);
-      const book = getIdeaLibrary(serverId);
+      const events = home && client?.getLastServerInfoMessage()?.capabilities?.homeEvents;
       return {
         ...overviewQuery(serverId, client, home),
-        initialData: (): Overview | undefined => book ? (home ? book.home() : undefined) ?? { tasks: book.tasks() ?? [] } : undefined,
+        initialData: (): Overview | undefined => {
+          const book = getIdeaLibrary(serverId, true);
+          return book ? (home ? book.home() : undefined) ?? { tasks: book.tasks() ?? [] } : undefined;
+        },
         initialDataUpdatedAt: 0,
-        enabled: enabled && !!client && connected.some((h) => h.serverId === serverId),
+        enabled: enabled && !!client && online.has(serverId),
         staleTime: 5000,
         refetchOnMount: true,
-        refetchInterval: home ? 30000 : 10000,
+        refetchInterval: events
+          ? (query: { state: { data?: Overview } }) => query.state.data?.pendingCount === 0 ? 90_000 : 30_000
+          : home ? 30_000 : 10_000,
         retry: 1,
       };
     }),
@@ -161,7 +188,7 @@ export function useTasks(home = false, filter = "") {
   queries.forEach((q, index) => {
     const host = selected[index];
     if (q.error) issues.push(host.label + " · " + q.error.message);
-    if (q.data?.scheduler && !q.error && connected.some(h => h.serverId === host.serverId)) schedulers.push({serverId: host.serverId, label: host.label, snapshot: q.data.scheduler});
+    if (q.data?.scheduler && !q.error && online.has(host.serverId)) schedulers.push({serverId: host.serverId, label: host.label, snapshot: q.data.scheduler});
     const tasks = q.data?.tasks ?? [];
     count += q.data?.pendingCount ?? countPending(tasks);
     for (const row of tasks) rows.push({ ...row, host: host.label, serverId: host.serverId });

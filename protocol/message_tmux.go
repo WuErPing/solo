@@ -87,6 +87,7 @@ type TmuxCapturePaneRequest struct {
 	Type            string  `json:"type"`
 	PaneID          string  `json:"paneId"`
 	StartLine       *int    `json:"startLine,omitempty"`
+	Stream          bool    `json:"stream,omitempty"`
 	LastContentHash *string `json:"lastContentHash,omitempty"`
 	Cols            *int    `json:"cols,omitempty"`
 	RequestID       string  `json:"requestId"`
@@ -136,6 +137,7 @@ type TmuxPaneDelta struct {
 // client wants to display content at the pane's native width.
 type TmuxCapturePaneResponsePayload struct {
 	Pane        *TmuxPaneInfo  `json:"pane,omitempty"`
+	Streaming   bool           `json:"streaming,omitempty"`
 	Delta       *TmuxPaneDelta `json:"delta,omitempty"`
 	RequestID   string         `json:"requestId"`
 	Content     string         `json:"content"`

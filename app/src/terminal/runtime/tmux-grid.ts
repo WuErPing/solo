@@ -38,6 +38,28 @@ function styleAt(lines: string[], start: number) {
   return styles.reverse().join("");
 }
 
+// Verify the whole overlap before using a terminal scroll. A short or
+// ambiguous match can never replace a different historical row.
+export function rollingDrop(before: string[], next: string[], minimum = 3) {
+  if (next.length < before.length) return -1;
+  const limit = Math.min(256, before.length - minimum);
+  for (let drop = next.length === before.length ? 1 : 0; drop <= limit; drop++) {
+    if (before[drop] !== next[0] || before.at(-1) !== next[before.length - drop - 1]) continue;
+    let i = drop;
+    while (i < before.length && before[i] === next[i - drop]) i++;
+    if (i === before.length) return drop;
+  }
+  return -1;
+}
+
+function appendRows(before: string[], next: string[], rows: number) {
+  if (before.length < rows || rows < 1) return;
+  const drop = rollingDrop(before, next);
+  if (drop < 0 || styleAt(before, drop)) return;
+  const start = before.length - drop;
+  return "\x1b[" + rows + ";1H\x1b[0m" + styleAt(next, start) + "\r\n" + next.slice(start).join("\r\n");
+}
+
 // CUP can only address the live viewport. Rewrite from the first changed
 // row through its continuations so a change in color propagates as well.
 function repaintRows(before: string[] | null, next: string[], rows: number) {
@@ -50,6 +72,8 @@ function repaintRows(before: string[] | null, next: string[], rows: number) {
       return move + "\x1b[0m\x1b[J" + styleAt(next, first) + next.slice(first).join("\r\n");
     }
   }
+  const append = before && appendRows(before, next, rows);
+  if (append) return append;
   return "\x1b[3J\x1b[0m\x1b[H\x1b[2J" + next.join("\r\n");
 }
 

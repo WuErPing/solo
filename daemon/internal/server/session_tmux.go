@@ -1,7 +1,6 @@
 package server
 
 import (
-	"strconv"
 	"strings"
 
 	"golang.org/x/sync/singleflight"
@@ -115,9 +114,6 @@ func (s *Session) sendTmuxListAgentsResponse(requestID string, agents []protocol
 }
 
 func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
-	if s.tmuxWatcher != nil {
-		s.tmuxWatcher.watch(true)
-	}
 	startLine := -200
 	if m.StartLine != nil {
 		startLine = *m.StartLine
@@ -128,25 +124,13 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 		cols = *m.Cols
 	}
 
-	// Coalesce concurrent requests for the same pane+startLine+cols into a single tmux call.
-	key := m.PaneID + ":" + strconv.Itoa(startLine) + ":" + strconv.Itoa(cols)
-	type captureResult struct {
-		content string
-		meta    tmuxPaneMetadata
-	}
-	result, err, _ := capturePaneFlight.Do(key, func() (any, error) {
-		content, meta, err := capturePaneFunc(m.PaneID, startLine, cols)
-		if err != nil {
-			return nil, err
-		}
-		return captureResult{content: content, meta: meta}, nil
-	})
+	cr, err := s.previousPane.read(m, startLine, cols)
 	if err != nil {
 		errMsg := err.Error()
 		s.sendTmuxCaptureError(m.RequestID, errMsg)
 		return
 	}
-	cr := result.(captureResult)
+
 	hash := computeContentHash(cr.content)
 	changed := m.LastContentHash == nil || *m.LastContentHash != hash
 	payload := protocol.TmuxCapturePaneResponsePayload{RequestID: m.RequestID, ContentHash: &hash, Changed: &changed, PaneCols: &cr.meta.cols, Cursor: cr.meta.cursor, PiPaging: cr.meta.piPaging}
@@ -158,7 +142,15 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 			return
 		}
 		payload.Pane = pane
-		payload.Delta = s.previousPane.update(pane, cr.meta.cols, m.LastContentHash, hash, cr.content)
+		payload.Delta = s.previousPane.update(pane, cr.meta, m.LastContentHash, hash, cr.content)
+	}
+	if w := s.tmuxWatcher; w != nil {
+		if m.Stream && payload.Pane != nil {
+			payload.Streaming = w.control(m.SessionName, m.PaneID)
+		}
+		if !payload.Streaming {
+			w.watch(true)
+		}
 	}
 	if changed && payload.Delta == nil {
 		payload.Content = cr.content

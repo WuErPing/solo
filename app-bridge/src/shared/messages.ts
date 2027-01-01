@@ -77,7 +77,7 @@ import {
   TmuxDeleteCommandHistoryResponseSchema,
   TmuxPaneChangedNotificationSchema,
 } from "../server/tmux/rpc-schemas.js";
-import { IdeasRequestSchema, IdeasResponseSchema } from "../server/schedule/ideas-schemas.js";
+import { HomeChangedSchema, IdeasRequestSchema, IdeasResponseSchema } from "../server/schedule/ideas-schemas.js";
 import {
   UsageQuotaListRequestSchema,
   UsageQuotaListResponseSchema,
@@ -583,6 +583,7 @@ export type SessionOutboundMessage =
   | z.infer<typeof ChatPostResponseSchema>
   | z.infer<typeof ChatReadResponseSchema>
   | z.infer<typeof ChatWaitResponseSchema>
+  | z.infer<typeof HomeChangedSchema>
   | z.infer<typeof IdeasResponseSchema>
   | z.infer<typeof ScheduleCreateResponseSchema>
   | z.infer<typeof ScheduleListResponseSchema>
@@ -719,6 +720,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ChatPostResponseSchema,
   ChatReadResponseSchema,
   ChatWaitResponseSchema,
+  HomeChangedSchema,
   IdeasResponseSchema,
   ScheduleCreateResponseSchema,
   ScheduleListResponseSchema,

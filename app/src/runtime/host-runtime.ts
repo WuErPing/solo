@@ -1,4 +1,8 @@
 import { useSyncExternalStore, useMemo } from "react";
+import { getLastNavigationRoute, getLastNavigationWorkspaceRouteSelection } from "@/stores/navigation-active-workspace-store";
+import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
+import { parseServerIdFromPathname } from "@/utils/host-routes";
+import { createStartupQueue, hostStartupOrder } from "./host-startup";
 import { HostRecovery, hostAvailability, type RecoveryPhase } from "./host-recovery";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import equal from "fast-deep-equal/es6";
@@ -1310,6 +1314,8 @@ export class HostRuntimeStore {
   private deps: HostRuntimeControllerDeps;
   private lastConnectionStatusByServer = new Map<string, HostRuntimeConnectionStatus>();
   private agentDirectoryBootstrapInFlight = new Map<string, Promise<void>>();
+  private startup = createStartupQueue();
+  private deferDirectoryUntil = 0;
   private storageLoaded = false;
   private bootstrapAttempted = false;
 
@@ -1334,6 +1340,13 @@ export class HostRuntimeStore {
     return this.hostListVersion;
   }
 
+  private preferredHost() {
+    const route = getLastNavigationRoute();
+    const pane = useTmuxRecoveryStore.getState().target;
+    if (pane && route?.includes("tmux")) return pane.serverId;
+    return (route && parseServerIdFromPathname(route)) || pane?.serverId || getLastNavigationWorkspaceRouteSelection()?.serverId;
+  }
+
   async loadFromStorage(): Promise<void> {
     if (this.storageLoaded) {
       return;
@@ -1352,7 +1365,9 @@ export class HostRuntimeStore {
         .map((entry) => normalizeStoredHostProfile(entry))
         .filter((entry): entry is HostProfile => entry !== null);
       this.hosts = profiles;
-      this.syncHosts(profiles);
+      const preferred = this.preferredHost();
+      this.deferDirectoryUntil = Date.now() + 250;
+      this.syncHosts(hostStartupOrder(profiles, preferred), { startup: true });
       this.emitHostList();
     } catch (error) {
       console.error("[HostRuntime] Failed to load host registry from storage", error);
@@ -1682,6 +1697,7 @@ export class HostRuntimeStore {
   syncHosts(
     hosts: HostProfile[],
     options?: {
+      startup?: boolean;
       initialConnectionByServerId?: Map<
         string,
         { connectionId: string; existingClient: DaemonClient }
@@ -1725,18 +1741,15 @@ export class HostRuntimeStore {
         this.maybeAutoBootstrapAgentDirectory(host.serverId);
         this.emit(host.serverId);
       });
-      void controller
-        .start(
-          initialConnection
-            ? {
-                initialConnection,
-              }
-            : {},
-        )
-        .catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          controller.markStartupError(message);
-        });
+      const start = async () => {
+        if (this.controllers.get(host.serverId) !== controller) return;
+        await controller.start(initialConnection ? { initialConnection } : {});
+      };
+      const started = options?.startup ? this.startup(start) : start();
+      void started.catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        controller.markStartupError(message);
+      });
       this.emit(host.serverId);
     }
   }
@@ -1884,15 +1897,17 @@ export class HostRuntimeStore {
       return;
     }
 
-    const bootstrap = Promise.resolve()
-      .then(() =>
-        this.refreshAgentDirectory({
+    const delay = this.deferDirectoryUntil - Date.now();
+    const ready = delay > 0 ? new Promise<void>(resolve => setTimeout(resolve, delay)) : Promise.resolve();
+    const bootstrap = ready
+      .then(async () => {
+        if (this.controllers.get(serverId) !== controller || controller.getSnapshot().connectionStatus !== "online") return;
+        await this.refreshAgentDirectory({
           serverId,
           subscribe: { subscriptionId: `app:${serverId}` },
           page: { limit: DEFAULT_AGENT_DIRECTORY_PAGE_LIMIT },
-        }),
-      )
-      .then(() => undefined)
+        });
+      })
       .catch((error) => {
         console.error("[HostRuntime] agent directory bootstrap failed", {
           serverId,
@@ -2057,8 +2072,11 @@ export class HostRuntimeStore {
   }
 
   ensureConnectedAll(): void {
-    for (const controller of this.controllers.values()) {
-      controller.ensureConnected();
+    const preferred = this.preferredHost();
+    this.deferDirectoryUntil = Date.now() + 250;
+    this.controllers.get(preferred ?? "")?.ensureConnected();
+    for (const [id, controller] of this.controllers) {
+      if (id !== preferred) controller.ensureConnected();
     }
   }
 

@@ -62,6 +62,10 @@ func (s *Store) Overview(templates []protocol.LoopTemplateSummary) ([]protocol.T
 }
 
 func scheduledOverview(job *protocol.StoredSchedule) protocol.TaskSummary {
+	return scheduleRow(job, true)
+}
+
+func scheduleRow(job *protocol.StoredSchedule, detail bool) protocol.TaskSummary {
 	row := protocol.TaskSummary{Source: "schedule", ID: job.ID, Title: conciseText(job.Prompt, 120), Status: job.Status, Provider: job.Target.ProviderID}
 	if row.Status == "active" {
 		row.Status = "queued"
@@ -93,10 +97,10 @@ func scheduledOverview(job *protocol.StoredSchedule) protocol.TaskSummary {
 			row.NextAt = ""
 			row.LastAt = last.StartedAt
 		}
-		if last.Output != nil {
+		if detail && last.Output != nil {
 			row.Summary = conciseText(*last.Output, 280)
 		}
-		if last.Error != nil {
+		if detail && last.Error != nil {
 			row.Summary = conciseText(*last.Error, 280)
 		}
 	}

@@ -161,6 +161,17 @@ describe("useTmuxCapturePane", () => {
     expect(mockClient.tmuxCapturePane).toHaveBeenLastCalledWith("pane-1", -200, undefined, undefined);
   });
 
+  it("releases a deep grid window on a legacy host without delta support", async () => {
+    const { result } = renderCapturePaneHook();
+    await waitFor(() => expect(result.current.content).toBe("$ ls\nfile.txt"));
+    act(() => { result.current.loadMoreHistory(); });
+    await waitFor(() => expect(result.current.scrollbackLines).toBe(400));
+    await waitFor(() => expect(result.current.isLoadingMore).toBe(false));
+    act(() => { result.current.releaseHistory?.(); });
+    await waitFor(() => expect(result.current.scrollbackLines).toBe(200));
+    expect(mockClient.tmuxCapturePane).toHaveBeenLastCalledWith("pane-1", -200, undefined, undefined);
+  });
+
   it("keeps reading the shorter range if loading earlier history fails", async () => {
     const { result } = renderCapturePaneHook();
     await waitFor(() => expect(result.current.content).toBe("$ ls\nfile.txt"));

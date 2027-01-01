@@ -18,6 +18,7 @@ import type { ITheme } from "@xterm/xterm";
 import type { TerminalState } from "@server/shared/messages";
 import type { PendingTerminalModifiers } from "../utils/terminal-keys";
 import { TerminalEmulatorRuntime } from "../terminal/runtime/terminal-emulator-runtime";
+import type { PaneDelta } from "@/hooks/tmux-frame";
 import type { TmuxGrid, GridAnchor } from "../terminal/runtime/tmux-grid";
 import { diffSnapshots } from "../terminal/runtime/snapshot-diff";
 import { openExternalUrl } from "../utils/open-external-url";
@@ -136,6 +137,10 @@ interface TerminalEmulatorProps {
   resizeRequestToken?: number;
   convertEol?: boolean;
   snapshotText?: string;
+  gridHash?: string;
+  gridPatch?: PaneDelta;
+  onGridMiss?: () => void;
+  onGridHistory?: (edge: "older" | "latest") => void;
   tmuxGrid?: TmuxGrid;
   onGridTap?: () => void;
   onGridEdgePull?: (direction: "earlier" | "newer") => void;
@@ -212,7 +217,7 @@ export default function TerminalEmulator({
   focusRequestToken = 0,
   resizeRequestToken = 0,
   convertEol = false,
-  snapshotText,
+  snapshotText, gridHash, gridPatch, onGridMiss, onGridHistory,
   tmuxGrid, onGridTap, onGridAnchor, onGridPaste, onGridEdgePull,
   onInitialColsEstimated,
   forceCols,
@@ -502,6 +507,7 @@ export default function TerminalEmulator({
   }, [hasGrid, streamKey, convertEol, onInitialColsEstimated, isPaneSnapshot]);
   useEffect(() => {
     if (tmuxGrid) view.current?.update({
+      hash: gridHash, patch: gridPatch, onMiss: onGridMiss, onHistory: onGridHistory,
       grid: tmuxGrid, text: snapshotText ?? "", onTap: onGridTap, onAnchor: onGridAnchor, onPaste: onGridPaste,
     });
   });
@@ -611,7 +617,10 @@ export default function TerminalEmulator({
     const mutationObserver = new MutationObserver(() => {
       updateViewportMetrics();
     });
-    mutationObserver.observe(host, {
+    // Grid captures use xterm's own scrollbar. Its DOM renderer replaces
+    // cells on every scroll. Observing those mutations forces a layout and
+    // React update even when neither viewport nor scroll area has resized.
+    if (!hasGrid) mutationObserver.observe(host, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -628,7 +637,7 @@ export default function TerminalEmulator({
         viewportRef.current = null;
       }
     };
-  }, [streamKey]);
+  }, [streamKey, hasGrid]);
 
   useEffect(() => {
     const maxScrollOffset = Math.max(0, viewportMetrics.contentSize - viewportMetrics.viewportSize);

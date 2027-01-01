@@ -8,7 +8,7 @@ import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHost
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { QueryClientContext } from "@tanstack/react-query";
 import { DEFAULT_SCROLLBACK_LINES, tmuxCapturePaneQueryKey } from "@/hooks/use-tmux-capture-pane";
-import { captureTarget, paneSnapshot } from "@/hooks/tmux-frame";
+import { initialPaneFrame, paneSnapshot } from "@/hooks/tmux-frame";
 import { TmuxPaneVerified, VerifiedCaptureTarget } from "@/contexts/tmux-pane-verified";
 import { resolveLivePane } from "@/hooks/use-tmux-pane-input";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
@@ -38,7 +38,7 @@ function useFastCapture(client: ReturnType<typeof useHostRuntimeClient>) {
 }
 
 function useVerifiedPane() {
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(() => useTmuxRecoveryStore.persist.hasHydrated());
   const [attempt, setAttempt] = useState(0);
   const target = useTmuxRecoveryStore((state) => state.target);
   const serverId = target?.serverId ?? "";
@@ -72,10 +72,11 @@ function useVerifiedPane() {
     let cancelled = false;
     // A restarted tmux server can reuse a pane id. Never resume I/O from
     // a check that belongs to a previous target or connection.
+    const frameKey = [...tmuxCapturePaneQueryKey(serverId, target.paneId, DEFAULT_SCROLLBACK_LINES), key];
     const read = fast
-      ? captureTarget(client, target, DEFAULT_SCROLLBACK_LINES).then((frame) => {
+      ? initialPaneFrame(client, target, DEFAULT_SCROLLBACK_LINES, cache?.getQueryData<ReturnType<typeof paneSnapshot>>(frameKey)).then((frame) => {
           if (cancelled) return;
-          cache?.setQueryData([...tmuxCapturePaneQueryKey(serverId, target.paneId, DEFAULT_SCROLLBACK_LINES), key], paneSnapshot(frame));
+          cache?.setQueryData(frameKey, paneSnapshot(frame));
           const selected = useTmuxAgentStore.getState().selectedAgent;
           const pane = frame.pane!;
           return selected && paneKey(selected) === key && selected.currentCmd === pane.currentCmd

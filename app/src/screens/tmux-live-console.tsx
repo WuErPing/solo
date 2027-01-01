@@ -73,6 +73,7 @@ function Surface({ entry, width, terminal, page }: {
 }) {
   const { theme } = useUnistyles();
   const resident = useTerminalResidency(useAppVisible());
+  const [resync, setResync] = useState<string>();
   const [anchor, setAnchor] = useState<GridAnchor | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const colors = useMemo(() => toXtermTheme(theme.colors.terminal), [theme.colors.terminal]);
@@ -80,12 +81,27 @@ function Surface({ entry, width, terminal, page }: {
   const [nativeFocus, setNativeFocus] = useState(0);
   const latest = useRef({ entry, page });
   useLayoutEffect(() => { latest.current = { entry, page }; });
+  useLayoutEffect(() => {
+    if (!resident) latest.current.entry.capture.releaseHistory?.();
+  }, [resident]);
   const handlers = useMemo(() => ({
     onInput: (text: string) => latest.current.entry.receive(text),
+    onMiss: () => setResync(latest.current.entry.capture.contentHash),
+    onHistory: (edge: "older" | "latest") => {
+      const { capture } = latest.current.entry;
+      if (edge === "latest") capture.releaseHistory?.();
+      else if (capture.hasMoreHistory && !capture.isLoadingMore) {
+        // The console stays interactive while reading. Let the daemon
+        // stitch the short live window until the user returns to the edge.
+        capture.loadMoreHistory();
+      }
+    },
     onGridPaste: (text: string) => latest.current.entry.paste(text),
     onGridTap: () => latest.current.entry.open(),
     pull: (edge: "earlier" | "newer") => void latest.current.page?.(edge === "earlier" ? "PageUp" : "PageDown"),
   }), []);
+  const { contentHash, delta, content } = entry.capture;
+  const patch = contentHash && contentHash !== resync ? delta : undefined;
   const direct = entry.editing && entry.mode === "terminal";
   const focus = entry.focus;
   useLayoutEffect(() => {
@@ -107,7 +123,8 @@ function Surface({ entry, width, terminal, page }: {
     onLayout={({ nativeEvent: { layout } }) => setSize(layout)}>
     {resident && <GridTerminal ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
       testId="tmux-xterm-surface" convertEol xtermTheme={colors} tmuxGrid={entry.grid}
-      snapshotText={entry.capture.content} onInput={handlers.onInput}
+      snapshotText={patch ? "" : content} gridHash={contentHash} gridPatch={patch}
+      onGridMiss={handlers.onMiss} onGridHistory={handlers.onHistory} onInput={handlers.onInput}
       onGridEdgePull={page ? handlers.pull : undefined}
       onGridPaste={handlers.onGridPaste} onGridTap={handlers.onGridTap}
       onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />}

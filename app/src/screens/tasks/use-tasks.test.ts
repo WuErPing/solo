@@ -48,7 +48,8 @@ const { mockStore, page } = vi.hoisted(() => {
       return c
         ? {
             ...c,
-            getLastServerInfoMessage: () => ({ capabilities: { ideas: true, tasks: page.supported, homeSummary: page.supported } }),
+            on: page.listen,
+            getLastServerInfoMessage: () => ({ capabilities: { ideas: true, tasks: page.supported, homeSummary: page.supported, homeEvents: page.events } }),
             loopTemplateList: async () => ({ templates: [] }),
             schedules: { ideas: page.supported ? page.overview : async () => ({ ideas: [] }) },
           }
@@ -68,7 +69,7 @@ const { mockStore, page } = vi.hoisted(() => {
   };
 
   return { mockStore: store, page: {
-    focused: true, visible: true, supported: false, overview: vi.fn(async () => ({ tasks: [] })),
+    focused: true, visible: true, supported: false, events: false, listen: vi.fn(), overview: vi.fn(async () => ({ tasks: [] })),
   } };
 });
 
@@ -118,7 +119,8 @@ function renderAggregatedHook(filter = "") {
 
 afterEach(() => {
   page.focused = page.visible = true;
-  page.supported = false;
+  page.supported = page.events = false;
+  page.listen.mockReset();
   page.overview.mockClear();
   mockStore._setHosts([]);
   mockStore._setClients({});
@@ -160,6 +162,30 @@ it("only requests scheduling for visible cards on capable, connected hosts", asy
 });
 
 describe("useTasks", () => {
+  it("watches capable hosts and refreshes just their Home summary after a change", async () => {
+    page.supported = page.events = true;
+    const off = vi.fn();
+    let release!: () => void;
+    page.overview.mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ tasks: [] });
+    }));
+    page.listen.mockReturnValue(off);
+    mockStore._setClients({ alpha: { scheduleList: vi.fn() } });
+    mockStore._setHosts([{ serverId: "alpha", label: "Mac", connectionStatus: "online" }]);
+    const client = createQueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { unmount } = renderHook(() => useTasks(true), { wrapper });
+    await waitFor(() => expect(page.overview).toHaveBeenCalledWith({ action: "home", watchHome: true }));
+    expect(page.listen.mock.calls[0][0]).toBe("tasks/home_changed");
+    act(() => page.listen.mock.calls[0][1]());
+    await waitFor(() => expect(page.overview).toHaveBeenCalledTimes(2));
+    release();
+    unmount();
+    expect(off).toHaveBeenCalled();
+    client.clear();
+  });
+
   it("uses Home counts independently of the subset of tasks requiring attention", async () => {
     page.supported = true;
     const summary = { pendingCount: 9, tasks: [] };

@@ -9,7 +9,7 @@ function database() {
   return (storage ??= createIdeaStorage(openDatabaseSync("solo-ideas.db")));
 }
 
-export function getIdeaLibrary(host: string): IdeaLibrary | null {
+export function getIdeaLibrary(host: string, lightweight = false): IdeaLibrary | null {
   if (!host) return null;
   try {
     let book = books.get(host);
@@ -17,6 +17,7 @@ export function getIdeaLibrary(host: string): IdeaLibrary | null {
       book = new IdeaLibrary(host, database());
       books.set(host, book);
     }
+    if (!lightweight || book.hasPending()) book.snapshot();
     return book;
   } catch {
     // Do not replace unreadable pending operations with a new empty snapshot.

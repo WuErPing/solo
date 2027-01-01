@@ -36,6 +36,33 @@ function host() {
 }
 
 describe("Android Ideas offline", () => {
+  it("does not read Ideas while reporting a storage failure on Home", () => {
+    const reads: string[] = [];
+    const book = new IdeaLibrary("a", {
+      read(_id, kind) {
+        reads.push(kind);
+        if (kind !== "changes") throw new Error("unavailable");
+        return undefined;
+      },
+      remove: vi.fn(), write: vi.fn(),
+    });
+    expect(book.home()).toBeUndefined();
+    expect(reads).toEqual(["changes", "home"]);
+  });
+
+  it("reads the queue and Home without loading remote Ideas or drafts", () => {
+    const reads: string[] = [];
+    const book = new IdeaLibrary("a", {
+      read(_id, kind) { reads.push(kind); return undefined; },
+      remove: vi.fn(), write: vi.fn(),
+    });
+    expect(book.hasPending()).toBe(false);
+    expect(book.home()).toBeUndefined();
+    expect(reads).toEqual(["changes", "home"]);
+    expect(book.snapshot().drafts).toEqual([]);
+    expect(reads).toContain("remote");
+  });
+
   it("remembers resolved Home alerts across offline restarts without replacing Tasks", () => {
     const open = fixture();
     const full = [{ id: "a", source: "idea" as const, title: "Alert", status: "failed", cwd: "/", provider: "kimi" }];
