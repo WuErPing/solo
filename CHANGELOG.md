@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.26.0 · Home and Usage
+
+- Home loads task counts and alerts after the first paint. The last summary stays available offline independently of the full task list.
+- Usage restores recent, unexpired readings while refreshing. Refresh one provider on supported hosts. Background work is bounded across hosts.
+- Release the terminal WebView after a minute in the background. Stop idle tmux watcher polling when no recent readers remain.
+
+### 0.25.0 · Terminal updates
+
+- Send only changed rows for large captures on compatible hosts. A missing base or a change in pane identity or width forces a fresh snapshot.
+- Hold the reading position while loading older output. Resume the short live window and verify the prompt before enabling input. Combine refreshes during typing.
+
+### 0.24.0 · Tmux responsiveness
+
+- Verify and display the selected pane in a single request. Older hosts keep the previous verification flow.
+- Share dashboard scans, batch pane and visible status reads, and avoid repeatedly writing unchanged command history.
+
 ### Tmux console
 
 - Separated direct keystrokes from draft editing, reading and refresh controls. Added Chinese labels and an explicit way back from the text reader.

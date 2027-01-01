@@ -177,7 +177,14 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
   const filter = filters[tab] ?? emptyFilter;
   const items = lists[tab];
   const result = useMemo(() => filterDashboard(items, filter), [items, filter]);
-  const activeAgents = useMemo(() => result.rows.filter(isAgent), [result.rows]);
+  const [visibleIndices, setVisibleIndices] = useState<number[]>();
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    const indices = viewableItems.flatMap(v => v.index == null ? [] : [v.index]);
+    setVisibleIndices(prev => prev?.length === indices.length && indices.every((n, i) => prev[i] === n) ? prev : indices);
+  }, []);
+  const activeAgents = useMemo(() => (visibleIndices
+    ? visibleIndices.flatMap(index => result.rows[index] ? [result.rows[index]] : [])
+    : result.rows.slice(0, 8)).filter(isAgent), [result.rows, visibleIndices]);
   const statusLines = useTmuxStatusLines(focused && online ? activeAgents : []);
   const titles = new Map(statusLines.map((s) => [s.serverId + ":" + s.sessionName, s.statusRight]));
   const projectScoped = Boolean(dir) && (tab !== "history" || showNewSessionInput);
@@ -464,6 +471,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
             testID="tmux-results"
             data={result.rows}
             keyExtractor={itemKey}
+            onViewableItemsChanged={onViewableItemsChanged}
             numColumns={columns}
             renderItem={renderRow}
             keyboardShouldPersistTaps="handled"

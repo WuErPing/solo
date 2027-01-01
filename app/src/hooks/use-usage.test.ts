@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import type { UsageQuotaListOptions } from "@server/client/daemon-client";
-import { useUsage } from "./use-usage";
+import { useUsage, useUsageEvents } from "./use-usage";
 import { useAggregatedUsage } from "./use-aggregated-usage";
 
 const { mockClient, runtime } = vi.hoisted(() => {
@@ -18,6 +18,7 @@ const { mockClient, runtime } = vi.hoisted(() => {
       if (event === "usage/quota/changed") events.add(fn);
       return () => events.delete(fn);
     },
+    getLastServerInfoMessage: () => ({ capabilities: { usageProviderRefresh: true } }),
     usageQuotaList: vi.fn(),
     getConnectionState: () => ({ status: "connected" }),
   };
@@ -110,6 +111,64 @@ afterEach(() => {
 describe("Usage connection changes", () => {
   const previous = { snapshots: [makeUsageQuotaSnapshot()], cachedAt: "old" };
   const current = { snapshots: [makeUsageQuotaSnapshot()], cachedAt: "new" };
+
+  it("retains a targeted refresh when a slower full read finishes", async () => {
+    const fresh = makeUsageQuotaSnapshot({ fetchedAt: "2026-01-01T00:02:00.000Z" });
+    const second = makeUsageQuotaSnapshot({ provider: "second" });
+    let finish!: () => void;
+    mockClient.usageQuotaList.mockResolvedValueOnce(previous)
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ snapshots: [...previous.snapshots, second] });
+      })).mockResolvedValueOnce({ snapshots: [fresh] });
+    const { result } = renderUsageHook();
+    await waitFor(() => expect(result.current.snapshots).toHaveLength(1));
+    act(() => result.current.refreshAll());
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => result.current.refreshProvider!("anthropic"));
+    expect(mockClient.usageQuotaList).toHaveBeenLastCalledWith({ provider: "anthropic", forceRefresh: true });
+    act(() => finish());
+    await waitFor(() => expect(result.current.snapshots).toHaveLength(2));
+    expect(result.current.snapshots).toContainEqual(fresh);
+  });
+
+  it("uses the later single-provider request even when a full read resolves first", async () => {
+    const middle = makeUsageQuotaSnapshot({ fetchedAt: "2026-01-01T00:01:00.000Z" });
+    const latest = makeUsageQuotaSnapshot({ fetchedAt: "2026-01-01T00:02:00.000Z" });
+    let full!: () => void;
+    let card!: () => void;
+    mockClient.usageQuotaList.mockResolvedValueOnce(previous)
+      .mockImplementationOnce(() => new Promise(resolve => {
+        full = () => resolve({ snapshots: [middle] });
+      })).mockImplementationOnce(() => new Promise(resolve => {
+        card = () => resolve({ snapshots: [latest] });
+      }));
+    const { result } = renderUsageHook();
+    await waitFor(() => expect(result.current.snapshots).toHaveLength(1));
+    act(() => result.current.refreshAll());
+    await waitFor(() => expect(full).toBeDefined());
+    const single = result.current.refreshProvider!("anthropic");
+    act(() => full());
+    await waitFor(() => expect(result.current.snapshots).toEqual([middle]));
+    await act(async () => { card(); await single; });
+    await waitFor(() => expect(result.current.snapshots).toEqual([latest]));
+  });
+
+  it("preserves a coalesced change when another host reconnects", async () => {
+    vi.useFakeTimers();
+    const cache = createQueryClient();
+    const invalidate = vi.spyOn(cache, "invalidateQueries");
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: cache }, children);
+    const { rerender, unmount } = renderHook((hosts: {serverId: string}[]) => useUsageEvents(hosts, true), {
+      wrapper, initialProps: [{ serverId: "a" }],
+    });
+    act(() => runtime.events.forEach(f => { f(); f(); }));
+    rerender([{ serverId: "a" }, { serverId: "b" }]);
+    await act(async () => vi.advanceTimersByTimeAsync(125));
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ["usage", "a"] });
+    unmount();
+    cache.clear();
+  });
 
   function renderDashboard(queryClient = createQueryClient()) {
     return renderHook(

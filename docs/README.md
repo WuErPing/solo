@@ -192,6 +192,7 @@ Six-layer verification strategy and reports (PADD §6).
 | Document | Summary |
 |----------|---------|
 | [Verification Strategy](verification/README.md) | Six-layer mapping to Solo tooling |
+| [Tmux performance](verification/tmux-performance.md) | Isolated measurements for pane open, input echo, scroll frames, bandwidth and idle CPU |
 | [Test Strategy](verification/test-strategy.md) | TDD rules, pyramid, commands, coverage goals |
 | [Web and Android route review](verification/reports/web-android-2026-12-26.md) | 2026-12-26 findings and verification for all 33 routes |
 | [Web and Android verification](verification/reports/web-android-2026-12-25.md) | 2026-12-25 regression coverage, APK digest, device results and outstanding checks |

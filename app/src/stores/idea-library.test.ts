@@ -36,6 +36,18 @@ function host() {
 }
 
 describe("Android Ideas offline", () => {
+  it("remembers resolved Home alerts across offline restarts without replacing Tasks", () => {
+    const open = fixture();
+    const full = [{ id: "a", source: "idea" as const, title: "Alert", status: "failed", cwd: "/", provider: "kimi" }];
+    open().saveTasks(full);
+    open().saveHome({ pendingCount: 0, tasks: [] });
+    expect(open().home()).toEqual({ pendingCount: 0, tasks: [] });
+    expect(open().tasks()).toEqual(full);
+    expect(open("b").home()).toBeUndefined();
+    open().saveTasks(full);
+    expect(open().home()).toBeUndefined();
+  });
+
   it("keeps the draft and rolls back a partial save when the device cannot write", () => {
     const db = new DatabaseSync(":memory:");
     const open = fixture(db);

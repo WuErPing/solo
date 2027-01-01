@@ -14,10 +14,10 @@
 
 | 模块 | 版本存放位置 | 当前值 | 说明 |
 |------|--------------|--------|------|
-| app | `app/package.json` → `version` | `0.23.0` | release tag 锚点 |
-| app-bridge | `app-bridge/package.json` → `version` | `0.9.0` | |
+| app | `app/package.json` → `version` | `0.26.0` | release tag 锚点 |
+| app-bridge | `app-bridge/package.json` → `version` | `0.10.0` | |
 | highlight | `packages/highlight/package.json` → `version` | `0.2.1` | |
-| daemon | `daemon/internal/config/config.go` → `var Version` | `0.9.0` | 构建时经 `-ldflags` 覆盖 |
+| daemon | `daemon/internal/config/config.go` → `var Version` | `0.10.0` | 构建时经 `-ldflags` 覆盖 |
 | cli | `cli/internal/config/version.go` → `var Version` | `dev` | 构建时经 `-ldflags` 覆盖 |
 | relay-go | `relay-go/internal/relay/server.go` → `const version` | `relay-go-v2` | 字符串常量，非 SemVer |
 | protocol | `protocol/protocol.go` → `WSProtocolVersion` / `RelayProtocolVersion` | `2` / `"2"` | 仅 wire 格式变更时递增 |

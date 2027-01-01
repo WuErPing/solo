@@ -48,9 +48,9 @@ const { mockStore, page } = vi.hoisted(() => {
       return c
         ? {
             ...c,
-            getLastServerInfoMessage: () => ({ capabilities: { ideas: true } }),
+            getLastServerInfoMessage: () => ({ capabilities: { ideas: true, tasks: page.supported, homeSummary: page.supported } }),
             loopTemplateList: async () => ({ templates: [] }),
-            schedules: { ideas: async () => ({ ideas: [] }) },
+            schedules: { ideas: page.supported ? page.overview : async () => ({ ideas: [] }) },
           }
         : null;
     }),
@@ -96,8 +96,9 @@ vi.mock("@/runtime/host-runtime", async () => {
 });
 
 const saveTasks = vi.hoisted(() => vi.fn());
+const saveHome = vi.hoisted(() => vi.fn());
 vi.mock("@/stores/local-ideas", () => ({
-  getIdeaLibrary: (id: string) => id === "alpha" ? { tasks: () => [], saveTasks } : null,
+  getIdeaLibrary: (id: string) => id === "alpha" ? { tasks: () => [], home: () => undefined, saveHome, saveTasks } : null,
 }));
 
 function createQueryClient(): QueryClient {
@@ -159,6 +160,24 @@ it("only requests scheduling for visible cards on capable, connected hosts", asy
 });
 
 describe("useTasks", () => {
+  it("uses Home counts independently of the subset of tasks requiring attention", async () => {
+    page.supported = true;
+    const summary = { pendingCount: 9, tasks: [] };
+    page.overview.mockResolvedValueOnce(summary);
+    mockStore._setClients({ alpha: { scheduleList: vi.fn() } });
+    mockStore._setHosts([{ serverId: "alpha", label: "Mac", connectionStatus: "online" }]);
+    const client = createQueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result, unmount } = renderHook(() => useTasks(true), { wrapper });
+    await waitFor(() => expect(result.current.count).toBe(9));
+    expect(page.overview).toHaveBeenCalledWith({ action: "home" });
+    expect(saveHome).toHaveBeenCalledWith(summary);
+    expect(client.getQueryData(["tasks", "alpha", "overview", undefined])).toBeUndefined();
+    unmount();
+    client.clear();
+  });
+
   it("only queries the host opened from a task or quota card", async () => {
     const unrelated = vi.fn(async () => ({ error: "Unrelated error" }));
     const selected = vi.fn(async () => ({ schedules: [] }));

@@ -38,10 +38,11 @@ interface Props {
   savedScroll: PaneDraft["scroll"];
   terminalColors: { foreground: string; background: string; [key: string]: string };
   selectMode: boolean;
+  inputHidden?: boolean;
 }
 
 export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
-  capture, identity, savedScroll, terminalColors, selectMode, onPage, pageDisabled,
+  capture, identity, savedScroll, terminalColors, selectMode, onPage, pageDisabled, inputHidden,
 }: Props) {
   const { theme } = useUnistyles();
   const { content, isLoading, isLoadingMore, error, scrollbackLines, hasMoreHistory, loadMoreHistory } = capture;
@@ -58,6 +59,9 @@ export const TmuxPaneOutput = React.memo(function TmuxPaneOutput({
   if (reading && reading.depth !== scrollbackLines && !isLoadingMore && !error) {
     setReading({ frame: content, depth: scrollbackLines });
   }
+  const paused = Boolean(reading) && !onPage;
+  const { setReadingHistory } = capture;
+  React.useEffect(() => { setReadingHistory?.(paused, Boolean(inputHidden)); }, [setReadingHistory, paused, inputHidden]);
   const visible = reading?.frame ?? content;
   const lines = useMemo(() => {
     if (!visible) return [];

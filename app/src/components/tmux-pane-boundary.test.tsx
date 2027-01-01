@@ -48,6 +48,8 @@ function Terminal() {
     <button disabled={input.disabled} onClick={input.submit}>Send</button>
     <button onClick={() => void input.sendKeys("x", false, "raw")}>Raw</button>
     <button onClick={capture.refetch}>Refresh</button>
+    <button onClick={() => capture.setReadingHistory?.(!capture.readingHistory)}>History</button>
+    {capture.historyBlocked && <span>Read only</span>}
   </>;
 }
 
@@ -220,4 +222,60 @@ describe("TmuxPaneBoundary", () => {
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByText("Terminal ready")).toBeDefined();
   });
+});
+
+it("restores agent controls after displaying a cold first frame", async () => {
+  await recoveryReady;
+  useTmuxRecoveryStore.getState().select(target);
+  const pane = { ...selection, currentCmd: "node" };
+  client.tmuxListAgents.mockResolvedValueOnce({ agents: [{ ...pane, agentName: "codex" }] });
+  const fast = Object.assign(client, {
+    getLastServerInfoMessage: () => ({ capabilities: { tmuxDelta: true, tmuxGrid: true } }),
+    terminal: { tmuxCapturePane: vi.fn().mockResolvedValue({
+      pane, cursor: { panePid: target.panePid }, content: "first",
+    }) },
+  });
+  const cache = new QueryClient();
+  try {
+    render(<QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
+    await screen.findByText("first");
+    await waitFor(() => expect(useTmuxAgentStore.getState().selectedAgent).toMatchObject({ agentName: "codex" }));
+  } finally {
+    Reflect.deleteProperty(fast, "terminal");
+    Reflect.deleteProperty(fast, "getLastServerInfoMessage");
+    cache.clear();
+  }
+});
+
+it("opens a verified grid in one request and never lists unrelated panes", async () => {
+  await recoveryReady;
+  useTmuxAgentStore.getState().setSelectedAgent(selection);
+  const fast = Object.assign(client, {
+    getLastServerInfoMessage: () => ({ capabilities: { tmuxDelta: true, tmuxGrid: true } }),
+    terminal: { tmuxCapturePane: vi.fn().mockResolvedValue({
+      pane: selection, cursor: { panePid: target.panePid }, content: "from guarded capture", contentHash: "a",
+    }) },
+  });
+  const cache = new QueryClient();
+  try {
+    render(<QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
+    await screen.findByText("from guarded capture");
+    expect(fast.terminal.tmuxCapturePane).toHaveBeenCalledTimes(1);
+    expect(client.tmuxListAgents).not.toHaveBeenCalled();
+    let finish!: () => void;
+    fast.terminal.tmuxCapturePane.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ pane: selection, cursor: { panePid: 70 }, content: "verified again" });
+    }));
+    fireEvent.click(screen.getByText("History"));
+    expect(screen.getByText("Read only")).toBeDefined();
+    fireEvent.click(screen.getByText("History"));
+    expect(screen.getByText("Read only")).toBeDefined();
+    await act(async () => finish());
+    await screen.findByText("verified again");
+    expect(screen.queryByText("Read only")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(fast, "terminal");
+    Reflect.deleteProperty(fast, "getLastServerInfoMessage");
+    cache.clear();
+  }
 });

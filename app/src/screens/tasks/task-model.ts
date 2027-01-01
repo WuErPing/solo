@@ -5,7 +5,7 @@ export type Tab = (typeof tabs)[number];
 
 const ongoing = (s: string) => s === "running" || s === "waiting";
 export const pending = (s: string) => ongoing(s) || s === "queued";
-export const countPending = (rows: Task[]) => rows.filter((t) => pending(t.status)).length;
+export const countPending = (rows: TaskSummary[]) => rows.filter((t) => pending(t.status)).length;
 function order(t: Task) {
   if (t.status === "running") return 0;
   if (t.status === "waiting") return 1;

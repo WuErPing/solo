@@ -544,11 +544,13 @@ export class TerminalRpc {
     lastContentHash?: string,
     cols?: number,
     requestId?: string,
+    target?: { sessionName: string; panePid: number },
   ): Promise<TmuxCapturePanePayload> {
     return this.client.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "tmux/capture_pane",
+        ...(target && { sessionName: target.sessionName, panePid: target.panePid }),
         paneId,
         ...(startLine === undefined ? {} : { startLine }),
         ...(lastContentHash === undefined ? {} : { lastContentHash }),
@@ -598,13 +600,10 @@ export class TerminalRpc {
     });
   }
 
-  async tmuxStatusLine(sessionId: string, requestId?: string): Promise<TmuxStatusLinePayload> {
+  async tmuxStatusLine(sessionId: string, requestId?: string, sessions?: string[]): Promise<TmuxStatusLinePayload> {
     return this.client.sendCorrelatedSessionRequest({
       requestId,
-      message: {
-        type: "tmux/status_line",
-        sessionId,
-      },
+      message: { type: "tmux/status_line", sessionId, ...(sessions ? { sessions } : {}) },
       responseType: "tmux/status_line/response",
       timeout: 10000,
     });

@@ -55,10 +55,14 @@ func (s *Session) taskAction(m *protocol.IdeasRequest, out *protocol.IdeasRespon
 		checks, err := s.inspectTask(m)
 		out.Checks = checks
 		return err
-	case "overview":
+	case "overview", "home":
 		rows, err := taskOverview(st, s.loopStore)
 		if err != nil {
 			return err
+		}
+		if m.Action == "home" {
+			homeSummary(rows, out)
+			return nil
 		}
 		out.Tasks = rows
 	}
@@ -72,6 +76,33 @@ func (s *Session) taskAction(m *protocol.IdeasRequest, out *protocol.IdeasRespon
 	out.Scheduler.Workflows = p.Flows.List()
 	return nil
 }
+
+// Home only displays a pending count and actionable warnings. Never ship
+// scheduler state, run output or event histories on this path.
+func homeSummary(rows []protocol.TaskSummary, out *protocol.IdeasResponsePayload) {
+	pending := 0
+	for _, r := range rows {
+		switch r.Status {
+		case "running", "waiting", "queued":
+			pending++
+		}
+		status := r.LastStatus
+		if status == "" {
+			status = r.Status
+		}
+		warning := r.Activity != nil && r.Activity.Warning != ""
+		if !warning && (r.Status == "running" || (status != "failed" && status != "interrupted")) {
+			continue
+		}
+		item := protocol.TaskSummary{ID: r.ID, Source: r.Source, Title: r.Title, Status: r.Status, LastStatus: r.LastStatus, LastAt: r.LastAt}
+		if warning {
+			item.Activity = &protocol.TaskActivity{Warning: r.Activity.Warning}
+		}
+		out.Tasks = append(out.Tasks, item)
+	}
+	out.PendingCount = &pending
+}
+
 func (s *Session) inspectTask(m *protocol.IdeasRequest) ([]string, error) {
 	source := m.Source
 	if source == "" {

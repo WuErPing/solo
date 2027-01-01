@@ -10,7 +10,7 @@ import { providerName, UsageProviderCard } from "./usage-provider-card";
 import { useUsageSchedule } from "../tasks/use-tasks";
 import { providerSchedule } from "./usage-scheduling";
 
-type Group = Pick<UsageResult, "snapshots" | "errors"> & { serverId: string; serverLabel?: string };
+type Group = Pick<UsageResult, "snapshots" | "errors" | "saved" | "refreshProvider"> & { serverId: string; serverLabel?: string };
 const zh = Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh");
 const edit = zh ? "排序" : "Edit";
 const done = zh ? "完成" : "Done";
@@ -96,6 +96,7 @@ export function UsageCards({ group, now, onEdit, list }: {
   const card = (id: string, row?: DraggableRenderItemInfo<string>) =>
     <UsageProviderCard key={id} provider={id} snapshot={group.snapshots.find((s) => s.provider === id)}
       serverId={group.serverId} schedule={providerSchedule(id, overview)}
+      saved={group.saved} refreshProvider={!list?.refreshing ? group.refreshProvider : undefined}
       now={now} message={group.errors[id]} hostLabel={group.serverLabel} pinned={cards.pinned.includes(id)}
       handle={row && movable(cards, id) ? <Handle row={row} cards={cards} /> : undefined} />;
   if (!list) return <>{cards.visible.map((id) => card(id))}</>;

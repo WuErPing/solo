@@ -321,6 +321,7 @@ export const TaskSummarySchema = z.object({
 export type TaskSummary = z.infer<typeof TaskSummarySchema>;
 
 export const IdeasResponsePayloadSchema = z.object({
+  pendingCount: z.number().nullable().optional(),
   scheduler: SchedulerSnapshotSchema.nullable().optional(),
   checks: z.array(z.string()).optional(),
   history: z.array(TaskHistoryEntrySchema).optional(),
@@ -525,6 +526,7 @@ export const UsageQuotaChangedSchema = z.object({
 export type UsageQuotaChanged = z.infer<typeof UsageQuotaChangedSchema>;
 
 export const UsageQuotaListRequestSchema = z.object({
+  provider: z.string().optional(),
   type: z.string(),
   requestId: z.string(),
   forceRefresh: z.boolean().optional(),

@@ -621,6 +621,7 @@ export default async function globalSetup() {
       soloHome,
     });
 
+    process.env.E2E_DAEMON_PID = String(daemonProcess.pid);
     process.env.E2E_DAEMON_PORT = String(port);
     process.env.E2E_RELAY_PORT = String(relayPort);
     process.env.E2E_SERVER_ID = offer.serverId;

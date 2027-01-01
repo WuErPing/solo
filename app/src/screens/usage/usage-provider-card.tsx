@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { memo, useState, useMemo, type ReactNode } from "react";
 import { View, Text, Pressable } from "react-native";
 import { router } from "expo-router";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -68,13 +68,30 @@ function QuotaRow({ quota, now }: { quota: UsageQuota; now: number }) {
   );
 }
 
+const QuotaBody = memo(function QuotaBody({ snapshot, now }: { snapshot: UsageQuotaSnapshot; now: number }) {
+  return <View style={styles.quotas}>
+    {snapshot.provider === "kimi" ? <KimiQuotas quotas={snapshot.quotas} now={now} /> :
+      snapshot.quotas.map(quota => <QuotaRow key={quota.name} quota={quota} now={now} />)}
+  </View>;
+});
+
+const zh = Intl.DateTimeFormat().resolvedOptions().locale.startsWith("zh");
+
+function refreshLabel(busy: boolean, retry: boolean) {
+  if (busy) return zh ? "刷新中…" : "Refreshing…";
+  if (retry) return zh ? "重试" : "Retry";
+  return zh ? "刷新此项" : "Refresh provider";
+}
+
 export function UsageProviderCard({
-  provider, snapshot, message, now, hostLabel, handle, pinned, serverId, schedule,
+  provider, snapshot, message, now, hostLabel, handle, pinned, serverId, schedule, saved, refreshProvider,
 }: {
   provider: string;
   serverId: string;
   schedule?: { summary: string; detail: string };
   snapshot?: UsageQuotaSnapshot;
+  saved?: boolean;
+  refreshProvider?: (provider: string) => Promise<void>;
   message?: string;
   now: number;
   hostLabel?: string;
@@ -82,6 +99,15 @@ export function UsageProviderCard({
   pinned: boolean;
 }) {
   const { theme } = useUnistyles();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const refresh = async () => {
+    if (busy || !refreshProvider) return;
+    setBusy(true);
+    setFailed(false);
+    try { await refreshProvider(provider); } catch { setFailed(true); }
+    finally { setBusy(false); }
+  };
   return (
     <View style={styles.card} testID={"usage-card-" + provider}>
       <View style={styles.cardHeader}>
@@ -109,21 +135,18 @@ export function UsageProviderCard({
       ) : null}
 
       {snapshot ? <>
-        <View style={styles.quotas}>
-          {snapshot.provider === "kimi" ? (
-            <KimiQuotas quotas={snapshot.quotas} now={now} />
-          ) : (
-            snapshot.quotas.map((quota) => <QuotaRow key={quota.name} quota={quota} now={now} />)
-          )}
-        </View>
-
-        <Text style={styles.footerText}>Updated {formatUpdatedAt(snapshot.fetchedAt)}</Text>
+        <QuotaBody snapshot={snapshot} now={now} />
+        <Text style={styles.footerText}>{saved ? (zh ? "上次记录" : "Saved") : "Updated"} {formatUpdatedAt(snapshot.fetchedAt)}</Text>
       </> : (
         <View style={styles.warningRow}>
           <AlertTriangle size={14} color={theme.colors.palette.amber[500]} />
           <Text style={styles.warningText}>{message}</Text>
         </View>
       )}
+      {refreshProvider && <Pressable accessibilityRole="button" disabled={busy} onPress={refresh}
+        style={styles.refresh} accessibilityLabel={(zh ? "刷新 " : "Refresh ") + providerName(provider)}>
+        <Text style={styles.footerText}>{refreshLabel(busy, failed || !snapshot)}</Text>
+      </Pressable>}
       {schedule && (
         <Pressable
           accessibilityRole="button"
@@ -144,6 +167,7 @@ export function UsageProviderCard({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  refresh: { minHeight: 40, justifyContent: "center", alignSelf: "flex-start" },
   schedule: {
     flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44,
     borderTopWidth: 1, borderTopColor: theme.colors.border, paddingTop: 8,

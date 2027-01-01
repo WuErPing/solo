@@ -19,7 +19,7 @@ func (s *Session) handleIdeas(m *protocol.IdeasRequest) {
 		if err != nil {
 			payload.Error = strPtr(err.Error())
 		}
-	} else if slices.Contains([]string{"overview", "dispatch", "runNow", "retrySafe", "preflight", "workflow"}, m.Action) {
+	} else if slices.Contains([]string{"home", "overview", "dispatch", "runNow", "retrySafe", "preflight", "workflow"}, m.Action) {
 		if err := s.taskAction(m, &payload); err != nil {
 			payload.Error = strPtr(err.Error())
 		}

@@ -1,3 +1,4 @@
+import { createHostQueue } from "@/utils/host-queue";
 import { keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useCallback, useRef } from "react";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
@@ -24,6 +25,7 @@ export interface TmuxAgent {
 }
 
 export interface TmuxPane {
+  resolvingAgent?: boolean;
   sessionName: string;
   windowName: string;
   paneId: string;
@@ -125,6 +127,8 @@ export function computeTmuxAgentsRefetchInterval(
   return now - entry.changedAt <= ACTIVE_LIST_PHASE_MS ? ACTIVE_LIST_INTERVAL : IDLE_LIST_INTERVAL;
 }
 
+const scanHost = createHostQueue(4);
+
 export function useAggregatedTmuxAgents(options?: {
   enabled?: boolean;
   serverId?: string;
@@ -149,7 +153,7 @@ export function useAggregatedTmuxAgents(options?: {
 
       return {
         queryKey: tmuxAgentsQueryKey(host.serverId),
-        enabled: enabled && Boolean(client && isConnected),
+        enabled: enabled && isAppVisible && Boolean(client && isConnected),
         placeholderData: keepPreviousData,
         refetchInterval: isAppVisible
           ? (query: { state: { data: unknown } }) =>
@@ -157,8 +161,8 @@ export function useAggregatedTmuxAgents(options?: {
           : false,
         staleTime: ACTIVE_LIST_INTERVAL,
         retry: 1,
-        queryFn: async () => {
-          const payload = await withLiveTmuxClient(host.serverId, (c) => c.tmuxListAgents());
+        queryFn: async ({ signal }: { signal: AbortSignal }) => {
+          const payload = await scanHost(signal, () => withLiveTmuxClient(host.serverId, (c) => c.tmuxListAgents()));
           return {
             agents: payload.agents ?? [],
             otherPanes: payload.otherPanes ?? [],

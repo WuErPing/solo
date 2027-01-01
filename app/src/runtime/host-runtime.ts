@@ -37,6 +37,7 @@ import { replaceFetchedAgentDirectory } from "@/utils/agent-directory-sync";
 import { useSessionStore } from "@/stores/session-store";
 import { clearHostVersionSnapshot } from "@/stores/host-version-snapshots-store";
 import { useTaskReviews } from "@/stores/task-reviews";
+import { saveUsagePreview } from "@/stores/usage-preview";
 import { removeIdeaLibrary } from "@/stores/local-ideas";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
@@ -1582,6 +1583,7 @@ export class HostRuntimeStore {
     this.setHostsAndSync(remaining);
     await this.persistHosts();
     removeIdeaLibrary(serverId);
+    void saveUsagePreview(serverId, []);
     clearHostVersionSnapshot(serverId);
     useTaskReviews.getState().forget(serverId);
     void AsyncStorage.removeItem(`solo:last-online:${serverId}`).catch(() => undefined);
@@ -1612,6 +1614,7 @@ export class HostRuntimeStore {
     await this.persistHosts();
     if (!next.some(host => host.serverId === serverId)) {
       removeIdeaLibrary(serverId);
+      void saveUsagePreview(serverId, []);
       useTaskReviews.getState().forget(serverId);
     }
   }

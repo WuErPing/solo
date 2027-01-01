@@ -285,7 +285,9 @@ func toProtocolUsageSnapshot(snap *usageprovider.Snapshot) protocol.UsageQuotaSn
 
 func (s *Session) handleUsageQuotaList(m *protocol.UsageQuotaListRequest) {
 	var res usageQuotaResult
-	if m.Stream {
+	if m.Provider != "" {
+		res = usageQuotas.fetchProviders(context.Background(), func(name string) bool { return name == m.Provider }, m.ForceRefresh)
+	} else if m.Stream {
 		res = usageQuotas.fetchWithProgress(context.Background(), nil, m.ForceRefresh, func(partial usageQuotaResult) {
 			s.sendUsageQuotaListResponse(m.RequestID, partial, true)
 		})

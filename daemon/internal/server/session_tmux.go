@@ -13,11 +13,11 @@ import (
 var capturePaneFlight singleflight.Group
 
 func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
-	if s.startTmuxWatcher != nil {
-		s.startTmuxWatcher()
+	if s.tmuxWatcher != nil {
+		s.tmuxWatcher.watch(false)
 	}
 	agentNames := s.cfg.GetTmuxAgentNames()
-	agents, otherPanes, err := scanTmuxAgents(agentNames)
+	agents, otherPanes, hashes, err := s.tmuxScans.list(agentNames)
 	if err != nil {
 		errMsg := err.Error()
 		s.logger.Error("tmux list agents failed", "error", errMsg)
@@ -49,7 +49,7 @@ func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
 	}
 
 	// Detect agent activity by comparing pane content hashes between scans.
-	s.detectAgentActivity(agents)
+	s.detectAgentActivity(agents, hashes)
 
 	// Filter tmux window_activity noise for non-agent panes.
 	s.filterWindowActivity(otherPanes)
@@ -60,7 +60,7 @@ func (s *Session) handleTmuxListAgents(m *protocol.TmuxListAgentsRequest) {
 	history := s.tmuxCommandHistory(agents)
 	var inputHistory []protocol.TmuxInputEntry
 	if s.cfg.SoloHome != "" {
-		inputStore := NewInputHistoryStore(s.cfg.SoloHome)
+		_, inputStore := s.tmuxHistory()
 		for _, e := range inputStore.Entries() {
 			inputHistory = append(inputHistory, protocol.TmuxInputEntry{
 				Text:     e.Text,
@@ -77,7 +77,7 @@ func (s *Session) tmuxCommandHistory(agents []protocol.TmuxAgentInfo) []protocol
 		return nil
 	}
 	var history []protocol.AgentCommandEntry
-	store := NewAgentCommandStore(s.cfg.SoloHome)
+	store, _ := s.tmuxHistory()
 	var newEntries []AgentCommandEntry
 	for _, a := range agents {
 		if a.LaunchCmd != "" {
@@ -89,17 +89,7 @@ func (s *Session) tmuxCommandHistory(agents []protocol.TmuxAgentInfo) []protocol
 			s.logger.Debug("tmux agent skipped due to empty launchCmd", "paneID", a.PaneID, "agentName", a.AgentName)
 		}
 	}
-	// Remove stale entries for currently running agents before merging,
-	// so that updated launch commands (e.g. from pane scrollback) replace
-	// old ones (e.g. from ps wrapper args) instead of coexisting.
-	if len(newEntries) > 0 {
-		agentNames := make(map[string]bool, len(newEntries))
-		for _, e := range newEntries {
-			agentNames[e.AgentName] = true
-		}
-		store.DeleteByAgentName(agentNames)
-	}
-	store.Merge(newEntries)
+	store.refresh(newEntries)
 	for _, e := range store.Entries() {
 		history = append(history, protocol.AgentCommandEntry{
 			AgentName: e.AgentName,
@@ -125,8 +115,8 @@ func (s *Session) sendTmuxListAgentsResponse(requestID string, agents []protocol
 }
 
 func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
-	if s.startTmuxWatcher != nil {
-		s.startTmuxWatcher()
+	if s.tmuxWatcher != nil {
+		s.tmuxWatcher.watch(true)
 	}
 	startLine := -200
 	if m.StartLine != nil {
@@ -153,39 +143,33 @@ func (s *Session) handleTmuxCapturePane(m *protocol.TmuxCapturePaneRequest) {
 	})
 	if err != nil {
 		errMsg := err.Error()
-		s.sendTmuxCapturePaneResponse(m.RequestID, "", nil, nil, nil, &errMsg)
+		s.sendTmuxCaptureError(m.RequestID, errMsg)
 		return
 	}
 	cr := result.(captureResult)
 	hash := computeContentHash(cr.content)
-	if m.LastContentHash != nil && *m.LastContentHash == hash {
-		changed := false
-		s.sendTmuxCapturePaneResponse(m.RequestID, "", &changed, &hash, &cr.meta, nil)
-		return
+	changed := m.LastContentHash == nil || *m.LastContentHash != hash
+	payload := protocol.TmuxCapturePaneResponsePayload{RequestID: m.RequestID, ContentHash: &hash, Changed: &changed, PaneCols: &cr.meta.cols, Cursor: cr.meta.cursor, PiPaging: cr.meta.piPaging}
+	if m.PanePID != 0 || m.SessionName != "" {
+		pane := cr.meta.pane
+		if pane == nil || pane.PaneID != m.PaneID || pane.PanePID != m.PanePID || pane.SessionName != m.SessionName {
+			msg := "Pane changed or closed. Choose a pane to continue."
+			s.sendTmuxCaptureError(m.RequestID, msg)
+			return
+		}
+		payload.Pane = pane
+		payload.Delta = s.previousPane.update(pane, cr.meta.cols, m.LastContentHash, hash, cr.content)
 	}
-	changed := true
-	s.sendTmuxCapturePaneResponse(m.RequestID, cr.content, &changed, &hash, &cr.meta, nil)
+	if changed && payload.Delta == nil {
+		payload.Content = cr.content
+	}
+	s.sendMessage(protocol.NewSessionMessage(&protocol.TmuxCapturePaneResponse{Type: "tmux/capture_pane/response", Payload: payload}))
 }
 
-func (s *Session) sendTmuxCapturePaneResponse(requestID string, content string, changed *bool, contentHash *string, meta *tmuxPaneMetadata, errMsg *string) {
-	var paneCols *int
-	var cursor *protocol.TmuxCursor
-	if meta != nil {
-		paneCols = &meta.cols
-		cursor = meta.cursor
-	}
+func (s *Session) sendTmuxCaptureError(requestID, message string) {
 	s.sendMessage(protocol.NewSessionMessage(&protocol.TmuxCapturePaneResponse{
-		Type: "tmux/capture_pane/response",
-		Payload: protocol.TmuxCapturePaneResponsePayload{
-			RequestID:   requestID,
-			Content:     content,
-			Changed:     changed,
-			ContentHash: contentHash,
-			PaneCols:    paneCols,
-			Cursor:      cursor,
-			PiPaging:    meta != nil && meta.piPaging,
-			Error:       errMsg,
-		},
+		Type:    "tmux/capture_pane/response",
+		Payload: protocol.TmuxCapturePaneResponsePayload{RequestID: requestID, Error: &message},
 	}))
 }
 
@@ -218,7 +202,8 @@ func (s *Session) finishPaneInput(requestID, keys string, sendEnter bool, err er
 	// are excluded.
 	if sendEnter && s.cfg.SoloHome != "" {
 		if text := strings.TrimSpace(keys); text != "" {
-			NewInputHistoryStore(s.cfg.SoloHome).Record(text)
+			_, inputs := s.tmuxHistory()
+			inputs.Record(text)
 		}
 	}
 	s.sendTmuxSendKeysResponse(requestID, nil)
@@ -241,6 +226,7 @@ func (s *Session) handleTmuxNewSession(m *protocol.TmuxNewSessionRequest) {
 		s.sendTmuxNewSessionResponse(m.RequestID, "", &errMsg)
 		return
 	}
+	s.tmuxScans.invalidate()
 	s.sendTmuxNewSessionResponse(m.RequestID, m.Name, nil)
 }
 
@@ -262,6 +248,7 @@ func (s *Session) handleTmuxKillSession(m *protocol.TmuxKillSessionRequest) {
 		s.sendTmuxKillSessionResponse(m.RequestID, &errMsg)
 		return
 	}
+	s.tmuxScans.invalidate()
 	s.sendTmuxKillSessionResponse(m.RequestID, nil)
 }
 
@@ -281,7 +268,7 @@ func (s *Session) handleTmuxDeleteCommandHistory(m *protocol.TmuxDeleteCommandHi
 		s.sendTmuxDeleteCommandHistoryResponse(m.RequestID, &errMsg)
 		return
 	}
-	store := NewAgentCommandStore(s.cfg.SoloHome)
+	store, _ := s.tmuxHistory()
 	store.Delete(m.LaunchCmd)
 	s.sendTmuxDeleteCommandHistoryResponse(m.RequestID, nil)
 }
@@ -297,6 +284,16 @@ func (s *Session) sendTmuxDeleteCommandHistoryResponse(requestID string, errMsg 
 }
 
 func (s *Session) handleTmuxStatusLine(m *protocol.TmuxStatusLineRequest) {
+	if len(m.Sessions) > 0 {
+		right, err := batchStatusRight(m.Sessions)
+		if err != nil {
+			msg := err.Error()
+			s.sendTmuxStatusLineResponse(m.RequestID, "", "", "", &msg)
+			return
+		}
+		s.sendMessage(protocol.NewSessionMessage(&protocol.TmuxStatusLineResponse{Type: "tmux/status_line/response", Payload: protocol.TmuxStatusLineResponsePayload{RequestID: m.RequestID, RightBySession: right}}))
+		return
+	}
 	left, center, right, err := extractTmuxStatusLine(m.SessionID)
 	if err != nil {
 		errMsg := err.Error()

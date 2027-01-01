@@ -38,6 +38,25 @@ vi.mock("@/hooks/use-app-visible", () => ({
   useAppVisible: () => mockAppVisible.value,
 }));
 
+it("coalesces acknowledged input while a previous capture is in flight", async () => {
+  let finish!: () => void;
+  mockClient.tmuxCapturePane.mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ content: "old", contentHash: "old" });
+  })).mockResolvedValue({ content: "echo", contentHash: "echo" });
+  const { result, unmount } = renderCapturePaneHook();
+  await waitFor(() => expect(mockClient.tmuxCapturePane).toHaveBeenCalledOnce());
+  act(() => {
+    result.current.afterInput!();
+    result.current.afterInput!();
+    result.current.afterInput!();
+  });
+  expect(mockClient.tmuxCapturePane).toHaveBeenCalledOnce();
+  act(() => finish());
+  await waitFor(() => expect(result.current.content).toBe("echo"));
+  expect(mockClient.tmuxCapturePane).toHaveBeenCalledTimes(2);
+  unmount();
+});
+
 function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {

@@ -1,3 +1,4 @@
+import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { useMemo, useCallback, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/shallow";
 import { useSessionStore } from "@/stores/session-store";
@@ -20,10 +21,12 @@ export interface AggregatedAgentsResult {
 
 export function useAggregatedAgents(options?: {
   includeArchived?: boolean;
+  attentionOnly?: boolean;
   serverId?: string;
 }): AggregatedAgentsResult {
   const daemons = useHosts();
   const only = options?.serverId;
+  const attentionOnly = options?.attentionOnly;
   const hosts = useMemo(() => only ? daemons.filter((host) => host.serverId === only) : daemons, [daemons, only]);
   const runtime = getHostRuntimeStore();
   const includeArchived = options?.includeArchived ?? false;
@@ -88,10 +91,15 @@ export function useAggregatedAgents(options?: {
           createdAt: agent.createdAt,
           labels: agent.labels,
         };
+        if (attentionOnly) {
+          const bucket = deriveSidebarStateBucket(nextAgent);
+          if (bucket === "done" || bucket === "running") continue;
+        }
         allAgents.push(nextAgent);
       }
     }
 
+    if (attentionOnly) return allAgents;
     // Sort by: running agents first, then by most recent activity
     allAgents.sort((left, right) => {
       const leftRunning = left.status === "running";
@@ -108,7 +116,7 @@ export function useAggregatedAgents(options?: {
     });
 
     return allAgents;
-  }, [hosts, includeArchived, sessionAgents]);
+  }, [hosts, includeArchived, sessionAgents, attentionOnly]);
 
   return {
     agents,

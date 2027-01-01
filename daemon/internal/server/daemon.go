@@ -593,6 +593,7 @@ type WSServer struct {
 	plantUML        PlantUMLRenderer
 	loopEngine      *loop.Engine
 	tmuxWatcher     *TmuxPaneWatcher
+	tmuxScans       tmuxScans
 	done            chan struct{}
 	mu              sync.RWMutex
 	gracePeriod     time.Duration // override for SessionDisconnectGraceMs; 0 = use default
@@ -878,7 +879,7 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 			Hostname: hostname,
 			Version:  strPtr(s.cfg.Version),
 			Capabilities: &protocol.ServerCapabilities{
-				TmuxGrid: true, TmuxAssistant: s.tmuxAssist != nil, GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
+				TmuxGrid: true, TmuxDelta: true, HomeSummary: true, UsageProviderRefresh: true, TmuxAssistant: s.tmuxAssist != nil, GuardedTmuxInput: true, AgentMessageReceipts: true, Ideas: s.scheduleStore != nil, Tasks: s.scheduleStore != nil,
 				IdeaAgentSessions: s.scheduleStore != nil,
 				IdeaRecovery:      s.scheduleStore != nil && schedule.WorkerSupported,
 				TaskScheduler:     s.scheduleStore != nil,
@@ -958,7 +959,8 @@ func (s *WSServer) handleNewConnection(conn WSConn) { //nolint:gocyclo // grandf
 	sess.SetMemoryBridge(s.memoryBridge)
 	sess.SetExitRequester(s.requestExit)
 	sess.center = s.center
-	sess.startTmuxWatcher = s.tmuxWatcher.StartOnce
+	sess.tmuxWatcher = s.tmuxWatcher
+	sess.tmuxScans = &s.tmuxScans
 
 	// Set callback so the session can remove itself from the map when grace expires.
 	sess.onGraceExpire = func() {

@@ -575,7 +575,8 @@ func TestCaptureTmuxPaneJoinsWrappedLines(t *testing.T) {
 	want := marker + payload
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		content, _, err := captureTmuxPane(paneID, -10, 0)
+		// A requested width joins soft wraps. Grid mode intentionally preserves physical rows.
+		content, _, err := captureTmuxPane(paneID, -10, 80)
 		if err != nil {
 			t.Fatalf("captureTmuxPane error: %v", err)
 		}
@@ -971,21 +972,17 @@ func TestComputeContentHash(t *testing.T) {
 }
 
 func TestDetectAgentActivity(t *testing.T) {
-	orig := capturePaneFunc
-	defer func() { capturePaneFunc = orig }()
-
-	// Mock capturePaneFunc to return controllable content.
-	var mu sync.Mutex
 	paneContents := map[string]string{
 		"%0": "line 1\nline 2\nline 3",
 		"%1": "output A\noutput B",
 	}
-	capturePaneFunc = func(paneID string, _ int, _ int) (string, tmuxPaneMetadata, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return paneContents[paneID], tmuxPaneMetadata{}, nil
+	detect := func(s *Session, agents []protocol.TmuxAgentInfo) {
+		hashes := map[string]string{}
+		for k, v := range paneContents {
+			hashes[k] = computeContentHash(v)
+		}
+		s.detectAgentActivity(agents, hashes)
 	}
-
 	s := &Session{
 		paneContentHashes:     make(map[string]string),
 		paneLastContentChange: make(map[string]int64),
@@ -997,7 +994,7 @@ func TestDetectAgentActivity(t *testing.T) {
 			{PaneID: "%0", AgentName: "claude"},
 			{PaneID: "%1", AgentName: "pi"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		after := time.Now().Unix()
 		if agents[0].Activity != "" {
 			t.Errorf("agent[0].Activity = %q, want empty (first scan)", agents[0].Activity)
@@ -1022,7 +1019,7 @@ func TestDetectAgentActivity(t *testing.T) {
 			{PaneID: "%0", AgentName: "claude"},
 			{PaneID: "%1", AgentName: "pi"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		if agents[0].Activity != "idle" {
 			t.Errorf("agent[0].Activity = %q, want idle", agents[0].Activity)
 		}
@@ -1040,19 +1037,17 @@ func TestDetectAgentActivity(t *testing.T) {
 			{PaneID: "%0", AgentName: "claude"},
 			{PaneID: "%1", AgentName: "pi"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		prevTS := agents[0].LastContentChange
 
 		// Change one pane's content.
-		mu.Lock()
 		paneContents["%0"] = "line 1\nline 2\nline 3\nnew output"
-		mu.Unlock()
 
 		agents = []protocol.TmuxAgentInfo{
 			{PaneID: "%0", AgentName: "claude"},
 			{PaneID: "%1", AgentName: "pi"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		if agents[0].Activity != "busy" {
 			t.Errorf("agent[0].Activity = %q, want busy (content changed)", agents[0].Activity)
 		}
@@ -1068,7 +1063,7 @@ func TestDetectAgentActivity(t *testing.T) {
 		agents := []protocol.TmuxAgentInfo{
 			{PaneID: "%0", AgentName: "claude", Status: "exited"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		if agents[0].Activity != "" {
 			t.Errorf("exited agent Activity = %q, want empty", agents[0].Activity)
 		}
@@ -1086,7 +1081,7 @@ func TestDetectAgentActivity(t *testing.T) {
 		agents := []protocol.TmuxAgentInfo{
 			{PaneID: "%0", AgentName: "claude"},
 		}
-		s.detectAgentActivity(agents)
+		detect(s, agents)
 		if agents[0].Activity != "" {
 			t.Errorf("agent[0].Activity = %q, want empty (fresh start after cleanup)", agents[0].Activity)
 		}

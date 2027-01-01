@@ -4,9 +4,11 @@ import type { UsageQuotaSnapshot } from "@server/client/usage-rpc";
 import { getHostRuntimeStore, useHosts, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { availabilityLabel, hostAvailability, type HostAvailability } from "@/runtime/host-recovery";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { fetchUsage, refreshUsageSchedule, usageNeedsCompletion, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
+import { providerRefresh, useUsagePreviews, fetchUsage, refreshUsageSchedule, usageNeedsCompletion, usageQueryKey, usageRefreshInterval, useUsageEvents } from "./use-usage";
 
 export interface AggregatedUsageGroup {
+  saved?: boolean;
+  refreshProvider?: (provider: string) => Promise<void>;
   serverId: string;
   serverLabel: string;
   snapshots: UsageQuotaSnapshot[];
@@ -102,6 +104,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
   const visible = useAppVisible();
   const active = enabled && visible;
   useUsageEvents(connectedHosts, active);
+  useUsagePreviews(configuredHosts, active);
   const queries = useQueries({
     queries: hosts.map((host) => ({
       queryKey: usageQueryKey(host.serverId),
@@ -143,6 +146,8 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
         groups.push({
           serverId: host.serverId,
           serverLabel: host.serverLabel,
+          saved: query.data.saved,
+          refreshProvider: online && !query.data.saved ? providerRefresh(queryClient, host.serverId) : undefined,
           snapshots: query.data.snapshots ?? [],
           errors: query.data.errors ?? {},
           cachedAt: query.data.cachedAt ?? null,
@@ -161,7 +166,7 @@ export function useAggregatedUsage(enabled = true): AggregatedUsageResult {
       isRevalidating,
       error: anyError,
     };
-  }, [queries, connectedHostIds, configuredHosts]);
+  }, [queries, connectedHostIds, configuredHosts, queryClient]);
 
   const refreshAll = useCallback(
     (options?: { forceRefresh?: boolean }) => {

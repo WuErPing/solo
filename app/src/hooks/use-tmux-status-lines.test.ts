@@ -147,3 +147,20 @@ describe("useTmuxStatusLines", () => {
     });
   });
 });
+
+it("batches unique status-right reads on supported hosts", async () => {
+  const batch = vi.fn().mockResolvedValue({ rightBySession: { dev: "ready", prod: "idle" } });
+  const fast = Object.assign(mockClient, {
+    getLastServerInfoMessage: () => ({ capabilities: { tmuxDelta: true } }),
+    terminal: { tmuxStatusLine: batch },
+  });
+  try {
+    const { result } = renderStatusLinesHook([baseAgent, baseAgent, { ...baseAgent, sessionName: "prod" }]);
+    await waitFor(() => expect(result.current).toHaveLength(2));
+    expect(batch).toHaveBeenCalledExactlyOnceWith("", undefined, ["dev", "prod"]);
+    expect(mockClient.tmuxStatusLine).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(fast, "terminal");
+    Reflect.deleteProperty(fast, "getLastServerInfoMessage");
+  }
+});

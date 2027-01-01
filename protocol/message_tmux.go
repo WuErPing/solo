@@ -82,6 +82,8 @@ type TmuxListAgentsResponsePayload struct {
 // LastContentHash, when set, lets the daemon skip returning content if the hash matches.
 // Cols, when set, requests the content cropped to the specified width via capture-pane -C.
 type TmuxCapturePaneRequest struct {
+	PanePID         int     `json:"panePid,omitempty"`
+	SessionName     string  `json:"sessionName,omitempty"`
 	Type            string  `json:"type"`
 	PaneID          string  `json:"paneId"`
 	StartLine       *int    `json:"startLine,omitempty"`
@@ -116,6 +118,16 @@ type TmuxCursor struct {
 	PanePID      int    `json:"panePid"`
 }
 
+// TmuxPaneDelta reconstructs a physical frame from a verified base.
+// Drop leading scrolled lines, keep the common prefix, insert rows and retain the tail.
+type TmuxPaneDelta struct {
+	Base string   `json:"base"`
+	Drop int      `json:"drop"`
+	Keep int      `json:"keep"`
+	Rows []string `json:"rows"`
+	Tail int      `json:"tail"`
+}
+
 // TmuxCapturePaneResponsePayload is the payload for TmuxCapturePaneResponse.
 // Changed indicates whether content differs from the client's lastContentHash.
 // ContentHash is the hash of the current content (always set when no error).
@@ -123,21 +135,24 @@ type TmuxCursor struct {
 // PaneCols is the original column width of the tmux pane, useful when the
 // client wants to display content at the pane's native width.
 type TmuxCapturePaneResponsePayload struct {
-	RequestID   string      `json:"requestId"`
-	Content     string      `json:"content"`
-	Changed     *bool       `json:"changed,omitempty"`
-	ContentHash *string     `json:"contentHash,omitempty"`
-	PaneCols    *int        `json:"paneCols,omitempty"`
-	Cursor      *TmuxCursor `json:"cursor,omitempty"`
-	PiPaging    bool        `json:"piPaging,omitempty"`
-	Error       *string     `json:"error"`
+	Pane        *TmuxPaneInfo  `json:"pane,omitempty"`
+	Delta       *TmuxPaneDelta `json:"delta,omitempty"`
+	RequestID   string         `json:"requestId"`
+	Content     string         `json:"content"`
+	Changed     *bool          `json:"changed,omitempty"`
+	ContentHash *string        `json:"contentHash,omitempty"`
+	PaneCols    *int           `json:"paneCols,omitempty"`
+	Cursor      *TmuxCursor    `json:"cursor,omitempty"`
+	PiPaging    bool           `json:"piPaging,omitempty"`
+	Error       *string        `json:"error"`
 }
 
 // TmuxStatusLineRequest asks the daemon to read the tmux status line content.
 type TmuxStatusLineRequest struct {
-	Type      string `json:"type"`
-	SessionID string `json:"sessionId"`
-	RequestID string `json:"requestId"`
+	Sessions  []string `json:"sessions,omitempty"`
+	Type      string   `json:"type"`
+	SessionID string   `json:"sessionId"`
+	RequestID string   `json:"requestId"`
 }
 
 func (m TmuxStatusLineRequest) MsgType() string { return "tmux/status_line" }
@@ -152,11 +167,12 @@ func (m TmuxStatusLineResponse) MsgType() string { return "tmux/status_line/resp
 
 // TmuxStatusLineResponsePayload is the payload for TmuxStatusLineResponse.
 type TmuxStatusLineResponsePayload struct {
-	RequestID    string  `json:"requestId"`
-	StatusLeft   string  `json:"statusLeft"`
-	StatusCenter string  `json:"statusCenter"`
-	StatusRight  string  `json:"statusRight"`
-	Error        *string `json:"error"`
+	RightBySession map[string]string `json:"rightBySession,omitempty"`
+	RequestID      string            `json:"requestId"`
+	StatusLeft     string            `json:"statusLeft"`
+	StatusCenter   string            `json:"statusCenter"`
+	StatusRight    string            `json:"statusRight"`
+	Error          *string           `json:"error"`
 }
 
 // TmuxNewSessionRequest asks the daemon to create a new tmux session.

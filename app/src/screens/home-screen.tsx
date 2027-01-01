@@ -187,7 +187,7 @@ function ContinueWorkspace({ hosts }: { hosts: HostProfile[] }) {
 }
 
 function Attention({ rows, connected }: Pick<ReturnType<typeof useTasks>, "rows" | "connected">) {
-  const { agents } = useAggregatedAgents();
+  const { agents } = useAggregatedAgents({ attentionOnly: true });
   const { theme } = useUnistyles();
   const [limit, setLimit] = useState(2);
   const items = homeAttention(agents, rows);

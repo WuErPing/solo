@@ -6,7 +6,10 @@ import { goHome } from "@/utils/home-navigation";
 import { router } from "expo-router";
 import { getHostRuntimeStore, useHostAvailability, useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
+import { QueryClientContext } from "@tanstack/react-query";
+import { DEFAULT_SCROLLBACK_LINES, tmuxCapturePaneQueryKey } from "@/hooks/use-tmux-capture-pane";
+import { captureTarget, paneSnapshot } from "@/hooks/tmux-frame";
+import { TmuxPaneVerified, VerifiedCaptureTarget } from "@/contexts/tmux-pane-verified";
 import { resolveLivePane } from "@/hooks/use-tmux-pane-input";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
 import { paneKey, recoveryReady, useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
@@ -29,6 +32,11 @@ function paneUnavailable(hasTarget: boolean, connected: boolean, label: string) 
   if (!connected) return `${label} is offline. Reconnect to resume.`;
 }
 
+function useFastCapture(client: ReturnType<typeof useHostRuntimeClient>) {
+  const cache = React.useContext(QueryClientContext);
+  return client?.getLastServerInfoMessage?.()?.capabilities?.tmuxDelta ? cache : undefined;
+}
+
 function useVerifiedPane() {
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -41,6 +49,8 @@ function useVerifiedPane() {
   const availability = useHostAvailability(serverId);
   const client = useHostRuntimeClient(serverId);
   const visible = useAppVisible();
+  const cache = useFastCapture(client);
+  const fast = Boolean(cache);
   const check = useMemo(() => ({ key, client, connected, visible, attempt }),
     [key, client, connected, visible, attempt]);
   // A dashboard selection already has enough metadata to paint the terminal.
@@ -62,18 +72,40 @@ function useVerifiedPane() {
     let cancelled = false;
     // A restarted tmux server can reuse a pane id. Never resume I/O from
     // a check that belongs to a previous target or connection.
-    void resolveLivePane(client, target).then((pane) => {
+    const read = fast
+      ? captureTarget(client, target, DEFAULT_SCROLLBACK_LINES).then((frame) => {
+          if (cancelled) return;
+          cache?.setQueryData([...tmuxCapturePaneQueryKey(serverId, target.paneId, DEFAULT_SCROLLBACK_LINES), key], paneSnapshot(frame));
+          const selected = useTmuxAgentStore.getState().selectedAgent;
+          const pane = frame.pane!;
+          return selected && paneKey(selected) === key && selected.currentCmd === pane.currentCmd
+            ? { ...selected, ...pane } : { ...pane, resolvingAgent: true };
+        })
+      : resolveLivePane(client, target);
+    void read.then((pane) => {
+      if (!pane) return;
       if (cancelled) return;
       const selectedAgent = { ...pane, serverId, serverLabel: label };
       if (!shallow(useTmuxAgentStore.getState().selectedAgent, selectedAgent)) {
         useTmuxAgentStore.setState({ selectedAgent });
       }
       setResult({ key, check });
+      // A cold restore knows only the pane identity. The first frame is
+      // already usable while we resolve wrapped agents such as node → Codex.
+      if (fast && "resolvingAgent" in pane && pane.resolvingAgent) {
+        void resolveLivePane(client, target).then((live) => {
+          if (cancelled || live.currentCmd !== pane.currentCmd) return;
+          const current = useTmuxAgentStore.getState().selectedAgent;
+          if (current && paneKey(current) === key && current.currentCmd === live.currentCmd) {
+            useTmuxAgentStore.setState({ selectedAgent: { ...live, serverId, serverLabel: label } });
+          }
+        }).catch(() => { /* Metadata is optional. Keep the verified frame. */ });
+      }
     }).catch((error: unknown) => {
       if (!cancelled) setResult({ key, check, error: error instanceof Error ? error.message : "Pane unavailable" });
     });
     return () => { cancelled = true; };
-  }, [ready, unavailable, visible, target, connected, client, serverId, label, key, check]);
+  }, [ready, unavailable, visible, target, connected, client, serverId, label, key, check, fast, cache]);
 
   function retry() {
     if (!connected) void getHostRuntimeStore().retryConnection(serverId);
@@ -83,16 +115,20 @@ function useVerifiedPane() {
 
   const error = unavailable ?? (result?.check === check ? result.error : undefined);
   const showPane = result?.key === key && !result.error && !unavailable;
-  return { showPane, error, verified, key, label, target, host, retry };
+  return { showPane, error, verified, key, label, target, host, retry, fast };
 }
 
 export function TmuxPaneBoundary({ children }: { children: ReactNode }) {
   const { theme } = useUnistyles();
-  const { showPane, error, verified, key, label, target, host, retry } = useVerifiedPane();
+  const { showPane, error, verified, key, label, target, host, retry, fast } = useVerifiedPane();
   const text = useTmuxRecoveryStore((state) => error ? state.drafts[key]?.text : undefined);
 
   if (showPane) {
-    return <TmuxPaneVerified.Provider key={key} value={verified}>{children}</TmuxPaneVerified.Provider>;
+    return <TmuxPaneVerified.Provider key={key} value={verified}>
+      <VerifiedCaptureTarget.Provider value={fast && verified && target ? target : undefined}>
+        {children}
+      </VerifiedCaptureTarget.Provider>
+    </TmuxPaneVerified.Provider>;
   }
 
   if (!error) {

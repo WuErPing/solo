@@ -117,6 +117,8 @@ function advanceDrafts(state: LibraryState, byId: Map<string, Idea>) {
   });
 }
 
+type HomeSummary = { tasks: TaskSummary[]; pendingCount?: number };
+
 export class IdeaLibrary {
   private state: LibraryState;
   private listeners = new Set<() => void>();
@@ -124,6 +126,7 @@ export class IdeaLibrary {
   private generation = 0;
   private removed = false;
   private wake = 0;
+  private homeCache?: HomeSummary | null;
   private taskCache?: TaskSummary[];
   private visibleItems?: Idea[];
 
@@ -186,10 +189,27 @@ export class IdeaLibrary {
     return this.taskCache;
   }
 
-  saveTasks(tasks: TaskSummary[]) {
-    if (this.removed || equal(this.taskCache, tasks)) return;
+  home() {
     this.safely(() => {
-      this.storage.write(this.host, { tasks });
+      if (this.homeCache === undefined) this.homeCache = this.storage.read<HomeSummary>(this.host, "home") ?? null;
+    });
+    return this.homeCache ?? undefined;
+  }
+
+  saveHome(home: HomeSummary) {
+    if (this.removed || equal(this.home(), home)) return;
+    this.safely(() => {
+      this.storage.write(this.host, { home });
+      this.homeCache = home;
+    });
+  }
+
+  saveTasks(tasks: TaskSummary[]) {
+    if (this.removed || (!this.home() && equal(this.taskCache, tasks))) return;
+    this.safely(() => {
+      // A more recent complete response supersedes any earlier Home summary.
+      this.storage.write(this.host, { tasks, home: null });
+      this.homeCache = null;
       this.taskCache = tasks;
     });
   }

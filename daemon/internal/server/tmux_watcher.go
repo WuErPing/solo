@@ -21,13 +21,15 @@ var tmuxListPanesFunc = tmuxListPanesActivity
 // tmux/pane_changed notification when any pane's window_activity advances.
 // Server-level (one per daemon), lazily started on the first tmux request.
 type TmuxPaneWatcher struct {
-	logger       *slog.Logger
-	broadcast    func(protocol.WSOutboundMessage)
-	interval     time.Duration
-	lastActivity map[string]int64
-	mu           sync.Mutex
-	once         sync.Once
-	stopCh       chan struct{}
+	logger               *slog.Logger
+	broadcast            func(protocol.WSOutboundMessage)
+	interval             time.Duration
+	lastActivity         map[string]int64
+	mu                   sync.Mutex
+	once                 sync.Once
+	stopCh               chan struct{}
+	wake                 chan struct{}
+	paneUntil, listUntil time.Time
 }
 
 func NewTmuxPaneWatcher(logger *slog.Logger, broadcast func(protocol.WSOutboundMessage)) *TmuxPaneWatcher {
@@ -36,7 +38,7 @@ func NewTmuxPaneWatcher(logger *slog.Logger, broadcast func(protocol.WSOutboundM
 		broadcast:    broadcast,
 		interval:     defaultTmuxWatchInterval,
 		lastActivity: make(map[string]int64),
-		stopCh:       make(chan struct{}),
+		stopCh:       make(chan struct{}), wake: make(chan struct{}, 1),
 	}
 }
 
@@ -55,16 +57,56 @@ func (w *TmuxPaneWatcher) Stop() {
 	}
 }
 
-func (w *TmuxPaneWatcher) loop() {
-	ticker := time.NewTicker(w.interval)
-	defer ticker.Stop()
+// Reads renew short leases. A crashed or background client cannot leave
+// list-panes running forever. Idle clients poll at least every five seconds.
+func (w *TmuxPaneWatcher) watch(pane bool) {
+	w.StartOnce()
+	now := time.Now()
+	before := w.delay(now)
+	w.renew(now, pane)
+	if before != w.delay(now) {
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+func (w *TmuxPaneWatcher) renew(now time.Time, pane bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if pane {
+		w.paneUntil = now.Add(12 * time.Second)
+	} else {
+		w.listUntil = now.Add(12 * time.Second)
+	}
+}
+func (w *TmuxPaneWatcher) delay(now time.Time) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if now.Before(w.paneUntil) {
+		return w.interval
+	}
+	if now.Before(w.listUntil) {
+		return 2 * time.Second
+	}
+	return 0
+}
 
+func (w *TmuxPaneWatcher) loop() {
 	for {
+		var tick <-chan time.Time
+		if d := w.delay(time.Now()); d > 0 {
+			tick = time.After(d)
+		}
 		select {
 		case <-w.stopCh:
 			return
-		case <-ticker.C:
-			w.poll()
+		case <-w.wake:
+			continue
+		case <-tick:
+			if w.delay(time.Now()) > 0 {
+				w.poll()
+			}
 		}
 	}
 }

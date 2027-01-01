@@ -25,12 +25,12 @@ export function UsageScreen({ serverId }: { serverId: string }) {
 
 function UsageScreenContent({ serverId }: { serverId: string }) {
   const { theme } = useUnistyles();
-  const { snapshots, errors, isInitialLoad, isRevalidating, error, refreshAll } = useUsage({
+  const { snapshots, errors, isInitialLoad, isRevalidating, error, refreshAll, saved, refreshProvider } = useUsage({
     serverId,
   });
 
   const [editing, setEditing] = useState(false);
-  const group = { serverId, snapshots, errors };
+  const group = { serverId, snapshots, errors, saved, refreshProvider };
   const now = useNowMs(30_000, snapshots.length > 0);
   const [isManualRefresh, setIsManualRefresh] = useState(false);
 

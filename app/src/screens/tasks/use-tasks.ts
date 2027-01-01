@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import { createHostQueue } from "@/utils/host-queue";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { useIsFocused } from "@/hooks/use-is-focused";
@@ -8,14 +10,15 @@ import type { DaemonClient } from "@server/client/daemon-client";
 import type { Idea, SchedulerSnapshot, TaskSummary } from "@server/server/schedule/ideas-schemas";
 import { countPending, type Task } from "./task-model";
 
-export type Overview = { tasks: TaskSummary[]; scheduler?: SchedulerSnapshot | null };
+const readOverview = createHostQueue(4);
+export type Overview = { pendingCount?: number; tasks: TaskSummary[]; scheduler?: SchedulerSnapshot | null };
 
-async function overview(client: DaemonClient): Promise<Overview> {
+async function overview(client: DaemonClient, summary: boolean): Promise<Overview> {
   const caps = client.getLastServerInfoMessage()?.capabilities;
   if (caps?.tasks) {
-    const response = await client.schedules.ideas({ action: "overview" });
+    const response = await client.schedules.ideas({ action: summary ? "home" : "overview" });
     if (response.error) throw new Error(response.error);
-    return { tasks: response.tasks ?? [], scheduler: response.scheduler };
+    return { tasks: response.tasks ?? [], scheduler: response.scheduler, pendingCount: response.pendingCount ?? undefined };
   }
   // Older hosts still own these records. Do not copy or re-enqueue them.
   const [jobs, loops, ideas] = await Promise.all([
@@ -81,18 +84,23 @@ function legacyIdea(i: Idea): TaskSummary {
   };
 }
 
-function overviewQuery(serverId: string, client: DaemonClient | null) {
+function overviewQuery(serverId: string, client: DaemonClient | null, home = false) {
+  const summary = home && !!client?.getLastServerInfoMessage?.()?.capabilities?.homeSummary;
   const generation = getHostRuntimeStore().getSnapshot(serverId)?.clientGeneration;
   return {
-    queryKey: ["tasks", serverId, "overview", generation],
+    queryKey: ["tasks", serverId, home ? "home" : "overview", generation],
     networkMode: "always" as const,
-    queryFn: async () => {
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
       if (!client) throw new Error("Reconnect this host to continue.");
-      const data = await overview(client);
+      const data = await readOverview(signal, () => overview(client, summary));
       if (generation !== getHostRuntimeStore().getSnapshot(serverId)?.clientGeneration) {
         throw new Error("Host connection changed.");
       }
-      getIdeaLibrary(serverId)?.saveTasks(data.tasks);
+      if (!signal.aborted) {
+        const book = getIdeaLibrary(serverId);
+        if (summary) book?.saveHome({ tasks: data.tasks, pendingCount: data.pendingCount });
+        else book?.saveTasks(data.tasks);
+      }
       return data;
     },
   };
@@ -116,7 +124,15 @@ export function useUsageSchedule(serverId: string, hasCards: boolean) {
 
 export function useTasks(home = false, filter = "") {
   const hosts = useHosts();
-  const selected = filter ? hosts.filter(h => h.serverId === filter) : hosts;
+  // Let navigation and the recent workspace paint before opening local
+  // databases or scheduling reads across all paired machines.
+  const [ready, setReady] = useState(!home);
+  useEffect(() => {
+    if (ready) return;
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
+  const selected = !ready ? [] : filter ? hosts.filter(h => h.serverId === filter) : hosts;
   const connected = useConnectedHostsSnapshot(hosts);
   const cache = useQueryClient();
   const focused = useIsFocused();
@@ -127,8 +143,8 @@ export function useTasks(home = false, filter = "") {
       const client = getHostRuntimeStore().getClient(serverId);
       const book = getIdeaLibrary(serverId);
       return {
-        ...overviewQuery(serverId, client),
-        initialData: (): Overview | undefined => book ? { tasks: book.tasks() ?? [] } : undefined,
+        ...overviewQuery(serverId, client, home),
+        initialData: (): Overview | undefined => book ? (home ? book.home() : undefined) ?? { tasks: book.tasks() ?? [] } : undefined,
         initialDataUpdatedAt: 0,
         enabled: enabled && !!client && connected.some((h) => h.serverId === serverId),
         staleTime: 5000,
@@ -139,20 +155,23 @@ export function useTasks(home = false, filter = "") {
     }),
   });
   const rows: Task[] = [];
+  let count = 0;
   const schedulers: { serverId: string; label: string; snapshot: SchedulerSnapshot }[] = [];
   const issues: string[] = [];
   queries.forEach((q, index) => {
     const host = selected[index];
     if (q.error) issues.push(host.label + " · " + q.error.message);
     if (q.data?.scheduler && !q.error && connected.some(h => h.serverId === host.serverId)) schedulers.push({serverId: host.serverId, label: host.label, snapshot: q.data.scheduler});
-    for (const row of q.data?.tasks ?? []) rows.push({ ...row, host: host.label, serverId: host.serverId });
+    const tasks = q.data?.tasks ?? [];
+    count += q.data?.pendingCount ?? countPending(tasks);
+    for (const row of tasks) rows.push({ ...row, host: host.label, serverId: host.serverId });
   });
   return {
     hosts,
     schedulers,
     connected,
     rows,
-    count: countPending(rows),
+    count,
     issues,
     loading: queries.some((q) => q.isLoading || (q.isFetching && q.dataUpdatedAt === 0)),
     refreshing: queries.some((q) => q.isFetching),

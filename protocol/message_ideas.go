@@ -126,8 +126,9 @@ type TaskSummary struct {
 
 // genzod
 type IdeasResponsePayload struct {
-	Scheduler *SchedulerSnapshot `json:"scheduler,omitempty"`
-	Checks    []string           `json:"checks,omitempty"`
+	PendingCount *int               `json:"pendingCount,omitempty"`
+	Scheduler    *SchedulerSnapshot `json:"scheduler,omitempty"`
+	Checks       []string           `json:"checks,omitempty"`
 
 	History   []TaskHistoryEntry `json:"history,omitempty"`
 	Tasks     []TaskSummary      `json:"tasks,omitempty"`

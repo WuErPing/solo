@@ -70,6 +70,8 @@ export const TmuxListAgentsResponseSchema = z.object({
 
 export const TmuxCapturePaneRequestSchema = z.object({
   type: z.literal("tmux/capture_pane"),
+  panePid: z.number().int().positive().optional(),
+  sessionName: z.string().optional(),
   paneId: z.string(),
   startLine: z.number().int().optional(),
   lastContentHash: z.string().optional(),
@@ -84,6 +86,11 @@ export const TmuxCapturePaneResponseSchema = z.object({
     content: z.string(),
     changed: z.boolean().optional(),
     contentHash: z.string().optional(),
+    pane: TmuxPaneInfoSchema.optional(),
+    delta: z.object({
+      base: z.string(), drop: z.number().int().nonnegative(), keep: z.number().int().nonnegative(),
+      rows: z.array(z.string()), tail: z.number().int().nonnegative(),
+    }).optional(),
     paneCols: z.number().int().optional(),
     cursor: TmuxCursorSchema.optional(),
     piPaging: z.boolean().optional(),
@@ -122,6 +129,7 @@ export const TmuxSendKeysResponseSchema = z.object({
 export const TmuxStatusLineRequestSchema = z.object({
   type: z.literal("tmux/status_line"),
   sessionId: z.string(),
+  sessions: z.array(z.string()).max(64).optional(),
   requestId: z.string(),
 });
 
@@ -132,6 +140,7 @@ export const TmuxStatusLineResponseSchema = z.object({
     statusLeft: z.string(),
     statusCenter: z.string(),
     statusRight: z.string(),
+    rightBySession: z.record(z.string(), z.string()).optional(),
     error: z.string().nullable(),
   }),
 });

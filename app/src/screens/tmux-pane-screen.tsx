@@ -76,9 +76,9 @@ function TmuxPaneScreenInner({ reader }: { reader: boolean }) {
   const sensitive = useMemo(() => promptIsSensitive(content ?? "", capture.cursor), [content, capture.cursor]);
   const { cursor } = capture;
   const missingGrid = !!capture.supportsGrid && !cursor;
-  const blocked = sensitive || missingGrid || !!capture.error ||
+  const blocked = !!capture.historyBlocked || sensitive || missingGrid || !!capture.error ||
     !!(cursor && (cursor.panePid !== agent?.panePid || cursor.inMode || cursor.blocked));
-  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch, {
+  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, capture.afterInput ?? refetch, {
     program: cursor?.program ?? "", guard: String(cursor?.alternate), blocked,
   });
   const ai = useTmuxAssistant(blocked ? null : agent, draft, content ?? "", refetch, setInputText, submit);
@@ -188,6 +188,7 @@ function TmuxPaneScreenInner({ reader }: { reader: boolean }) {
       <TmuxPaneOutput
         key={key}
         capture={capture}
+        inputHidden={inputPanelHidden}
         onPage={agentName?.toLowerCase() === "pi" && capture.piPaging ? sendKeys : undefined}
         pageDisabled={sending || draft.status === "unknown"}
         identity={key}
@@ -195,6 +196,11 @@ function TmuxPaneScreenInner({ reader }: { reader: boolean }) {
         terminalColors={terminalColors}
         selectMode={selectMode}
       />
+      {capture.historyBlocked && !inputPanelHidden && (
+        <Text style={{ padding: 8, color: theme.colors.foregroundMuted }}>
+          {t("正在核验最新画面…", "Checking the latest prompt…")}
+        </Text>
+      )}
       {problem && <TmuxSendFeedback draft={draft} dismiss={dismiss} />}
       {missingGrid && !capture.isLoading && <Pressable accessibilityRole="button" onPress={refetch}>
         <Text style={{ padding: 14, color: theme.colors.primary }}>Grid unavailable · tap to retry</Text>

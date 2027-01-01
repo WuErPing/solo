@@ -127,6 +127,10 @@ restart: darwin
 
 ci: lint test typecheck
 
+.PHONY: perf-check
+perf-check:
+	bash scripts/tmux-performance.sh
+
 lint: check-schema-duplication check-arch-boundaries
 	@printf '%s\n' \
 		'cd packages/highlight && npx eslint src/' \

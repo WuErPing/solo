@@ -4,6 +4,8 @@ import { ArrowDownToLine } from "lucide-react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { tmuxText as t } from "@/utils/tmux-text";
 import { TmuxConsoleHeader } from "@/components/tmux-console-header";
+import { useAppVisible } from "@/hooks/use-app-visible";
+import { useTerminalResidency } from "@/hooks/use-terminal-residency";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
 import { ConsoleControls } from "@/components/tmux-console-controls";
 import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
@@ -70,6 +72,7 @@ function Surface({ entry, width, terminal, page }: {
   entry: TmuxEntry; width: ReturnType<typeof useTmuxWidth>["terminal"]; terminal: React.RefObject<TerminalEmulatorHandle | null>;
 }) {
   const { theme } = useUnistyles();
+  const resident = useTerminalResidency(useAppVisible());
   const [anchor, setAnchor] = useState<GridAnchor | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const colors = useMemo(() => toXtermTheme(theme.colors.terminal), [theme.colors.terminal]);
@@ -102,12 +105,12 @@ function Surface({ entry, width, terminal, page }: {
   }, [direct, focus]);
   return <View ref={container} collapsable={false} style={styles.terminal}
     onLayout={({ nativeEvent: { layout } }) => setSize(layout)}>
-    <GridTerminal ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
+    {resident && <GridTerminal ref={terminal} dom={terminalDomProps} streamKey={paneKey(entry.agent)}
       testId="tmux-xterm-surface" convertEol xtermTheme={colors} tmuxGrid={entry.grid}
       snapshotText={entry.capture.content} onInput={handlers.onInput}
       onGridEdgePull={page ? handlers.pull : undefined}
       onGridPaste={handlers.onGridPaste} onGridTap={handlers.onGridTap}
-      onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />
+      onGridAnchor={setAnchor} focusRequestToken={Platform.OS === "android" ? nativeFocus : focus} {...width} />}
     {entry.editing && entry.mode !== "terminal" && (
       <InlineEditor entry={entry} anchor={anchor} width={size.width} height={size.height} />
     )}

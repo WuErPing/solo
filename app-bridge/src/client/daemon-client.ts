@@ -597,6 +597,7 @@ export interface ScheduleAssistOptions {
   requestId?: string;
 }
 export interface UsageQuotaListOptions {
+  provider?: string;
   forceRefresh?: boolean;
   requestId?: string;
   onPartial?: (payload: UsageQuotaListPayload) => void;

@@ -99,12 +99,13 @@ export function useTmuxEntry({ agent, capture, cursor, cols }: ConsoleProps) {
   const sensitive = useMemo(() => promptIsSensitive(capture.content, cursor), [capture.content, cursor]);
   const program = [cursor.program, cursor.alternate, sensitive].join("/");
   const unavailable = !verified || cursor.blocked || cursor.inMode || cursor.panePid !== agent.panePid || !!capture.error;
-  const input = useTmuxPaneInput(agent, capture.refetch, { program: cursor.program, guard: program, blocked: unavailable });
+  const input = useTmuxPaneInput(agent, capture.afterInput ?? capture.refetch, { program: cursor.program, guard: program, blocked: unavailable });
   const seed = useInputSeed(input.setInputText);
   const agentName = "agentName" in agent ? agent.agentName : undefined;
   const blocked = unavailable || input.draft.status === "unknown";
   const [prefix, setPrefix] = useState<string | null>(null);
-  const initial = sensitive ? "terminal" : preferredMode(cursor.program, agentName, !!(input.inputText || seed));
+  const resolving = "resolvingAgent" in agent && agent.resolvingAgent;
+  const initial = sensitive ? "terminal" : resolving ? "compose" : preferredMode(cursor.program, agentName, !!(input.inputText || seed));
   const session = useEntrySession(program, initial, blocked);
   const ai = useTmuxAssistant(sensitive || blocked ? null : agent, input.draft, capture.content,
     capture.refetch, input.setInputText, input.submit);

@@ -22,6 +22,7 @@ export class UsageRpc {
       requestId: opts?.requestId,
       message: {
         type: "usage/quota/list",
+        ...(opts?.provider ? { provider: opts.provider } : {}),
         ...(opts?.onPartial ? { stream: true } : {}),
         ...(typeof opts?.forceRefresh === "boolean" ? { forceRefresh: opts.forceRefresh } : {}),
       },

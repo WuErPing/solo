@@ -52,7 +52,7 @@ export function useTmuxProjectCounts(
   serverId: string | null,
   enabled = true,
 ): Map<string, ProjectPaneCounts> {
-  const { agents, otherPanes } = useAggregatedTmuxAgents({ enabled });
+  const { agents, otherPanes } = useAggregatedTmuxAgents({ enabled: enabled && !!serverId && projects.length > 0, serverId: serverId ?? undefined });
 
   return useMemo(() => {
     if (!serverId || projects.length === 0) {

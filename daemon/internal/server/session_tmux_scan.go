@@ -124,7 +124,7 @@ func isShellCommand(cmd string) bool {
 // detectAgentActivity compares pane content hashes between consecutive scans
 // to determine if an agent is busy (content changed) or idle (content unchanged).
 // When content changes, it also records the timestamp for sorting.
-func (s *Session) detectAgentActivity(agents []protocol.TmuxAgentInfo) {
+func (s *Session) detectAgentActivity(agents []protocol.TmuxAgentInfo, hashes map[string]string) {
 	s.paneContentHashesMu.Lock()
 	defer s.paneContentHashesMu.Unlock()
 
@@ -141,13 +141,10 @@ func (s *Session) detectAgentActivity(agents []protocol.TmuxAgentInfo) {
 			a.LastContentChange = ts
 		}
 
-		content, _, err := capturePaneFunc(a.PaneID, -10, 0)
-		if err != nil {
-			s.logger.Warn("tmux activity detection: capture failed", "paneID", a.PaneID, "error", err)
+		hash, ok := hashes[a.PaneID]
+		if !ok {
 			continue
 		}
-
-		hash := computeContentHash(content)
 		prevHash, exists := s.paneContentHashes[a.PaneID]
 		s.paneContentHashes[a.PaneID] = hash
 
@@ -249,7 +246,7 @@ func friendlyTmuxError(err error) error {
 	return err
 }
 
-func extractFirstPrompt(paneID string, paneTitle string, agentNames map[string]bool) string {
+func agentTitle(paneTitle string, agentNames map[string]bool) string {
 	for name := range agentNames {
 		prefix := strings.ToUpper(name) + " | "
 		if strings.HasPrefix(paneTitle, prefix) {
@@ -257,11 +254,7 @@ func extractFirstPrompt(paneID string, paneTitle string, agentNames map[string]b
 		}
 	}
 
-	content, _, err := captureTmuxPane(paneID, -50, 0)
-	if err != nil {
-		return ""
-	}
-	return extractLastMeaningfulLine(content)
+	return ""
 }
 
 func extractLastMeaningfulLine(content string) string {
@@ -363,7 +356,7 @@ func parseTmuxPaneLines(output string, agentNames map[string]bool) ([]protocol.T
 		title := ""
 		launchCmd := ""
 		if status != "exited" {
-			title = extractFirstPrompt(paneID, paneTitle, agentNames)
+			title = agentTitle(paneTitle, agentNames)
 			launchCmd = extractAgentLaunchCmd(getProcessTree(), panePID, agentName, agentNames)
 		}
 

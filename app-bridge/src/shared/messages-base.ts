@@ -220,6 +220,9 @@ export const ServerCapabilitiesSchema = z
     taskRecovery: z.boolean().optional(),
     tmuxAssistant: z.boolean().optional(),
     tmuxGrid: z.boolean().optional(),
+    tmuxDelta: z.boolean().optional(),
+    homeSummary: z.boolean().optional(),
+    usageProviderRefresh: z.boolean().optional(),
     guardedTmuxInput: z.boolean().optional(),
     agentMessageReceipts: z.boolean().optional(),
   })

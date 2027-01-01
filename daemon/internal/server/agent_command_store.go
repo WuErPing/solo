@@ -62,6 +62,50 @@ func (s *AgentCommandStore) save() error {
 	return nil
 }
 
+// refresh replaces the launch commands of live agents in one transaction.
+// Dashboard polls that discover the same commands do not write the file.
+func (s *AgentCommandStore) refresh(entries []AgentCommandEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	live := map[string]bool{}
+	commands := map[string]AgentCommandEntry{}
+	for _, e := range entries {
+		live[e.AgentName] = true
+		commands[e.LaunchCmd] = e
+	}
+	next := make([]AgentCommandEntry, 0, len(s.entries)+len(entries))
+	now := time.Now().UTC()
+	changed := false
+	for _, old := range s.entries {
+		if curr, ok := commands[old.LaunchCmd]; ok && curr.AgentName == old.AgentName {
+			// Keep recency useful across relaunches without rewriting every scan.
+			if last, err := time.Parse(time.RFC3339, old.LastSeen); err != nil || now.Sub(last) >= time.Hour {
+				old.LastSeen = now.Format(time.RFC3339)
+				changed = true
+			}
+			next = append(next, old)
+			delete(commands, old.LaunchCmd)
+		} else if !live[old.AgentName] && !ok {
+			next = append(next, old)
+		}
+	}
+	if !changed && len(commands) == 0 && len(next) == len(s.entries) {
+		return
+	}
+	for _, e := range entries {
+		if _, ok := commands[e.LaunchCmd]; ok {
+			e.LastSeen = now.Format(time.RFC3339)
+			next = append(next, e)
+			delete(commands, e.LaunchCmd)
+		}
+	}
+	s.entries = next
+	_ = s.save()
+}
+
 // Merge adds new entries, deduplicating by LaunchCmd. Updates LastSeen for existing entries.
 func (s *AgentCommandStore) Merge(newEntries []AgentCommandEntry) {
 	if len(newEntries) == 0 {

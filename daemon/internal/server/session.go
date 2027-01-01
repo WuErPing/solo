@@ -30,29 +30,31 @@ type PlantUMLRenderer interface {
 
 // Session represents a single client WebSocket connection.
 type Session struct {
-	tmuxAssist       *tmuxassist.Service
-	previews         previewTransfers
-	center           *agentCenter
-	clientID         string
-	clientType       string
-	conn             WSConn
-	cfg              *config.Config
-	logger           *slog.Logger
-	agentMgr         *agent.AgentManager
-	timelineStore    *agent.InMemoryTimelineStore
-	registry         *agent.ProviderRegistry
-	workspaceStore   *WorkspaceStore
-	terminalMgr      *terminal.TerminalManager
-	projectReg       *workspace.ProjectRegistry
-	workspaceReg     *workspace.WorkspaceRegistry
-	gitSvc           workspace.WorkspaceGitService
-	scriptMgr        *workspace.ScriptManager
-	scriptProxy      *workspace.ScriptProxy
-	broadcast        func(protocol.WSOutboundMessage)
-	startTmuxWatcher func()
-	coalescer        *agent.StreamCoalescer
-	pushTokenStore   push.TokenStore
-	activityTracker  ActivityTracker
+	tmuxAssist      *tmuxassist.Service
+	previews        previewTransfers
+	center          *agentCenter
+	clientID        string
+	clientType      string
+	conn            WSConn
+	cfg             *config.Config
+	logger          *slog.Logger
+	agentMgr        *agent.AgentManager
+	timelineStore   *agent.InMemoryTimelineStore
+	registry        *agent.ProviderRegistry
+	workspaceStore  *WorkspaceStore
+	terminalMgr     *terminal.TerminalManager
+	projectReg      *workspace.ProjectRegistry
+	workspaceReg    *workspace.WorkspaceRegistry
+	gitSvc          workspace.WorkspaceGitService
+	scriptMgr       *workspace.ScriptManager
+	scriptProxy     *workspace.ScriptProxy
+	broadcast       func(protocol.WSOutboundMessage)
+	tmuxWatcher     *TmuxPaneWatcher
+	tmuxScans       *tmuxScans
+	previousPane    paneFrames
+	coalescer       *agent.StreamCoalescer
+	pushTokenStore  push.TokenStore
+	activityTracker ActivityTracker
 
 	memoryBridge  MemoryBridge
 	scheduleStore *schedule.Store

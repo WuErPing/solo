@@ -37,6 +37,7 @@ type UsageQuotaSnapshot struct {
 
 // genzod
 type UsageQuotaListRequest struct {
+	Provider     string `json:"provider,omitempty"`
 	Type         string `json:"type"`
 	RequestID    string `json:"requestId"`
 	ForceRefresh bool   `json:"forceRefresh,omitempty"`

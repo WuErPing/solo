@@ -55,6 +55,7 @@ func computeContentHash(content string) string {
 }
 
 type tmuxPaneMetadata struct {
+	pane     *protocol.TmuxPaneInfo
 	cols     int
 	piPaging bool
 	cursor   *protocol.TmuxCursor
@@ -65,7 +66,7 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMe
 	defer cancel()
 	// Read metadata and physical rows in the same tmux command queue. -J
 	// joins soft wraps and destroys the mapping from cursor_y to screen row.
-	args := []string{"display-message", "-p", "-t", paneID, gridFormat, ";", "capture-pane", "-t", paneID, "-p", "-e", "-S", strconv.Itoa(startLine)}
+	args := []string{"display-message", "-p", "-t", paneID, gridFormat + "\n#{pane_id}\t#{session_name}\t#{pane_index}\t#{window_name}\t#{pane_current_path}", ";", "capture-pane", "-t", paneID, "-p", "-e", "-S", strconv.Itoa(startLine)}
 	if cols > 0 {
 		args = append(args, "-J")
 	}
@@ -78,6 +79,15 @@ func captureTmuxPane(paneID string, startLine int, cols int) (string, tmuxPaneMe
 		return "", tmuxPaneMetadata{}, fmt.Errorf("missing tmux grid")
 	}
 	meta := parseGrid(line)
+	identity, content, ok := strings.Cut(content, "\n")
+	if !ok {
+		return "", tmuxPaneMetadata{}, fmt.Errorf("missing pane metadata")
+	}
+	fields := strings.SplitN(identity, "\t", 5)
+	if len(fields) == 5 && meta.cursor != nil && fields[0] == paneID {
+		index, _ := strconv.Atoi(fields[2])
+		meta.pane = &protocol.TmuxPaneInfo{PaneID: paneID, PanePID: meta.cursor.PanePID, CurrentCmd: meta.cursor.Program, SessionName: fields[1], PaneIndex: index, WindowName: fields[3], WorkingDir: fields[4]}
+	}
 	if cols > 0 {
 		content = wrapContentToCols(content, cols)
 		meta.cursor = nil
