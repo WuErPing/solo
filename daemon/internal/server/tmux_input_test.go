@@ -130,9 +130,11 @@ func TestFullScreenPaging(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("requires node to simulate the Pi terminal")
 	}
-	// Replace the shell so tmux sees node as the foreground program even under Bash.
+	// Let Node signal readiness by entering the alternate screen only after
+	// its raw input reader is attached. Stdout records keys, stderr is the pane.
+	const reader = `process.stdin.setRawMode(true); process.stdin.pipe(process.stdout); process.stderr.write("\x1b[?1049h")`
 	cmd := exec.Command("tmux", "-f", "/dev/null", "new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-s", "qa",
-		`stty raw -echo && printf '\033[?1049h' && exec node -e 'process.stdin.pipe(process.stdout)' >`+file)
+		"exec node -e '"+reader+"' >"+file)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v %s", err, out)

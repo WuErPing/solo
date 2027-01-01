@@ -172,7 +172,7 @@ const styles = StyleSheet.create((theme) => ({
   actions: { flexDirection: "row", alignItems: "center" },
   action: { minWidth: 40, height: 42 },
   handle: grip,
-  webHandle: { ...grip, cursor: "grab" as const, touchAction: "none" as const },
+  webHandle: { ...grip, _web: { cursor: "grab", touchAction: "none" } },
   cell: { marginBottom: 12 },
   list: { padding: 16, paddingBottom: 36 },
   active: { opacity: 0.88, elevation: 5 },

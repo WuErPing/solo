@@ -66,6 +66,8 @@ test("arranges quota cards directly and shares preferences between host and dash
   const drag = async (from: string, to: string) => {
     const handle = page.getByTestId("usage-drag-" + from);
     const target = page.getByTestId("usage-drag-" + to);
+    await expect(handle).toHaveCSS("cursor", "grab");
+    await expect(handle).toHaveCSS("touch-action", "none");
     await handle.hover();
     const start = (await handle.boundingBox())!;
     const end = (await target.boundingBox())!;
