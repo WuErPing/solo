@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import {
   Clock,
@@ -38,12 +38,18 @@ export function PaneCard({
   const agent = isAgent(pane);
   const Icon = agent ? Terminal : SquareTerminal;
   const state = agent && (pane.status === "exited" ? "exited" : pane.activity);
+  const { fontScale } = useWindowDimensions();
+  // A viewport change starts a new status batch. Keep this pane's last
+  // preview until the new batch replies, including an explicit empty reply.
+  const [previousStatus, setPreviousStatus] = useState(statusRight);
+  if (statusRight !== undefined && statusRight !== previousStatus) setPreviousStatus(statusRight);
+  const status = statusRight ?? previousStatus;
   const segments = useMemo(() => {
-    if (!statusRight) return [];
+    if (!status) return [];
     // The daemon already supplies the time separately.
-    const title = statusRight.match(/^(".*?")\s+.+$/)?.[1] ?? statusRight;
+    const title = status.match(/^(".*?")\s+.+$/)?.[1] ?? status;
     return parseAnsi(title);
-  }, [statusRight]);
+  }, [status]);
   const name = itemName(pane);
 
   return (
@@ -85,9 +91,9 @@ export function PaneCard({
             W:{pane.windowName} P:{pane.paneId}
           </Text>
         </View>
-        {segments.length > 0 && (
-          <View style={styles.preview}>
-            <Text numberOfLines={2}>
+        {agent && (
+          <View style={[styles.preview, !segments.length && styles.blankPreview]}>
+            <Text numberOfLines={2} style={{ height: 2 * Math.ceil(16 * fontScale) }}>
               <AnsiTextContent segments={segments} style={styles.statusText} />
             </Text>
           </View>
@@ -283,7 +289,8 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 9,
     gap: 5,
   },
-  statusText: { color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 },
+  blankPreview: { backgroundColor: "transparent" },
+  statusText: { color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, lineHeight: 16 },
   history: { padding: 12, gap: 9 },
   more: { color: theme.colors.foreground, fontWeight: "600", fontSize: 12 },
   command: {

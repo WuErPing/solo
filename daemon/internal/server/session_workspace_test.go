@@ -126,6 +126,29 @@ func TestBuildWorkspaceDescriptor_NoProjectConfigKeepsScriptsEmpty(t *testing.T)
 	}
 }
 
+func TestLinkedWorktreeKeepsSourceProjectName(t *testing.T) {
+	const dir = "/tmp/worktrees/feature"
+	s := &Session{
+		gitSvc: &mockGitService{metas: map[string]*workspace.WorkspaceGitMetadata{
+			dir: {
+				ProjectKind:          workspace.ProjectKindGit,
+				ProjectDisplayName:   "feature",
+				WorkspaceDisplayName: "feature-branch",
+				IsWorktree:           true,
+			},
+		}},
+		workspaces: make(map[string]*protocol.WorkspaceDescriptor),
+	}
+	desc := s.buildWorkspaceDescriptor(&workspace.PersistedWorkspaceRecord{
+		WorkspaceID: dir, Cwd: dir, Kind: workspace.WorkspaceKindWorktree,
+	}, &workspace.PersistedProjectRecord{
+		DisplayName: "source", RootPath: "/tmp/source", Kind: workspace.ProjectKindGit,
+	})
+	if desc.ProjectDisplayName != "source" || desc.Name != "feature-branch" {
+		t.Fatalf("project = %q, workspace = %q", desc.ProjectDisplayName, desc.Name)
+	}
+}
+
 // TestBuildWorkspaceDescriptor_ColdCachePopulatesGitRuntimeAndName verifies that
 // buildWorkspaceDescriptor populates GitRuntime and uses the branch name (not the
 // stale directory name) even when the git metadata cache is cold (e.g. after a
@@ -188,6 +211,10 @@ func TestBuildWorkspaceDescriptor_ColdCachePopulatesGitRuntimeAndName(t *testing
 	// Name must be the branch name, not the stale directory name.
 	if desc.Name != branch {
 		t.Errorf("Name: got %q, want %q (branch name, not directory name)", desc.Name, branch)
+	}
+	proj.DisplayName = "Custom name"
+	if got := s.buildWorkspaceDescriptor(persistedWs, proj).ProjectDisplayName; got != proj.DisplayName {
+		t.Fatalf("cold metadata replaced a custom project name with %q", got)
 	}
 }
 

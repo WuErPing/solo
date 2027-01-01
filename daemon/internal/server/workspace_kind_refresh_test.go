@@ -550,6 +550,26 @@ func TestAlreadyGitWorkspaceFixesStaleName(t *testing.T) {
 
 // ---- fixStaleWorkspaceNames ----
 
+func TestFixStaleWorkspaceNames_ProjectDefaults(t *testing.T) {
+	remote := "git@github.com:org/repo.git"
+	main := &protocol.WorkspaceDescriptor{
+		ProjectID: "/repo", ProjectRootPath: "/repo", WorkspaceDirectory: "/repo",
+		ProjectKind: "git", ProjectDisplayName: "repo",
+		GitRuntime: &protocol.WorkspaceGitRuntime{RemoteURL: &remote},
+	}
+	linked := &protocol.WorkspaceDescriptor{
+		ProjectID: "/repo", ProjectRootPath: "/repo", WorkspaceDirectory: "/trees/topic",
+		ProjectKind: "git", ProjectDisplayName: "topic", GitRuntime: &protocol.WorkspaceGitRuntime{},
+	}
+	custom := *main
+	custom.ProjectID = "/another"
+	custom.ProjectDisplayName = "Pinned project"
+	fixStaleWorkspaceNames([]*protocol.WorkspaceDescriptor{linked, main, &custom})
+	if main.ProjectDisplayName != "org/repo" || linked.ProjectDisplayName != "org/repo" || custom.ProjectDisplayName != "Pinned project" {
+		t.Fatalf("project names = %q, %q, %q", main.ProjectDisplayName, linked.ProjectDisplayName, custom.ProjectDisplayName)
+	}
+}
+
 func TestFixStaleWorkspaceNames_FixesNameFromGitRuntimeBranch(t *testing.T) {
 	branch := "main"
 	ws := &protocol.WorkspaceDescriptor{

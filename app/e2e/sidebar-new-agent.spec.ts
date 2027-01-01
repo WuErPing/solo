@@ -31,10 +31,10 @@ test("sidebar New agent opens a draft and selects an installed agent", async ({ 
       .first();
     await modelSelector.click();
     const dialog = page.getByRole("dialog").last();
-    await dialog.getByText("Codex", { exact: true }).click();
-    await dialog.getByText("Kimi", { exact: true }).click();
-    await dialog.getByText("Auto", { exact: true }).first().click();
-    await expect(modelSelector).toContainText("Auto");
+    await dialog.getByText("Pi", { exact: true }).click();
+    await dialog.getByText("Mock", { exact: true }).click();
+    await dialog.getByText("Mock Model", { exact: true }).first().click();
+    await expect(modelSelector).toContainText("Mock Model");
 
     const composer = page.getByRole("textbox", { name: "Message agent..." });
     await composer.fill("Task started from the sidebar");

@@ -104,6 +104,7 @@ interface WorkspaceSetupDaemonClient {
     }>;
     error: string | null;
   }>;
+  getDaemonConfig(): Promise<{ config: { llmProviders: Array<{ id: string }> } }>;
   patchDaemonConfig(
     config: {
       llmProviders?: Array<{

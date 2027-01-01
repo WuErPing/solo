@@ -32,7 +32,7 @@ async function taskFixture(page: Page) {
         send("usage/quota/list/response", { cachedAt: now, snapshots: [
           { provider: "codex", plan: null, quotas: [], fetchedAt: now },
         ] });
-      } else if (req?.type === "ideas/request" && req.action === "overview") {
+      } else if (req?.type === "ideas/request" && (req.action === "home" || req.action === "overview")) {
         send("ideas/response", { tasks, scheduler, ideas: [] });
       } else if (req?.type === "ideas/request" && req.action === "list") {
         send("ideas/response", { ideas });

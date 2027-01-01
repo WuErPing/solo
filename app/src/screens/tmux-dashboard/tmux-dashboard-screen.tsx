@@ -92,6 +92,35 @@ export function TmuxDashboardScreen({ serverId }: { serverId?: string } = {}) {
   );
 }
 
+// Activity timestamps change on every busy pane. Use them for the initial
+// order, then update rows in place until the user refreshes or leaves the tab.
+function useDashboardOrder(items: DashboardItem[], focused: boolean) {
+  const [keys, setKeys] = useState<string[]>([]);
+  const [created, setCreated] = useState<{ serverId: string; sessionName: string }>();
+  const ordered = useMemo(() => {
+    const remaining = new Map(items.map(item => [itemKey(item), item]));
+    const rows: DashboardItem[] = [];
+    for (const key of keys) {
+      const item = remaining.get(key);
+      if (item) {
+        rows.push(item);
+        remaining.delete(key);
+      }
+    }
+    const changed = remaining.size > 0 || rows.length !== keys.length;
+    rows.push(...remaining.values());
+    // A new session may not be present until a later scan.
+    const index = created ? rows.findIndex(item => "paneId" in item &&
+      item.serverId === created.serverId && item.sessionName === created.sessionName) : -1;
+    if (index > 0) rows.unshift(...rows.splice(index, 1));
+    return { rows, changed, revealed: index >= 0 };
+  }, [items, keys, created]);
+  if (!focused && keys.length) setKeys([]);
+  if (focused && (ordered.changed || ordered.revealed)) setKeys(ordered.rows.map(itemKey));
+  if (created && (!focused || ordered.revealed)) setCreated(undefined);
+  return { rows: ordered.rows, reset: () => setKeys([]), setCreated };
+}
+
 function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: string }) {
   const { theme } = useUnistyles();
   const storeReady = useStoreReady();
@@ -177,7 +206,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
           ? "history"
           : "agents");
   const filter = filters[tab] ?? emptyFilter;
-  const items = lists[tab];
+  const { rows: items, reset: resetOrder, setCreated } = useDashboardOrder(lists[tab], focused);
   const result = useMemo(() => filterDashboard(items, filter), [items, filter]);
   const [visibleIndices, setVisibleIndices] = useState<number[]>();
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
@@ -213,7 +242,8 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
     const name = newSessionName.trim();
     if (!targetServerId || !name || isCreating) return;
     const sessionName = await createSession(targetServerId, { name, workingDir: dir || undefined });
-    if (sessionName) {
+    if (sessionName && active.current) {
+      setCreated({ serverId: targetServerId, sessionName });
       setShowNewSessionInput(false);
       setNewSessionName("");
       setSelectedTab("other-panes");
@@ -241,6 +271,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
       command: entry.launchCmd,
     });
     if (sessionName && active.current) {
+      setCreated({ serverId: entry.serverId, sessionName });
       refreshAll();
       if (dir) clearProject();
       setSelectedTab("agents");
@@ -433,7 +464,7 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
                   </View>
                 )}
                 {projectScoped && (
-                  <View style={styles.scope}>
+                  <View style={styles.scope} testID="tmux-project-scope">
                     <Text
                       style={[styles.label, styles.flex]}
                       numberOfLines={1}
@@ -482,7 +513,10 @@ function TmuxDashboardScreenInner({ serverId, dir }: { serverId?: string; dir?: 
             keyboardDismissMode="on-drag"
             contentContainerStyle={styles.list}
             refreshing={isLoading}
-            onRefresh={refreshAll}
+            onRefresh={async () => {
+              await refreshAll();
+              if (active.current) resetOrder();
+            }}
             ListEmptyComponent={
               <View style={styles.center}>
                 <EmptyIcon size={32} color={theme.colors.foregroundMuted} />

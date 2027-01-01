@@ -360,7 +360,8 @@ func (c *Config) Save() error {
 			pc.Daemon.Providers.ProviderSettings = c.ProviderSettings
 		}
 	}
-	if len(c.LLMProviders) > 0 {
+	// An empty patch explicitly removes all providers. Nil leaves the stored list alone.
+	if c.LLMProviders != nil {
 		pc.Daemon.LLMProviders = c.LLMProviders
 	}
 	if c.PlantUML != (PlantUMLConfig{}) {

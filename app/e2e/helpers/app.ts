@@ -180,6 +180,7 @@ export const gotoAppShell = async (page: Page) => {
   await ensureE2EStorageSeeded(page);
   // Shell scenarios need the seeded host's sidebar, which lives under Projects.
   await page.getByTestId(`home-projects-${process.env.E2E_SERVER_ID}`).click();
+  await expect(page).toHaveURL(new RegExp(`/h/${process.env.E2E_SERVER_ID}/open-project$`));
 };
 
 export const gotoHome = async (page: Page) => {

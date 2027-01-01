@@ -7,10 +7,8 @@
  * so proposal/clarify payloads are fully deterministic while the whole
  * app → daemon → LLM → app chain runs for real.
  *
- * Ordering: the no-provider test MUST run first — the daemon's empty
- * llmProviders state only exists before any provider config is patched
- * (clearing the list afterwards does not reliably restore the empty state),
- * so this file uses describe.serial.
+ * Reset the shared test daemon after the suite so subsequent model-picker
+ * tests do not discover the stopped stub server.
  */
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
@@ -116,6 +114,31 @@ async function sendAssistantMessage(panel: Locator, text: string): Promise<void>
 
 test.describe.serial("schedule assistant", () => {
   test.describe.configure({ timeout: 180_000 });
+
+  let isolated = false;
+  test.beforeAll(async () => {
+    const client = await connectWorkspaceSetupClient();
+    try {
+      const { config } = await client.getDaemonConfig();
+      expect(config.llmProviders.length, "Use an isolated test home with no configured providers").toBe(0);
+      isolated = true;
+    } finally {
+      await client.close();
+    }
+  });
+
+  test.afterAll(async () => {
+    if (!isolated) return;
+    const client = await connectWorkspaceSetupClient();
+    try {
+      const { config } = await client.getDaemonConfig();
+      if (config.llmProviders.length === 1 && config.llmProviders[0].id === "stub-llm") {
+        await client.patchDaemonConfig({ llmProviders: [] });
+      }
+    } finally {
+      await client.close();
+    }
+  });
 
   test("shows the setup card when no LLM provider is configured", async ({ page }) => {
     test.setTimeout(180_000);

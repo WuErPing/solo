@@ -387,18 +387,15 @@ func (s *Session) handleFetchWorkspaces(m *protocol.FetchWorkspacesRequest) {
 				if gitMeta.WorkspaceDisplayName != "" {
 					ws.Name = gitMeta.WorkspaceDisplayName
 				}
-				if gitMeta.ProjectDisplayName != "" {
+				if !gitMeta.IsWorktree && gitMeta.ProjectDisplayName != "" && usesDefaultProjectName(ws) {
 					ws.ProjectDisplayName = gitMeta.ProjectDisplayName
 				}
 			}
 		}
 		entries = append(entries, ws)
 	}
-	s.workspacesMu.Unlock()
-
-	// Fix stale Name for git workspaces that already have GitRuntime populated
-	// (the cold-cache fix above only runs when GitRuntime == nil).
 	fixStaleWorkspaceNames(wsList)
+	s.workspacesMu.Unlock()
 
 	// Persist after GitRuntime is populated so branch info is saved to disk.
 	if s.workspaceStore != nil {
@@ -967,7 +964,8 @@ func (s *Session) buildWorkspaceDescriptor(ws *workspace.PersistedWorkspaceRecor
 		if gitMeta.WorkspaceDisplayName != "" {
 			desc.Name = gitMeta.WorkspaceDisplayName
 		}
-		if gitMeta.ProjectDisplayName != "" {
+		// The worktree directory is a workspace name. Its project is the source checkout.
+		if !gitMeta.IsWorktree && gitMeta.ProjectDisplayName != "" && usesDefaultProjectName(desc) {
 			desc.ProjectDisplayName = gitMeta.ProjectDisplayName
 		}
 	}

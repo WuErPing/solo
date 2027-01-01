@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -140,6 +141,9 @@ func (s *gitServiceImpl) GetMetadata(cwd string) (*WorkspaceGitMetadata, error) 
 	if err == nil && remoteURL != "" {
 		meta.RemoteURL = &remoteURL
 		meta.GitRemote = &remoteURL
+		if name := GitHubProjectName(remoteURL); name != "" {
+			meta.ProjectDisplayName = name
+		}
 	}
 
 	// Check if worktree
@@ -285,6 +289,24 @@ func (s *gitServiceImpl) refreshAll(ctx context.Context) {
 		}
 		_, _ = s.GetMetadata(dir)
 	}
+}
+
+// GitHubProjectName returns only the owner and repository, never URL credentials.
+func GitHubProjectName(remote string) string {
+	path, scp := strings.CutPrefix(remote, "git@github.com:")
+	if !scp {
+		u, err := url.Parse(remote)
+		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") {
+			return ""
+		}
+		path = u.Path
+	}
+	name := strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	owner, repo, ok := strings.Cut(name, "/")
+	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		return ""
+	}
+	return name
 }
 
 // deriveProjectSlug derives a URL-safe slug from the remote URL or directory name.

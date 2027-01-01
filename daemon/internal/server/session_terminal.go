@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -172,13 +173,9 @@ func (s *Session) handleUnsubscribeTerminal(m *protocol.UnsubscribeTerminalReque
 
 func (s *Session) handleTerminalInput(m *protocol.TerminalInputMessage) {
 	s.slotMu.Lock()
-	// Find the terminal by ID from the slot map (reverse lookup)
 	var proc *terminal.TerminalProcess
-	for id, slot := range s.terminalToSlot {
-		if id == m.TerminalID {
-			proc = s.slotToTerminal[slot]
-			break
-		}
+	if slot, ok := s.terminalToSlot[m.TerminalID]; ok {
+		proc = s.slotToTerminal[slot]
 	}
 	s.slotMu.Unlock()
 
@@ -190,9 +187,27 @@ func (s *Session) handleTerminalInput(m *protocol.TerminalInputMessage) {
 		return
 	}
 
-	data := m.Message
-	if len(data) > 0 {
-		if err := proc.WriteInput(data); err != nil {
+	// Before subscribe returns a binary slot, the bridge sends a structured
+	// message. Only input.data belongs in the shell's stdin.
+	var msg struct {
+		Type string `json:"type"`
+		Data string `json:"data"`
+		Rows uint16 `json:"rows"`
+		Cols uint16 `json:"cols"`
+	}
+	if err := json.Unmarshal(m.Message, &msg); err != nil {
+		return
+	}
+	switch msg.Type {
+	case "resize":
+		if msg.Rows == 0 || msg.Cols == 0 {
+			return
+		}
+		if err := proc.Resize(msg.Rows, msg.Cols); err != nil {
+			s.logger.Debug("terminal resize failed", "terminalId", m.TerminalID, "error", err)
+		}
+	case "input":
+		if err := proc.WriteInput([]byte(msg.Data)); err != nil {
 			s.logger.Debug("terminal input write failed", "terminalId", m.TerminalID, "error", err)
 		}
 	}

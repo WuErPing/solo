@@ -164,7 +164,8 @@ test.describe("Local web direct-TCP reconnect (no relay)", () => {
 
     const conn = entry!.connections![0];
     expect(conn.type).toBe("directTcp");
-    expect(conn.endpoint).toBe(`127.0.0.1:${daemonPort}`);
+    // The web runtime can normalize the seeded loopback IP to localhost.
+    expect(conn.endpoint).toMatch(new RegExp(`^(?:127[.]0[.]0[.]1|localhost):${daemonPort}$`));
     expect(conn.relayEndpoint).toBeUndefined();
 
     // No relay connection should be present.

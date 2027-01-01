@@ -120,9 +120,9 @@ export async function createIdleAgent(
     throw new Error(openResult.error);
   }
   const created = await client.createAgent({
-    provider: "opencode",
-    model: "opencode/gpt-5-nano",
-    modeId: "bypassPermissions",
+    provider: "mock",
+    model: "mock-model",
+    modeId: "default",
     cwd: input.cwd,
     title: input.title,
   });

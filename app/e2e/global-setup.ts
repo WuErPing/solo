@@ -146,7 +146,7 @@ async function stopProcess(child: ChildProcess | null): Promise<void> {
 let daemonProcess: ChildProcess | null = null;
 let metroProcess: ChildProcess | null = null;
 let soloHome: string | null = null;
-let fakeGhBinDir: string | null = null;
+let fixtureBinDir: string | null = null;
 let relayProcess: ChildProcess | null = null;
 
 function resolveOptionalSoloHomeEnv(value: string | undefined): string | null {
@@ -167,8 +167,8 @@ interface OfferPayload {
   relay: { endpoint: string };
 }
 
-async function createFakeGhBin(): Promise<string> {
-  const binDir = await mkdtemp(path.join(tmpdir(), "solo-e2e-gh-bin-"));
+async function createFixtureBin(): Promise<string> {
+  const binDir = await mkdtemp(path.join(tmpdir(), "solo-e2e-bin-"));
   const ghPath = path.join(binDir, "gh");
   await writeFile(
     ghPath,
@@ -210,6 +210,29 @@ process.exit(1);
 `,
   );
   await chmod(ghPath, 0o755);
+  // Exercise the Pi CLI adapter and its two-turn tool handling without live
+  // credentials or a developer's installed providers.
+  await writeFile(path.join(binDir, "pi"), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "--list-models") {
+  console.log("provider model context max-out thinking images");
+  console.log("test solo-e2e-model 32K 8K no no");
+} else if (args[0] === "-p" && args.includes("json")) {
+  const emit = event => console.log(JSON.stringify(event));
+  const session = "pi-e2e-" + require("node:path").basename(process.cwd());
+  if (args[1] === "what day of the week is it?" && args[args.indexOf("--session") + 1] !== session) {
+    throw new Error("Expected Pi to resume the first turn");
+  }
+  emit({type: "session", id: session, cwd: process.cwd()});
+  emit({type: "turn_end", message: {role: "assistant", stopReason: "toolUse",
+    content: [{type: "toolCall", id: "date-1", name: "bash", arguments: {command: "date"}}]}});
+  emit({type: "turn_end", message: {role: "assistant", stopReason: "stop",
+    content: [{type: "text", text: args[1] === "date" ? "Friday, January 1, 2027" :
+      args[1] === "what day of the week is it?" ? "Friday" : "Test response"}]}});
+} else {
+  process.exitCode = 1;
+}
+`, { mode: 0o755 });
   return binDir;
 }
 
@@ -495,7 +518,7 @@ interface DaemonSpawnArgs {
   metroPort: number;
   repoRoot: string;
   soloHome: string;
-  fakeGhBinDir: string;
+  fixtureBinDir: string;
   buffer: ReturnType<typeof createLineBuffer>;
 }
 
@@ -506,7 +529,7 @@ function startDaemon(args: DaemonSpawnArgs): ChildProcess {
     cwd: args.repoRoot,
     env: {
       ...process.env,
-      PATH: `${args.fakeGhBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
+      PATH: `${args.fixtureBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
       SOLO_HOME: args.soloHome,
       SOLO_LISTEN: `0.0.0.0:${args.port}`,
       SOLO_RELAY_ENDPOINT: `127.0.0.1:${args.relayPort}`,
@@ -514,6 +537,7 @@ function startDaemon(args: DaemonSpawnArgs): ChildProcess {
       SOLO_CORS_ORIGINS: `http://localhost:${args.metroPort}`,
       SOLO_APP_BASE_URL: `http://localhost:${args.metroPort}`,
       SOLO_ENABLE_MOCK_PROVIDER: "1",
+      PI_PATH: path.join(args.fixtureBinDir, "pi"),
       NODE_ENV: "development",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -562,9 +586,9 @@ async function performCleanup(shouldRemoveSoloHome: boolean): Promise<void> {
   } else if (soloHome) {
     console.log(`[e2e] Preserving SOLO_HOME: ${soloHome}`);
   }
-  if (fakeGhBinDir) {
-    await rm(fakeGhBinDir, { recursive: true, force: true });
-    fakeGhBinDir = null;
+  if (fixtureBinDir) {
+    await rm(fixtureBinDir, { recursive: true, force: true });
+    fixtureBinDir = null;
   }
 }
 
@@ -581,7 +605,7 @@ export default async function globalSetup() {
   const requestedSoloHome = resolveOptionalSoloHomeEnv(process.env.E2E_SOLO_HOME);
   const shouldRemoveSoloHome = !requestedSoloHome && process.env.E2E_KEEP_SOLO_HOME !== "1";
   soloHome = requestedSoloHome ?? (await mkdtemp(path.join(tmpdir(), "solo-e2e-home-")));
-  fakeGhBinDir = await createFakeGhBin();
+  fixtureBinDir = await createFixtureBin();
   const metroLineBuffer = createLineBuffer();
   const daemonLineBuffer = createLineBuffer();
 
@@ -598,7 +622,7 @@ export default async function globalSetup() {
       metroPort,
       repoRoot,
       soloHome,
-      fakeGhBinDir,
+      fixtureBinDir,
       buffer: daemonLineBuffer,
     });
 

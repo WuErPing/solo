@@ -1,17 +1,11 @@
-/**
- * E2E test: Verify sidebar shows correct tmux pane and agent count badges.
- *
- * Creates a temp git repo, opens it as a project, then creates 4 tmux
- * sessions (2 agent, 2 regular pane) with cwd in the repo. Asserts the
- * sidebar project row shows pane count 4 and agent count 2.
- */
-
+// The sidebar counts all panes and Solo agents separately. Tmux agent
+// detection belongs to the project's dashboard tabs.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { test, expect } from "./fixtures";
 import { gotoAppShell } from "./helpers/app";
 import { createTempGitRepo } from "./helpers/workspace";
-import { connectWorkspaceSetupClient } from "./helpers/workspace-setup";
+import { archiveAgentFromDaemon, connectArchiveTabDaemonClient, createIdleAgent } from "./helpers/archive-tab";
 
 async function waitForSidebarProject(page: import("@playwright/test").Page, projectName: string) {
   const row = page
@@ -27,7 +21,8 @@ test.describe("tmux pane counts in sidebar", () => {
 
   let repoPath: string;
   let repoCleanup: () => Promise<void>;
-  let sessionNames: string[] = [];
+  const sessionNames: string[] = [];
+  let soloAgentId: string | undefined;
 
   test.beforeAll(async () => {
     // Create a temp git repo and open it as a project.
@@ -35,9 +30,10 @@ test.describe("tmux pane counts in sidebar", () => {
     repoPath = repo.path;
     repoCleanup = repo.cleanup;
 
-    const client = await connectWorkspaceSetupClient();
+    const client = await connectArchiveTabDaemonClient();
     try {
-      await client.openProject(repoPath);
+      const agent = await createIdleAgent(client, { cwd: repoPath, title: "Separate Solo agent" });
+      soloAgentId = agent.id;
     } finally {
       await client.close();
     }
@@ -67,8 +63,6 @@ test.describe("tmux pane counts in sidebar", () => {
       }
     }
 
-    // Give the daemon time to detect all new panes.
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
   });
 
   test.afterAll(async () => {
@@ -79,20 +73,28 @@ test.describe("tmux pane counts in sidebar", () => {
         // Session may already be gone; ignore.
       }
     }
+    if (soloAgentId) {
+      const client = await connectArchiveTabDaemonClient();
+      try {
+        await archiveAgentFromDaemon(client, soloAgentId);
+      } finally {
+        await client.close();
+      }
+    }
     await repoCleanup();
   });
 
-  test("sidebar project row shows pane count 4 and agent count 2", async ({ page }) => {
+  test("sidebar counts all four tmux panes independently of Solo agents", async ({ page }) => {
     test.setTimeout(60_000);
 
     await gotoAppShell(page);
     const projectRow = await waitForSidebarProject(page, path.basename(repoPath));
 
     // The pane badge should show "4" (2 agents + 2 regular panes = 4 total).
-    await expect(projectRow.getByText("4")).toBeVisible({ timeout: 15_000 });
+    await expect(projectRow.getByText("4", { exact: true })).toBeVisible({ timeout: 15_000 });
 
-    // The agent badge should show "2".
-    await expect(projectRow.getByText("2")).toBeVisible({ timeout: 15_000 });
+    // Only the separately created Solo agent belongs to the agent badge.
+    await expect(projectRow.getByText("1", { exact: true })).toBeVisible();
   });
 
   test("clicking pane count badge navigates to tmux dashboard with dir filter", async ({
@@ -105,7 +107,7 @@ test.describe("tmux pane counts in sidebar", () => {
 
     // The pane badge is a Pressable containing the pane count "4".
     // Click it to navigate to tmux dashboard with dir filter.
-    const paneBadge = projectRow.getByText("4");
+    const paneBadge = projectRow.getByText("4", { exact: true });
     await expect(paneBadge).toBeVisible({ timeout: 15_000 });
     await paneBadge.click();
 
@@ -114,7 +116,9 @@ test.describe("tmux pane counts in sidebar", () => {
     await expect(page).toHaveURL(new RegExp(encodeURIComponent(repoPath)), { timeout: 15_000 });
 
     // The dashboard should show a filter banner with the project path.
-    const banner = page.getByText(path.basename(repoPath));
-    await expect(banner).toBeVisible({ timeout: 15_000 });
+    const banner = page.getByTestId("tmux-project-scope");
+    await expect(banner).toContainText(path.basename(repoPath), { timeout: 15_000 });
+    await expect(page.getByTestId("tmux-tab-agents")).toHaveAccessibleName("Agents (2)");
+    await expect(page.getByTestId("tmux-tab-other-panes")).toHaveAccessibleName("Other Panes (2)");
   });
 });

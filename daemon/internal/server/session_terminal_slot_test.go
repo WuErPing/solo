@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/WuErPing/solo/daemon/internal/terminal"
 	"github.com/WuErPing/solo/protocol"
@@ -22,6 +24,40 @@ func newSlotTestSession() *Session {
 func newSlotTestProcess(id string) *terminal.TerminalProcess {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	return terminal.NewTerminalProcess(id, id, "/", "", nil, 24, 80, logger)
+}
+
+func TestTerminalInputBeforeSubscription(t *testing.T) {
+	s := newSlotTestSession()
+	s.terminalMgr = terminal.NewTerminalManager(s.logger)
+	defer s.terminalMgr.KillAll()
+	proc, err := s.terminalMgr.CreateTerminal(t.TempDir(), "unattached", "/bin/sh",
+		[]string{"-c", `read -r line; printf 'received=<%s>\n' "$line"`}, 24, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(message string) {
+		s.handleTerminalInput(&protocol.TerminalInputMessage{TerminalID: proc.ID, Message: []byte(message)})
+	}
+	send(`{"type":"resize","rows":39,"cols":119}`)
+	send(`{"type":"resize","rows":-1,"cols":80}`)
+	if proc.Rows() != 39 || proc.Cols() != 119 {
+		t.Fatalf("size = %dx%d, want 39x119", proc.Rows(), proc.Cols())
+	}
+
+	output := make(chan string, 8)
+	defer proc.Subscribe(func(data []byte) { output <- string(data) })()
+	send(`{"type":"mouse","button":0,"action":"down","row":1,"col":1}`)
+	send(`{"type":"input","data":"hello\n"}`)
+	var text strings.Builder
+	timeout := time.After(3 * time.Second)
+	for !strings.Contains(text.String(), "received=<hello>") {
+		select {
+		case chunk := <-output:
+			text.WriteString(chunk)
+		case <-timeout:
+			t.Fatalf("expected just the input data in the PTY, got %q", text.String())
+		}
+	}
 }
 
 // TestSubscribeTerminalOutput_Idempotent verifies that subscribing the same

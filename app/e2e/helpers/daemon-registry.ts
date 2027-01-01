@@ -1,6 +1,7 @@
 export const TEST_HOST_LABEL = "localhost";
 
 export const TEST_PROVIDER_PREFERENCES = {
+  pi: { model: "auto" },
   claude: { model: "haiku" },
   codex: { model: "gpt-5.4-mini", thinkingOptionId: "low" },
 } as const;
@@ -33,7 +34,7 @@ export function buildSeededHost(input: {
 export function buildCreateAgentPreferences(serverId: string) {
   return {
     serverId,
-    provider: "codex" as const,
+    provider: "pi" as const,
     providerPreferences: TEST_PROVIDER_PREFERENCES,
   };
 }

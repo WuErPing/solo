@@ -321,6 +321,18 @@ func TestSave_LLMProviders(t *testing.T) {
 	if loaded.LLMProviders[0].APIKey != "sk-ant" {
 		t.Errorf("api key not round-tripped: %q", loaded.LLMProviders[0].APIKey)
 	}
+
+	loaded.LLMProviders = []LLMProviderConfig{}
+	if err := loaded.Save(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.LLMProviders) != 0 {
+		t.Fatal("cleared providers returned after reload")
+	}
 }
 
 func TestSave_ConfigFilePermissions(t *testing.T) {

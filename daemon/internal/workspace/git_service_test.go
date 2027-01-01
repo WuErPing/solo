@@ -196,6 +196,25 @@ func TestGetMetadataGitRepo(t *testing.T) {
 	if meta.ProjectSlug != "myproject" {
 		t.Errorf("ProjectSlug = %q, want myproject", meta.ProjectSlug)
 	}
+	if meta.ProjectDisplayName != "owner/myproject" {
+		t.Errorf("ProjectDisplayName = %q, want owner/myproject", meta.ProjectDisplayName)
+	}
+}
+
+func TestGitHubProjectName(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:org/repo.git":                 "org/repo",
+		"ssh://git@github.com/org/repo":               "org/repo",
+		"https://user@github.com/org/repo.git?x=1":    "org/repo",
+		"https://github.com/org/repo/tree/main":       "",
+		"https://github.com/org":                      "",
+		"https://github.com.example.com/org/repo.git": "",
+		"/tmp/owner/repo.git":                         "",
+	} {
+		if got := GitHubProjectName(remote); got != want {
+			t.Errorf("GitHubProjectName(%q) = %q, want %q", remote, got, want)
+		}
+	}
 }
 
 func TestGetMetadataNonGitDir(t *testing.T) {

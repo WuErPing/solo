@@ -68,7 +68,7 @@ export interface AggregatedTmuxAgentsResult {
   isInitialLoad: boolean;
   isRevalidating: boolean;
   error: string | null;
-  refreshAll: () => void;
+  refreshAll: () => Promise<void>;
 }
 
 export function tmuxAgentsQueryKey(serverId: string): readonly string[] {
@@ -315,10 +315,10 @@ export function useAggregatedTmuxAgents(options?: {
     /* eslint-enable react-hooks/refs */
   }, [queries, hosts]);
 
-  const refreshAll = useCallback(() => {
-    for (const host of hosts) {
-      void queryClient.invalidateQueries({ queryKey: tmuxAgentsQueryKey(host.serverId) });
-    }
+  const refreshAll = useCallback(async () => {
+    await Promise.all(hosts.map(host =>
+      queryClient.invalidateQueries({ queryKey: tmuxAgentsQueryKey(host.serverId) }),
+    ));
   }, [hosts, queryClient]);
 
   return {

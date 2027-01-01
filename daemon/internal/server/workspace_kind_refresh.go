@@ -1,6 +1,8 @@
 package server
 
 import (
+	"path/filepath"
+
 	"github.com/WuErPing/solo/daemon/internal/workspace"
 	"github.com/WuErPing/solo/protocol"
 )
@@ -79,15 +81,38 @@ func isNonGitKind(kind string) bool {
 	return kind == string(workspace.ProjectKindNonGit) || kind == "directory" || kind == ""
 }
 
-// fixStaleWorkspaceNames corrects the Name field of git workspaces whose Name
-// (directory name) doesn't match the branch in GitRuntime. This handles
-// workspaces that already have GitRuntime populated (so the cold-cache fix in
-// handleFetchWorkspaces is skipped) but still carry a stale Name from before
-// the branch-name fix was introduced.
+func usesDefaultProjectName(ws *protocol.WorkspaceDescriptor) bool {
+	name := ws.ProjectDisplayName
+	return name == "" || name == filepath.Base(ws.ProjectRootPath) || name == filepath.Base(ws.WorkspaceDirectory)
+}
+
+// Persisted descriptors can predate the branch and GitHub naming rules.
+// Resolve each checkout first so map iteration order cannot let a worktree
+// directory become the title of the entire project.
 func fixStaleWorkspaceNames(workspaces []*protocol.WorkspaceDescriptor) {
+	projectNames := make(map[string]string)
+	for _, ws := range workspaces {
+		if ws == nil || ws.ProjectID == "" || ws.ProjectKind != string(workspace.ProjectKindGit) ||
+			ws.ProjectRootPath == "" || ws.WorkspaceDirectory != ws.ProjectRootPath {
+			continue
+		}
+		name := ws.ProjectDisplayName
+		if usesDefaultProjectName(ws) {
+			name = filepath.Base(ws.ProjectRootPath)
+			if ws.GitRuntime != nil && ws.GitRuntime.RemoteURL != nil {
+				if remote := workspace.GitHubProjectName(*ws.GitRuntime.RemoteURL); remote != "" {
+					name = remote
+				}
+			}
+		}
+		projectNames[ws.ProjectID] = name
+	}
 	for _, ws := range workspaces {
 		if ws == nil || ws.ProjectKind != string(workspace.ProjectKindGit) {
 			continue
+		}
+		if name := projectNames[ws.ProjectID]; name != "" && usesDefaultProjectName(ws) {
+			ws.ProjectDisplayName = name
 		}
 		if ws.GitRuntime == nil || ws.GitRuntime.CurrentBranch == nil {
 			continue

@@ -58,34 +58,23 @@ async function connectCoreDaemonClient(): Promise<CoreDaemonClient> {
   return client;
 }
 
-/**
- * Skip the test when the Pi binary is not available in the environment.
- * This allows the test suite to run in CI without Pi installed.
- */
-function isPiAvailable(): boolean {
-  try {
-    const { execSync } = require("node:child_process") as typeof import("node:child_process");
-    execSync("which pi || ls ~/.bun/bin/pi ~/.local/bin/pi /usr/local/bin/pi 2>/dev/null | head -1", {
-      stdio: "pipe",
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 test.describe("Pi provider: tool-use query returns final text response", () => {
-  test.skip(!isPiAvailable(), "Pi binary not available — skipping Pi E2E tests");
-
   let client: CoreDaemonClient;
   let repo: Awaited<ReturnType<typeof createTempGitRepo>>;
-  let agentId: string | null = null;
+  let agentId: string;
 
   test.beforeAll(async () => {
     client = await connectCoreDaemonClient();
     repo = await createTempGitRepo("pi-tool-use-e2e-", {
       files: [{ path: "README.md", content: "# Test repo\n" }],
     });
+    const agent = await client.createAgent({
+      config: { provider: "pi", cwd: repo.path, title: "Pi tool-use regression" },
+      initialPrompt: "date",
+      labels: { "solo.e2e": "pi-tool-use" },
+    });
+    agentId = agent.id;
+    await waitForTimelineItemType(client, agentId, "assistant_message");
   });
 
   test.afterAll(async () => {
@@ -99,56 +88,24 @@ test.describe("Pi provider: tool-use query returns final text response", () => {
   test("sending 'date' returns an assistant_message, not just thinking", async ({ page }) => {
     const serverId = getServerId();
 
-    // Create a Pi agent and send "date" as the initial prompt.
-    // This triggers a tool call (bash: date), which means Pi emits 2 turns.
-    // The fix ensures we wait for the second turn's actual text response.
-    const agent = await client.createAgent({
-      config: {
-        provider: "pi",
-        cwd: repo.path,
-        title: "Pi tool-use regression",
-      },
-      initialPrompt: "date",
-      labels: { "solo.e2e": "pi-tool-use" },
-    });
-    agentId = agent.id;
-
-    // The timeline must contain an assistant_message item (not just reasoning).
-    // If the bug is present, only "reasoning" items appear and this times out.
-    const assistantText = await waitForTimelineItemType(client, agent.id, "assistant_message", 60_000);
-
-    expect(assistantText.length).toBeGreaterThan(0);
-
-    // Verify the text does NOT only contain internal thinking — it must be a
-    // real response visible to the user.
-    expect(assistantText).not.toMatch(/^The user/i);
+    const assistantText = await waitForTimelineItemType(client, agentId, "assistant_message");
+    expect(assistantText).toBe("Friday, January 1, 2027");
 
     // Navigate to the agent in the web UI and verify the response is visible.
     await gotoAppShell(page);
 
-    const agentUrl = buildHostAgentDetailRoute(serverId, agent.id, repo.path);
+    const agentUrl = buildHostAgentDetailRoute(serverId, agentId, repo.path);
     await page.goto(agentUrl);
 
-    await expect(page.getByTestId(`workspace-tab-agent_${agent.id}`).first()).toBeVisible({
+    await expect(page.getByTestId(`workspace-tab-agent_${agentId}`).first()).toBeVisible({
       timeout: 30_000,
     });
 
-    // The timeline in the web UI must show the assistant message, not just thinking.
-    // We look for any text node containing "assistant" role content being rendered.
-    // The actual date text (e.g. "Sun May 24") should appear in the timeline.
-    await expect(
-      page.locator('[data-timeline-item-type="assistant_message"]').first(),
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("assistant-message").getByText(assistantText, { exact: true }))
+      .toBeVisible({ timeout: 30_000 });
   });
 
   test("multi-turn: second message after tool-use also returns assistant text", async () => {
-    // Depends on the agent created by the first test in this file; skip
-    // defensively if that setup test failed.
-    if (!agentId) {
-      test.skip();
-      return;
-    }
-
     // Send a second message. Pi may use tools again. We verify each response
     // includes an assistant_message in the timeline.
     await client.sendMessage(agentId, "what day of the week is it?");
@@ -158,7 +115,7 @@ test.describe("Pi provider: tool-use query returns final text response", () => {
     await expect
       .poll(
         async () => {
-          const timeline = await client.fetchAgentTimeline(agentId!, {
+          const timeline = await client.fetchAgentTimeline(agentId, {
             direction: "tail",
             limit: 200,
           });
@@ -166,10 +123,10 @@ test.describe("Pi provider: tool-use query returns final text response", () => {
             const item = e.item as { type?: string };
             return item?.type === "assistant_message";
           });
-          return assistantMessages.length >= 2;
+          return assistantMessages.map(entry => (entry.item as { text: string }).text);
         },
         { timeout: 60_000, intervals: [2000, 3000, 5000] },
       )
-      .toBe(true);
+      .toEqual(["Friday, January 1, 2027", "Friday"]);
   });
 });

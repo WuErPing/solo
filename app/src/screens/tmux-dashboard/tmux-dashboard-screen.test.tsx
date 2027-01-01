@@ -279,11 +279,9 @@ const testQueryClient = new QueryClient();
 
 function renderScreen(serverId?: string) {
   currentPath = serverId ? `/h/${serverId}/tmux-dashboard` : "/tmux-dashboard";
-  return render(
-    <QueryClientProvider client={testQueryClient}>
-      <TmuxDashboardScreen serverId={serverId} />
-    </QueryClientProvider>,
-  );
+  return render(<TmuxDashboardScreen serverId={serverId} />, {
+    wrapper: ({ children }) => <QueryClientProvider client={testQueryClient}>{children}</QueryClientProvider>,
+  });
 }
 
 describe("TmuxDashboardScreen", () => {
@@ -434,6 +432,35 @@ describe("TmuxDashboardScreen", () => {
     // PID detail line
     expect(screen.getByText("PID:100")).toBeDefined();
     expect(screen.getByText("PID:200")).toBeDefined();
+  });
+
+  it("keeps live rows in place while updating their data and dropping closed panes", () => {
+    agentsOverride = mockAgents;
+    const view = renderScreen();
+    const rerender = () => view.rerender(<TmuxDashboardScreen />);
+    const pids = () => screen.getAllByText(/^PID:/).map(node => node.textContent);
+    const busy = { ...mockAgents[1], activity: "busy" };
+    agentsOverride = [busy, mockAgents[0], mockExitedAgent];
+    rerender();
+    expect(pids()).toEqual(["PID:100", "PID:200", "PID:300"]);
+    expect(screen.getByText("busy")).toBeTruthy();
+    agentsOverride = [mockExitedAgent, busy];
+    rerender();
+    expect(pids()).toEqual(["PID:200", "PID:300"]);
+    fireEvent.click(screen.getAllByLabelText("Open text reader")[0]);
+    expect(mockSetSelectedAgent).toHaveBeenCalledWith(busy);
+  });
+
+  it("reveals the newly created session when it arrives in a later scan", async () => {
+    otherPanesOverride = mockOtherPanes;
+    const view = renderScreen("s1");
+    fireEvent.click(screen.getByText("New"));
+    fireEvent.change(screen.getByPlaceholderText("session name"), { target: { value: "test-session" } });
+    await act(async () => { fireEvent.click(screen.getByText("Create")); });
+    const created = { ...mockOtherPanes[0], paneId: "%5", panePid: 600, sessionName: "test-session" };
+    otherPanesOverride = [...mockOtherPanes, created];
+    view.rerender(<TmuxDashboardScreen serverId="s1" />);
+    expect(screen.getAllByText(/^PID:/)[0].textContent).toBe("PID:600");
   });
 
   it("renders only statusRight in agent cards (statusLeft and statusCenter are redundant with compact detail line)", () => {
@@ -754,7 +781,7 @@ describe("TmuxDashboardScreen", () => {
     fireEvent.click(screen.getByText("remote"));
     fireEvent.change(screen.getByPlaceholderText("session name"), { target: { value: "review" } });
     configured = [hosts[0]];
-    view.rerender(<QueryClientProvider client={testQueryClient}><TmuxDashboardScreen /></QueryClientProvider>);
+    view.rerender(<TmuxDashboardScreen />);
     fireEvent.click(screen.getByText("Create"));
     expect(mockCreateSession).not.toHaveBeenCalled();
   });

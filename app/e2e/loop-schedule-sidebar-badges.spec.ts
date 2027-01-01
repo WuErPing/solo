@@ -54,11 +54,11 @@ test.describe("loop and schedule sidebar badges", () => {
       const scheduleResult = await client.scheduleCreate({
         prompt: "echo hello",
         name: "e2e-badge-test-schedule",
-        cadence: { type: "every", everyMs: 60_000 },
+        cadence: { type: "every", everyMs: 3_600_000 },
         target: {
           type: "new-agent",
           config: {
-            provider: "claude",
+            provider: "mock",
             cwd: repoPath,
           },
         },
@@ -104,7 +104,7 @@ test.describe("loop and schedule sidebar badges", () => {
     await expect(scheduleBadge).toContainText("1");
   });
 
-  test("clicking loop badge navigates to loops page", async ({ page }) => {
+  test("clicking loop badge opens Tasks", async ({ page }) => {
     test.setTimeout(60_000);
 
     await gotoAppShell(page);
@@ -114,11 +114,10 @@ test.describe("loop and schedule sidebar badges", () => {
     await expect(loopBadge).toBeVisible({ timeout: 15_000 });
     await loopBadge.click();
 
-    // Should navigate to the loops page.
-    await expect(page).toHaveURL(/\/loops/, { timeout: 15_000 });
+    await expect(page).toHaveURL(`/h/${process.env.E2E_SERVER_ID}/tasks`);
   });
 
-  test("clicking schedule badge navigates to schedules page", async ({ page }) => {
+  test("clicking schedule badge opens Tasks", async ({ page }) => {
     test.setTimeout(60_000);
 
     await gotoAppShell(page);
@@ -128,7 +127,6 @@ test.describe("loop and schedule sidebar badges", () => {
     await expect(scheduleBadge).toBeVisible({ timeout: 15_000 });
     await scheduleBadge.click();
 
-    // Should navigate to the schedules page.
-    await expect(page).toHaveURL(/\/schedules/, { timeout: 15_000 });
+    await expect(page).toHaveURL(`/h/${process.env.E2E_SERVER_ID}/tasks`);
   });
 });
