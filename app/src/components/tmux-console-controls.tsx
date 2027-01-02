@@ -132,7 +132,7 @@ function Bar({ entry, settings }: { entry: TmuxEntry; settings: () => void }) {
   }
   return <View style={styles.bar}>
     {!sensitive && <Action icon={SquarePen} label={input.inputText ? t("草稿", "Draft") : t("编辑发送", "Compose")}
-      name={t("编辑后发送", "Compose")} active={selected("compose")} disabled={blocked}
+      name={t("编辑后发送", "Compose")} active={selected("compose")}
       onPress={() => entry.open("compose")} />}
     <Action icon={SquareTerminal} label={t("直接输入", "Direct")} name={t("直接输入到终端", "Type directly in terminal")}
       active={selected("terminal")} disabled={blocked} onPress={() => entry.open("terminal")} />

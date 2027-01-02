@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
+import { TmuxPaneVerified, VerifiedPane, type PaneConnection } from "@/contexts/tmux-pane-verified";
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { TmuxAgentOrPane } from "@/hooks/use-tmux-agents";
 import {
@@ -10,6 +10,7 @@ import {
   useTmuxRecoveryStore,
 } from "@/stores/tmux-recovery-store";
 import { withLiveTmuxClient } from "@/utils/tmux-rpc";
+import { PaneVerificationError } from "./tmux-frame";
 
 export async function resolveLivePane(client: DaemonClient, target: PaneTarget) {
   const list = await client.tmuxListAgents();
@@ -20,8 +21,15 @@ export async function resolveLivePane(client: DaemonClient, target: PaneTarget) 
       candidate.panePid === target.panePid &&
       candidate.sessionName === target.sessionName,
   );
-  if (!pane) throw new Error("Pane changed or closed. Choose a pane to continue.");
+  if (!pane) throw new PaneVerificationError();
   return pane;
+}
+
+function checkInputClient(connection: PaneConnection | undefined, client: DaemonClient) {
+  if (connection && connection.client !== client) {
+    connection.reconnect();
+    throw new Error("Pane connection changed before sending.");
+  }
 }
 
 function checkLegacyInput(mode: string, data: string) {
@@ -92,9 +100,10 @@ interface LiveInput {
 
 export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => void, live?: LiveInput) {
   const expectedProgram = live?.program;
-  const permitted = !live?.blocked;
   const verified = useContext(TmuxPaneVerified);
   const key = agent ? paneKey(agent) : "";
+  const connection = useContext(VerifiedPane);
+  const permitted = !live?.blocked && (!connection || paneKey(connection.target) === key);
   const write = useMemo(() => createPaneWriter(key), [key]);
   const draft = useTmuxRecoveryStore((state) => state.drafts[key] ?? emptyDraft);
   const update = useTmuxRecoveryStore((state) => state.update);
@@ -106,7 +115,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
     return () => {
       active.current = null;
     };
-  }, [key, verified, expectedProgram, permitted, live?.guard]);
+  }, [key, verified, expectedProgram, permitted, live?.guard, connection]);
 
   const setInputText = useCallback((text: string) => update(key, { text }), [key, update]);
   const dismiss = useCallback(
@@ -137,6 +146,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
           const receipt = await withLiveTmuxClient(
             agent.serverId,
             async (client) => {
+              checkInputClient(connection, client);
               const capabilities = client.getLastServerInfoMessage?.()?.capabilities;
               const guarded = capabilities?.guardedTmuxInput;
               const paste = !!expectedProgram && source === "draft" && /[\r\n]/.test(data);
@@ -183,7 +193,7 @@ export function useTmuxPaneInput(agent: TmuxAgentOrPane | null, refetch: () => v
         if (active.current === session) void refetch();
       });
     },
-    [agent, key, update, refetch, write, expectedProgram],
+    [agent, key, update, refetch, write, expectedProgram, connection],
   );
 
   const submit = useCallback(() => {

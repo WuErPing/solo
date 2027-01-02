@@ -3,8 +3,10 @@ import type { TmuxCursor } from "@server/generated/protocol-schemas";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PaneRefresh } from "./tmux-refresh";
-import { captureTarget, paneSnapshot, type PaneDelta } from "./tmux-frame";
-import { TmuxPaneVerified, VerifiedCaptureTarget } from "@/contexts/tmux-pane-verified";
+import { captureTarget, paneSnapshot, PaneVerificationError, type PaneDelta } from "./tmux-frame";
+import { promptIsSensitive } from "@/utils/tmux-option-parser";
+import { paneKey } from "@/stores/tmux-recovery-store";
+import { TmuxPaneVerified, VerifiedPane, type PaneConnection } from "@/contexts/tmux-pane-verified";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { withLiveTmuxClient } from "@/utils/tmux-rpc";
@@ -59,6 +61,9 @@ export interface TmuxCapturePaneResult {
   isLoading: boolean;
   isLoadingMore: boolean;
   error: string | null;
+  reconnect?: () => void;
+  verifying?: boolean;
+  sensitive?: boolean;
   refetch: () => void;
   afterInput?: () => void;
   readingHistory?: boolean;
@@ -165,6 +170,78 @@ function useResumeCapture(checking: boolean, refetch: UseQueryResult<Capture>["r
   }, [checking, refetch, done, key, cache]);
 }
 
+// The boundary warms only the default guarded frame. A paused or expanded
+// view can still hold a different, pre-reconnect prompt in its own cache.
+function useFrameVerification(
+  connection: PaneConnection | undefined, live: boolean, range: { lines: number; fallback?: Capture }, cols: number | undefined,
+  refetch: UseQueryResult<Capture>["refetch"],
+) {
+  // A settled error is displayed for its own range. It cannot make a
+  // different range writable while that range is still loading.
+  const [settled, setSettled] = useState<{ connection: PaneConnection; depth: number }>();
+  // Returning to the latest output can temporarily keep the old deep
+  // frame on screen while the shorter range is being fetched.
+  const warmed = connection?.fast && !cols && range.lines === DEFAULT_SCROLLBACK_LINES && !range.fallback;
+  const pending = !!connection && !warmed && (settled?.connection !== connection || settled.depth !== range.lines);
+  useEffect(() => {
+    if (!pending || !live || !connection) return;
+    let cancelled = false;
+    void refetch({ cancelRefetch: false }).then(() => {
+      if (!cancelled) setSettled({ connection, depth: range.lines });
+    });
+    return () => { cancelled = true; };
+  }, [connection, pending, live, refetch, range.lines, cols]);
+  return pending;
+}
+
+function useFramePrivacy(connection: PaneConnection | undefined, data: Capture | undefined, verifying: boolean, failure: string | null) {
+  const sensitive = useMemo(() => promptIsSensitive(data?.content ?? "", data?.cursor), [data?.content, data?.cursor]);
+  useLayoutEffect(() => {
+    if (!verifying && !failure && data) connection?.markPrivate(sensitive);
+  }, [connection, sensitive, verifying, failure, data]);
+  return sensitive;
+}
+
+function frameError(verified: boolean, verifying: boolean, error: Error | null, reason?: string | null) {
+  // A failed frame from the old connection must not mask a new check.
+  if (!verified || verifying) return null;
+  if (reason) return reason;
+  return error?.message === "Daemon client not available" ? null : error?.message ?? null;
+}
+
+function useRecheckOnMismatch(error: Error | null, connection: PaneConnection | undefined, visible: boolean) {
+  const rechecked = useRef<Error | null>(null);
+  useEffect(() => {
+    if (!connection || !visible || !(error instanceof PaneVerificationError) || error === rechecked.current) return;
+    rechecked.current = error;
+    connection.reconnect();
+  }, [connection, error, visible]);
+}
+
+function guardedTarget(connection?: PaneConnection) {
+  return connection?.fast ? connection.target : undefined;
+}
+
+async function readFrame(
+  connection: PaneConnection | undefined, serverId: string, paneId: string, depth: number,
+  previous: Capture | undefined, signal: AbortSignal, cols?: number, identity?: string,
+) {
+  if (signal.aborted) throw new Error("Pane capture cancelled");
+  if (!connection) return withLiveTmuxClient(serverId, c =>
+    c.tmuxCapturePane(paneId, -depth, previous?.contentHash, cols));
+  // A retry inside withLiveTmuxClient can switch clients. Read only from
+  // the same connection that verified this pane, even for legacy hosts.
+  const { target, client } = connection;
+  if (getHostRuntimeStore().getClient(serverId) !== client || target.serverId !== serverId ||
+      target.paneId !== paneId || (identity && paneKey(target) !== identity)) {
+    throw new PaneVerificationError();
+  }
+  if (connection.fast && !cols) return captureTarget(client, target, depth, previous, signal);
+  const frame = await client.tmuxCapturePane(paneId, -depth, previous?.contentHash, cols);
+  if (frame.cursor && frame.cursor.panePid !== target.panePid) throw new PaneVerificationError();
+  return frame;
+}
+
 export function useTmuxCapturePane(
   serverId: string,
   paneId: string,
@@ -175,7 +252,8 @@ export function useTmuxCapturePane(
 ): TmuxCapturePaneResult {
   const [range, setRange] = useState<{ lines: number; fallback?: Capture }>({ lines: initialScrollback });
   const scrollbackLines = range.lines;
-  const target = useContext(VerifiedCaptureTarget);
+  const connection = useContext(VerifiedPane);
+  const target = guardedTarget(connection);
   const identity = JSON.stringify([serverId, paneId, paneIdentity]);
   const { reading: readingHistory, mode, setReadingHistory, done } = useHistoryMode(Boolean(target), identity);
   const historyBlocked = mode !== "live";
@@ -218,18 +296,11 @@ export function useTmuxCapturePane(
       return key && key[1] === serverId && key[2] === paneId && key[5] === paneIdentity
         ? previous : undefined;
     },
-    retry: 1,
+    retry: (count, error) => !(error instanceof PaneVerificationError) && count < 1,
     queryFn: async ({ client: cache, signal }) => {
       const previous = (target && range.fallback) || cache.getQueryData<Capture>(queryKey);
       const started = Date.now();
-      const payload = await withLiveTmuxClient(serverId, (c) => {
-        if (signal.aborted) throw new Error("Pane capture cancelled");
-        if (target && !cols && c.getLastServerInfoMessage?.()?.capabilities?.tmuxDelta) {
-          if (c !== client || target.serverId !== serverId || target.paneId !== paneId) throw new Error("Pane changed");
-          return captureTarget(c, target, scrollbackLines, previous, signal);
-        }
-        return c.tmuxCapturePane(paneId, -scrollbackLines, previous?.contentHash, cols);
-      });
+      const payload = await readFrame(connection, serverId, paneId, scrollbackLines, previous, signal, cols, paneIdentity);
       if (!signal.aborted && !payload.error) refresh.record(Date.now() - started);
       if (payload.error && previous) {
         return { ...previous, contentHash: undefined, error: payload.error };
@@ -245,6 +316,9 @@ export function useTmuxCapturePane(
   });
 
   const { error, refetch } = query;
+  // Never replay input. A failed identity check restarts just the boundary's
+  // guarded read, even when polling was paused or the user was in history.
+  useRecheckOnMismatch(error, connection, isAppVisible);
   const { data, captureError, isLoading, isLoadingMore, rangeReady } = resolveRange(query, range.fallback, verified);
   if (rangeReady) {
     setRange({ lines: scrollbackLines });
@@ -259,14 +333,17 @@ export function useTmuxCapturePane(
     return () => { readable.current = false; };
   }, [verified, queryClient, queryKey]);
 
-  // The foreground edge can precede verification. Resume immediately once
-  // both are ready, sharing any fetch already started by React Query.
   const live = isAppVisible && canRead;
+  const verifying = useFrameVerification(connection, live, range, cols, refetch);
+  const failure = frameError(verified, verifying, error, captureError);
+  const sensitive = useFramePrivacy(connection, data, verifying, failure);
+
+  // Without a boundary, a foreground edge still needs an immediate refresh.
   const wasLive = useRef(live);
   useEffect(() => {
-    if (!wasLive.current && live && polling && !target) void refetch({ cancelRefetch: false });
+    if (!wasLive.current && live && polling && !connection) void refetch({ cancelRefetch: false });
     wasLive.current = live;
-  }, [live, polling, refetch, target]);
+  }, [live, polling, refetch, connection]);
 
   const inputRead = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
@@ -315,11 +392,8 @@ export function useTmuxCapturePane(
       delta: data?.delta,
       isLoading: isLoading || (!verified && !data),
       isLoadingMore,
-      error:
-        captureError ??
-        (error instanceof Error && error.message !== "Daemon client not available"
-          ? error.message
-          : null),
+      sensitive, verifying, error: failure,
+      reconnect: connection?.reconnect,
       refetch: () => {
         if (readable.current) void refetch();
       },
@@ -336,6 +410,6 @@ export function useTmuxCapturePane(
       supportsGrid,
       piPaging: data?.piPaging === true,
     }),
-    [data, afterInput, readingHistory, historyBlocked, setReadingHistory, supportsGrid, captureError, isLoading, isLoadingMore, error, verified, refetch, scrollbackLines, loadMoreHistory, releaseHistory, hasMoreHistory, autoRefresh],
+    [data, connection, sensitive, verifying, afterInput, readingHistory, historyBlocked, setReadingHistory, supportsGrid, failure, isLoading, isLoadingMore, verified, refetch, scrollbackLines, loadMoreHistory, releaseHistory, hasMoreHistory, autoRefresh],
   );
 }

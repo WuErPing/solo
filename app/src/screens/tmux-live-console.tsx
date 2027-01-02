@@ -8,7 +8,7 @@ import { useAppVisible } from "@/hooks/use-app-visible";
 import { useTerminalResidency } from "@/hooks/use-terminal-residency";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/components/terminal-emulator";
 import { ConsoleControls } from "@/components/tmux-console-controls";
-import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
+import { PaneAction, TmuxSendFeedback } from "@/components/tmux-send-feedback";
 import { AssistantPanel } from "@/components/tmux-assistant";
 import { InlineEditor, SlashChoices } from "@/components/tmux-inline-editor";
 import { useTmuxWidth } from "@/hooks/use-tmux-width";
@@ -135,10 +135,12 @@ function Surface({ entry, width, terminal, page }: {
 }
 
 function statusHint(entry: TmuxEntry, paging: boolean) {
-  if (entry.capture.error) return entry.capture.error;
+  if (entry.capture.error) return entry.sensitive
+    ? t("连接中断，私密输入已暂停", "Disconnected. Private input paused.")
+    : t("窗格连接中断，可继续编辑草稿", "Pane unavailable. You can still edit your draft.");
   if (entry.grid.cursor.inMode) return t("退出 tmux 复制模式后可输入", "tmux copy mode · leave copy mode to type");
   if (entry.grid.cursor.blocked) return t("窗口已关闭或开启了同步输入", "Pane closed or synchronized input enabled");
-  if (entry.blocked && entry.input.draft.status !== "unknown") return t("正在确认主机连接…", "Verifying terminal connection…");
+  if (entry.blocked && entry.input.draft.status !== "unknown") return t("正在恢复连接…", "Reconnecting…");
   if (entry.sensitive) return t("私密输入 · 按键直接发送到主机", "Private input · terminal only");
   if (!entry.capture.autoRefresh) return t("已暂停画面刷新，主机仍在运行", "Refresh paused · the host is still running");
   if (entry.editing && entry.mode === "terminal") return t("直接输入 · 每次按键都发到主机", "Direct input · each key goes to the host");
@@ -173,7 +175,10 @@ export function TmuxLiveConsole(props: ConsoleProps) {
     </TmuxConsoleHeader>
     <Surface entry={entry} width={width.terminal} terminal={terminal} page={page} />
     <TmuxSendFeedback draft={input.draft} dismiss={input.dismiss} />
-    {hint && <Text style={styles.hint}>{hint}</Text>}
+    {entry.capture.error ? <View style={styles.recovery}>
+      <Text style={[styles.hint, { flex: 1 }]}>{hint}</Text>
+      <PaneAction label={t("重新连接", "Reconnect")} onPress={entry.capture.reconnect ?? entry.capture.refetch} />
+    </View> : hint && <Text accessibilityLiveRegion="polite" style={styles.hint}>{hint}</Text>}
     {!entry.sensitive && <AssistantPanel ai={ai} />}
     {!entry.panel && !entry.history && <SlashChoices entry={entry} />}
     <ConsoleControls entry={entry} />
@@ -186,6 +191,7 @@ const styles = StyleSheet.create((theme) => ({
   pressed: { opacity: 0.68 },
   container: { flex: 1, backgroundColor: theme.colors.background },
   terminal: { flex: 1, minHeight: 0, backgroundColor: theme.colors.terminal.background },
+  recovery: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, backgroundColor: theme.colors.surface0 },
   hint: { fontSize: 12, lineHeight: 16, textAlign: "center", color: theme.colors.foregroundMuted,
     backgroundColor: theme.colors.surface0, paddingHorizontal: 6, paddingVertical: 4 },
 }));

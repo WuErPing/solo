@@ -11,6 +11,7 @@ import { TmuxPaneBoundary } from "./tmux-pane-boundary";
 import { TmuxPaneLoading } from "./tmux-pane-loading";
 import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 
+const replacement = vi.hoisted(() => vi.fn());
 const { client, connection } = vi.hoisted(() => ({
   client: {
     tmuxListAgents: vi.fn(), tmuxSendKeys: vi.fn(), tmuxCapturePane: vi.fn(),
@@ -21,10 +22,10 @@ const { client, connection } = vi.hoisted(() => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "a", label: "Local" }],
-  useHostRuntimeClient: () => client,
+  useHostRuntimeClient: () => replacement() ?? client,
   useHostRuntimeIsConnected: () => connection.connected,
   useHostAvailability: () => connection.connected ? "online" : connection.recovering ? "reconnecting" : "offline",
-  getHostRuntimeStore: () => ({ getClient: () => client, getSnapshot: () => ({}) }),
+  getHostRuntimeStore: () => ({ getClient: () => replacement() ?? client, getSnapshot: () => ({}) }),
   isHostRuntimeConnected: () => connection.connected,
 }));
 vi.mock("@/hooks/use-app-visible", () => ({ useAppVisible: () => connection.visible }));
@@ -41,13 +42,18 @@ const selection = {
 
 function Terminal() {
   const capture = useTmuxCapturePane(target.serverId, target.paneId, true, undefined, key);
-  const input = useTmuxPaneInput(selection, capture.refetch);
+  const input = useTmuxPaneInput(selection, capture.refetch, { program: "", guard: "", blocked: !!capture.verifying || !!capture.error });
   return <>
     <span>{capture.content}</span>
     <input aria-label="Draft" value={input.inputText} onChange={(e) => input.setInputText(e.target.value)} />
     <button disabled={input.disabled} onClick={input.submit}>Send</button>
     <button onClick={() => void input.sendKeys("x", false, "raw")}>Raw</button>
     <button onClick={capture.refetch}>Refresh</button>
+    <button onClick={capture.reconnect}>Recheck</button>
+    <button onClick={capture.loadMoreHistory}>Earlier</button>
+    <button onClick={capture.releaseHistory}>Latest</button>
+    <button onClick={() => capture.setAutoRefresh(false)}>Pause</button>
+    {capture.error && <span>Capture failed</span>}
     <button onClick={() => capture.setReadingHistory?.(!capture.readingHistory)}>History</button>
     {capture.historyBlocked && <span>Read only</span>}
   </>;
@@ -67,6 +73,7 @@ afterEach(() => {
   connection.connected = true;
   connection.visible = true;
   connection.recovering = false;
+  replacement.mockReset();
   vi.clearAllMocks();
 });
 
@@ -208,6 +215,109 @@ describe("TmuxPaneBoundary", () => {
     expect(await screen.findByText(/pane changed/i)).toBeDefined();
   });
 
+  it("does not dispatch a draft if the transport changes between verification and send", async () => {
+    useTmuxAgentStore.getState().setSelectedAgent(selection);
+    client.tmuxListAgents.mockResolvedValue({ otherPanes: [selection] });
+    client.tmuxCapturePane.mockResolvedValue({ content: "first client" });
+    const cache = new QueryClient();
+    render(<QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
+    await screen.findByText("first client");
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "stay local" } });
+    const next = { ...client, tmuxSendKeys: vi.fn(), tmuxCapturePane: vi.fn().mockResolvedValue({ content: "second client" }) };
+    replacement.mockReturnValue(next);
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByText("second client");
+    expect(client.tmuxSendKeys).not.toHaveBeenCalled();
+    expect(next.tmuxSendKeys).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("stay local")).toBeDefined();
+    expect(client.tmuxListAgents).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers a failed identity check without replaying a draft", async () => {
+    useTmuxRecoveryStore.getState().select(target);
+    client.tmuxListAgents.mockRejectedValueOnce(new Error("transport closed"))
+      .mockResolvedValueOnce({ otherPanes: [selection] });
+    render(view);
+    expect(await screen.findByText(/Reconnecting/)).toBeDefined();
+    expect(await screen.findByText("Terminal ready", {}, { timeout: 2500 })).toBeDefined();
+    expect(client.tmuxListAgents).toHaveBeenCalledTimes(2);
+    expect(client.tmuxSendKeys).not.toHaveBeenCalled();
+  });
+
+  it("edits the saved draft while offline and keeps it local when the host returns", async () => {
+    connection.connected = false;
+    useTmuxRecoveryStore.getState().select(target);
+    const { rerender } = render(view);
+    const draft = await screen.findByTestId("tmux-recovery-draft");
+    fireEvent.change(draft, { target: { value: "keep locally" } });
+    expect(screen.getByText("Reconnect")).toBeDefined();
+    expect(client.tmuxListAgents).not.toHaveBeenCalled();
+    connection.connected = true;
+    client.tmuxListAgents.mockResolvedValueOnce({ otherPanes: [selection] });
+    rerender(<TmuxPaneBoundary>Terminal ready</TmuxPaneBoundary>);
+    await screen.findByText("Terminal ready");
+    expect(useTmuxRecoveryStore.getState().drafts[key].text).toBe("keep locally");
+    expect(client.tmuxSendKeys).not.toHaveBeenCalled();
+  });
+
+  it("rejects a recycled PID from a legacy capture before showing it or enabling writes", async () => {
+    useTmuxAgentStore.getState().setSelectedAgent(selection);
+    const recycled = { ...selection, panePid: 71 };
+    client.tmuxListAgents.mockResolvedValueOnce({ otherPanes: [selection] })
+      .mockResolvedValueOnce({ otherPanes: [recycled] });
+    client.tmuxCapturePane.mockResolvedValueOnce({ content: "first" })
+      .mockResolvedValueOnce({ content: "wrong process", cursor: { panePid: 71 } });
+    const cache = new QueryClient();
+    render(<QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
+    await screen.findByText("first");
+    fireEvent.click(screen.getByText("Refresh"));
+    await screen.findByText(/pane changed/i);
+    expect(cache.getQueriesData({ queryKey: ["tmux-capture-pane"] })[0]?.[1]).toMatchObject({ content: "first" });
+    expect(screen.queryByText("wrong process")).toBeNull();
+    expect(screen.queryByText("Send")).toBeNull();
+  });
+
+  it("refreshes paused legacy frames after a failed capture and reconnect", async () => {
+    useTmuxAgentStore.getState().setSelectedAgent(selection);
+    client.tmuxListAgents.mockResolvedValue({ otherPanes: [selection] });
+    client.tmuxCapturePane.mockResolvedValueOnce({ content: "initial" })
+      .mockResolvedValueOnce({ error: "connection lost" }).mockResolvedValue({ content: "fresh" });
+    render(<QueryClientProvider client={new QueryClient()}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
+    await screen.findByText("initial");
+    fireEvent.click(screen.getByText("Pause"));
+    fireEvent.click(screen.getByText("Refresh"));
+    await screen.findByText("Capture failed");
+    fireEvent.click(screen.getByText("Recheck"));
+    await screen.findByText("fresh");
+    expect(screen.queryByText("Capture failed")).toBeNull();
+  });
+
+  it("remembers a private prompt even when a legacy host omits cursor metadata", async () => {
+    useTmuxAgentStore.getState().setSelectedAgent(selection);
+    client.tmuxListAgents.mockResolvedValue({ otherPanes: [selection] });
+    client.tmuxCapturePane.mockResolvedValue({ content: "Password:" });
+    const cache = new QueryClient();
+    const page = () => <QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>;
+    const { rerender } = render(page());
+    await screen.findByText("Password:");
+    connection.connected = false;
+    rerender(page());
+    expect(screen.getByText(/private input/i)).toBeDefined();
+    expect(screen.queryByTestId("tmux-recovery-draft")).toBeNull();
+  });
+
+  it("keeps a launch draft local on first check failure, including a deliberate clear", async () => {
+    useTmuxAgentStore.getState().setSelectedAgent(selection);
+    useTmuxAgentStore.getState().setPaneInputSeed("from launcher");
+    client.tmuxListAgents.mockResolvedValueOnce({ agents: [] });
+    render(view);
+    const local = await screen.findByTestId("tmux-recovery-draft");
+    expect(screen.getByDisplayValue("from launcher")).toBe(local);
+    fireEvent.change(local, { target: { value: "" } });
+    expect(useTmuxAgentStore.getState().paneInputSeed).toBeNull();
+    expect(useTmuxRecoveryStore.getState().drafts[key]?.text ?? "").toBe("");
+  });
+
   it("blocks recycled ids, exposes recovery and validates again on retry", async () => {
     useTmuxRecoveryStore.getState().select(target);
     useTmuxRecoveryStore.getState().update(key, { text: "deploy" });
@@ -219,7 +329,7 @@ describe("TmuxPaneBoundary", () => {
     expect(screen.getByText("Choose pane")).toBeDefined();
     expect(screen.getByText("Return to project")).toBeDefined();
     client.tmuxListAgents.mockResolvedValue({ agents: [target] });
-    fireEvent.click(screen.getByText("Retry"));
+    fireEvent.click(screen.getByText("Reconnect"));
     expect(await screen.findByText("Terminal ready")).toBeDefined();
   });
 });
@@ -240,6 +350,59 @@ it("restores agent controls after displaying a cold first frame", async () => {
     render(<QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>);
     await screen.findByText("first");
     await waitFor(() => expect(useTmuxAgentStore.getState().selectedAgent).toMatchObject({ agentName: "codex" }));
+  } finally {
+    Reflect.deleteProperty(fast, "terminal");
+    Reflect.deleteProperty(fast, "getLastServerInfoMessage");
+    cache.clear();
+  }
+});
+
+it.each(["stay", "jump", "jump after failure"])("keeps paused history read-only through revalidation (%s)", async (action) => {
+  await recoveryReady;
+  useTmuxAgentStore.getState().setSelectedAgent(selection);
+  const frame = { pane: selection, cursor: { panePid: 70, historyLines: 500, rows: 1, y: 0 }, content: "ready" };
+  const fast = Object.assign(client, {
+    getLastServerInfoMessage: () => ({ capabilities: { tmuxDelta: true, tmuxGrid: true } }),
+    terminal: { tmuxCapturePane: vi.fn().mockResolvedValueOnce(frame).mockResolvedValueOnce({ ...frame, content: "deep" }) },
+  });
+  const cache = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } });
+  const page = () => <QueryClientProvider client={cache}><TmuxPaneBoundary><Terminal /></TmuxPaneBoundary></QueryClientProvider>;
+  try {
+    const { rerender } = render(page());
+    await screen.findByText("ready");
+    fireEvent.click(screen.getByText("Earlier"));
+    await screen.findByText("deep");
+    fireEvent.click(screen.getByText("Pause"));
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "local" } });
+    const failed = action === "jump after failure";
+    let finish!: () => void;
+    fast.terminal.tmuxCapturePane.mockResolvedValueOnce({ ...frame, content: "Password:" })
+      .mockReturnValueOnce(new Promise(resolve => {
+        finish = () => resolve(failed ? { error: "expired" } : { ...frame, content: "Password:" });
+      }));
+    fireEvent.click(screen.getByText("Recheck"));
+    await waitFor(() => expect(fast.terminal.tmuxCapturePane).toHaveBeenCalledTimes(4));
+    expect((screen.getByText("Send") as HTMLButtonElement).disabled).toBe(true);
+    if (failed) {
+      fast.terminal.tmuxCapturePane.mockResolvedValueOnce({ error: "expired" });
+      await act(async () => finish());
+      await screen.findByText("Capture failed");
+    }
+    if (action !== "stay") {
+      let finishLatest!: () => void;
+      fast.terminal.tmuxCapturePane.mockReturnValueOnce(new Promise(resolve => {
+        finishLatest = () => resolve({ ...frame, content: "Password:" });
+      }));
+      fireEvent.click(screen.getByText("Latest"));
+      if (!failed) await act(async () => finish());
+      expect((screen.getByText("Send") as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => finishLatest());
+    } else await act(async () => finish());
+    await screen.findByText("Password:");
+    connection.connected = false;
+    rerender(page());
+    expect(screen.getByText(/private input/i)).toBeDefined();
+    expect(screen.queryByTestId("tmux-recovery-draft")).toBeNull();
   } finally {
     Reflect.deleteProperty(fast, "terminal");
     Reflect.deleteProperty(fast, "getLastServerInfoMessage");

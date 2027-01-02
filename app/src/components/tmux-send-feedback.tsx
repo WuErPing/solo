@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import { router } from "expo-router";
+import { tmuxText as t } from "@/utils/tmux-text";
 import type { PaneDraft } from "@/stores/tmux-recovery-store";
 
 export function PaneAction({ label, onPress }: { label: string; onPress: () => void }) {
@@ -26,8 +27,8 @@ export function PaneRecoveryActions({ text }: { text: string }) {
   }
   return (
     <>
-      {text ? <PaneAction label={copied ? "Copied" : copied === false ? "Copy failed · Retry" : "Copy draft"} onPress={copy} /> : null}
-      <PaneAction label="Choose pane" onPress={() => router.replace("/tmux-dashboard")} />
+      {text ? <PaneAction label={copied ? t("已复制", "Copied") : copied === false ? t("复制失败，重试", "Copy failed · Retry") : t("复制草稿", "Copy draft")} onPress={copy} /> : null}
+      <PaneAction label={t("选择其他窗格", "Choose pane")} onPress={() => router.replace("/tmux-dashboard")} />
     </>
   );
 }

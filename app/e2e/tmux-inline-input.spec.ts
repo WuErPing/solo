@@ -166,3 +166,64 @@ test("a shell defaults to Terminal and runs an explicit AI action only after sub
     tm("kill-session", "-t", "=" + session);
   }
 });
+
+test("rechecks a changed pane, preserves a draft and never replays input", async ({ page }) => {
+  const session = "solo-recheck-" + Date.now() + "-" + process.pid;
+  const tm = (...args: string[]) => execFileSync("tmux", args, { timeout: 5000 });
+  tm("new-session", "-d", "-s", session, "sleep", "120");
+  try {
+    let phase = "live";
+    let writes = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.routeWebSocket(new RegExp(":" + process.env.E2E_DAEMON_PORT + "\\b"), ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(async raw => {
+        const req = typeof raw === "string" && raw.startsWith("{") ? JSON.parse(raw).message : null;
+        if (req?.type === "tmux/send_input" || req?.type === "tmux/send_keys") writes++;
+        if (req?.type === "tmux/capture_pane" && req.sessionName === session) {
+          if (phase === "interrupt" || phase === "reject") {
+            if (phase === "interrupt") phase = "checking";
+            ws.send(JSON.stringify({ type: "session", message: {
+              type: "tmux/capture_pane/response",
+              payload: { requestId: req.requestId, content: "", error: "Pane changed" },
+            } }));
+            return;
+          }
+          if (phase === "checking") await gate;
+        }
+        server.send(raw);
+      });
+    });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openTmuxPaneXterm(page, session);
+    const keys = page.getByTestId("tmux-console-keys");
+    const compose = page.getByRole("button", { name: "Compose" });
+    const editor = page.getByTestId("tmux-xterm-input");
+    const send = page.getByRole("button", { name: "Send command" });
+    await expect(keys).toBeEnabled();
+    phase = "interrupt";
+    await expect(page.getByText("Reconnecting…")).toBeVisible();
+    await expect(keys).toBeDisabled();
+    await compose.click();
+    await editor.fill("unsent during reconnect");
+    await expect(send).toBeDisabled();
+    phase = "live";
+    release();
+    await expect(send).toBeEnabled();
+    await expect(editor).toHaveValue("unsent during reconnect");
+    phase = "reject";
+    const offline = page.getByTestId("tmux-recovery-draft");
+    await expect(offline).toHaveValue("unsent during reconnect");
+    await offline.fill("edited offline");
+    phase = "live";
+    await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+    await expect(keys).toBeEnabled();
+    await compose.click();
+    await expect(editor).toHaveValue("edited offline");
+    await expect(send).toBeEnabled();
+    expect(writes).toBe(0);
+  } finally {
+    tm("kill-session", "-t", session);
+  }
+});

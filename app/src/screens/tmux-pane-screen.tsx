@@ -1,4 +1,4 @@
-import { promptIsSensitive } from "@/hooks/use-tmux-entry";
+import { promptIsSensitive } from "@/utils/tmux-option-parser";
 import { router } from "expo-router";
 import { tmuxText as t } from "@/utils/tmux-text";
 import { AssistantButton, AssistantPanel } from "@/components/tmux-assistant";
@@ -73,10 +73,10 @@ function TmuxPaneScreenInner({ reader }: { reader: boolean }) {
     [terminalThemeId, theme.colors.terminal],
   );
   const { content, refetch, autoRefresh, setAutoRefresh } = capture;
-  const sensitive = useMemo(() => promptIsSensitive(content ?? "", capture.cursor), [content, capture.cursor]);
+  const sensitive = useMemo(() => capture.sensitive ?? promptIsSensitive(content ?? "", capture.cursor), [capture.sensitive, content, capture.cursor]);
   const { cursor } = capture;
   const missingGrid = !!capture.supportsGrid && !cursor;
-  const blocked = !!capture.historyBlocked || sensitive || missingGrid || !!capture.error ||
+  const blocked = !!capture.verifying || !!capture.historyBlocked || sensitive || missingGrid || !!capture.error ||
     !!(cursor && (cursor.panePid !== agent?.panePid || cursor.inMode || cursor.blocked));
   const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, capture.afterInput ?? refetch, {
     program: cursor?.program ?? "", guard: String(cursor?.alternate), blocked,

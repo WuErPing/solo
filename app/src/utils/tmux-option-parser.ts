@@ -1,3 +1,5 @@
+import type { TmuxCursor } from "@server/generated/protocol-schemas";
+
 export interface TmuxContextOption {
   digit: string;
   label: string;
@@ -45,4 +47,11 @@ export function parseContextOptions(
   if (found[0]!.digit !== "1") return [];
 
   return found;
+}
+
+export function promptIsSensitive(content: string, cursor?: TmuxCursor) {
+  const lines = stripAnsi(content).replace(/\n$/, "").split("\n");
+  const index = cursor ? lines.length - cursor.rows + cursor.y : lines.length - 1;
+  const near = lines.slice(Math.max(0, index - 1), index + 1).join(" ");
+  return /password|passphrase|verification code|one.time (code|password)|\botp\b|authentication code|验证码|密码|口令|pin code|2fa|enter.*(token|secret|key)/i.test(near);
 }

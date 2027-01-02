@@ -140,7 +140,7 @@ const { contentRef, autoRefreshRef, paneColsRef, hookArgsRef, mockEmulatorHandle
   },
 }));
 
-const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false, codex: false }));
+const liveState = vi.hoisted(() => ({ active: false, password: false, unavailable: false, codex: false, error: null as string | null }));
 // React Query preserves the cursor reference until metadata actually changes.
 const liveCursor = vi.hoisted(() => ({
   visible: true, panePid: 1234, x: 0, y: 0, rows: 1, program: "claude",
@@ -161,7 +161,7 @@ vi.mock("@/hooks/use-tmux-capture-pane", () => ({
         ? { ...liveCursor, program: "codex", alternate: true, codexPaging: true } : liveCursor,
       isLoading: false,
       isLoadingMore: false,
-      error: null,
+      error: liveState.error,
       refetch: mockRefetch,
       scrollbackLines: 200,
       loadMoreHistory: mockLoadMoreHistory,
@@ -287,6 +287,7 @@ import { TmuxPaneXtermScreen } from "./tmux-pane-xterm-screen";
 
 describe("TmuxPaneXtermScreen", () => {
   afterEach(() => {
+    liveState.error = null;
     liveState.active = false; liveState.password = false; liveState.unavailable = false; liveState.codex = false;
     guarded.enabled = false;
     cleanup();
@@ -297,6 +298,27 @@ describe("TmuxPaneXtermScreen", () => {
     paneColsRef.current = null;
     hookArgsRef.current.cols = undefined;
     emulatorPropsRef.current = { streamKey: undefined, forceCols: undefined, fitToWidth: false, allowHorizontalScroll: false, dom: undefined };
+  });
+
+  it("keeps Compose available while offering a safe reconnect after a capture fails", () => {
+    liveState.active = true;
+    liveState.error = "Pane changed";
+    paneColsRef.current = 64;
+    const { rerender } = render(<TmuxPaneXtermScreen />);
+    expect(screen.queryByText("Pane changed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+    const input = screen.getByTestId("tmux-xterm-input");
+    fireEvent.change(input, { target: { value: "review" } });
+    const send = () => screen.getByRole("button", { name: "Send command" }) as HTMLButtonElement;
+    expect(send().disabled).toBe(true);
+    expect((screen.getByTestId("tmux-console-keys") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText("Reconnect"));
+    expect(mockRefetch).toHaveBeenCalledOnce();
+    liveState.error = null;
+    rerender(<TmuxPaneXtermScreen />);
+    expect(screen.getByDisplayValue("review")).toBe(input);
+    expect(send().disabled).toBe(false);
+    expect(mockSendKeys).not.toHaveBeenCalled();
   });
 
   it("separates terminal keys from reading tools, with no input on panel changes", async () => {
@@ -446,6 +468,10 @@ describe("TmuxPaneXtermScreen", () => {
     liveState.unavailable = true;
     render(<TmuxPaneXtermScreen />);
     expect(screen.getByText(/Grid unavailable/)).toBeDefined();
+    expect(screen.getByText("Reconnect")).toBeDefined();
+    fireEvent.change(screen.getByTestId("tmux-recovery-draft"), { target: { value: "offline draft" } });
+    expect(screen.getByDisplayValue("offline draft")).toBeDefined();
+    expect(mockSendKeys).not.toHaveBeenCalled();
     expect(screen.queryByTestId("tmux-xterm-input")).toBeNull();
   });
 

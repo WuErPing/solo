@@ -1,6 +1,12 @@
 import type { DaemonClient } from "@server/client/daemon-client";
 import type { PaneTarget } from "@/stores/tmux-recovery-store";
 
+export class PaneVerificationError extends Error {
+  constructor() {
+    super("Pane changed or closed. Choose a pane to continue.");
+  }
+}
+
 type Reply = Awaited<ReturnType<DaemonClient["tmuxCapturePane"]>>;
 export type PaneDelta = NonNullable<Reply["delta"]>;
 type Base = { content: string; contentHash?: string };
@@ -33,11 +39,12 @@ export async function captureTarget(
       if (frame.delta || frame.changed === false) throw new Error("Missing full pane capture");
     }
   }
+  if (frame.error?.startsWith("Pane changed")) throw new PaneVerificationError();
   if (frame.error) throw new Error(frame.error);
   const { pane, cursor } = frame;
   if (!pane || pane.paneId !== target.paneId || pane.panePid !== target.panePid ||
       pane.sessionName !== target.sessionName || cursor?.panePid !== target.panePid) {
-    throw new Error("Pane changed or closed. Choose a pane to continue.");
+    throw new PaneVerificationError();
   }
   return frame.changed === false && previous ? { ...frame, content: previous.content } : frame;
 }

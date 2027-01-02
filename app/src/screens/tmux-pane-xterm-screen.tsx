@@ -30,7 +30,9 @@ import { paneKey } from "@/stores/tmux-recovery-store";
 import { useTmuxAgentStore } from "@/stores/tmux-agent-store";
 import { useTmuxBack } from "@/hooks/use-tmux-back";
 import { useTmuxPaneInput } from "@/hooks/use-tmux-pane-input";
-import { TmuxSendFeedback } from "@/components/tmux-send-feedback";
+import { LocalPaneDraft } from "@/components/tmux-local-draft";
+import { tmuxText as t } from "@/utils/tmux-text";
+import { PaneAction, TmuxSendFeedback } from "@/components/tmux-send-feedback";
 import { toXtermTheme } from "@/utils/to-xterm-theme";
 
 export function TmuxPaneXtermScreen() {
@@ -52,9 +54,14 @@ function TmuxPaneXtermScreenInner() {
   if (agent && (capture.isLoading || capture.error || capture.supportsGrid)) {
     return <View style={styles.container}>
       <BackHeader title="Tmux Pane" />
-      <Pressable style={styles.centerContent} onPress={capture.refetch}>
-        <Text style={styles.emptyText}>{capture.isLoading ? "Loading pane…" : capture.error || "Grid unavailable · tap to retry"}</Text>
-      </Pressable>
+      <View style={styles.centerContent}>
+        <Text style={styles.emptyText}>{capture.isLoading || capture.verifying
+          ? t("正在恢复连接…", "Reconnecting…")
+          : t("暂时无法读取终端画面", "Grid unavailable")}</Text>
+        {!capture.sensitive && <LocalPaneDraft draftKey={paneKey(agent)} />}
+        {!capture.isLoading && !capture.verifying &&
+          <PaneAction label={t("重新连接", "Reconnect")} onPress={capture.reconnect ?? capture.refetch} />}
+      </View>
     </View>;
   }
   return <LegacyPane agent={agent} capture={capture} />;
@@ -81,9 +88,11 @@ function LegacyPane({ agent, capture }: { agent: TmuxAgentOrPane | null; capture
     setAutoRefresh,
   } = capture;
 
-  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch);
+  const { inputText, setInputText, sendKeys, submit, draft, dismiss, disabled } = useTmuxPaneInput(agent, refetch, {
+    program: "", guard: "", blocked: !!capture.verifying,
+  });
   useInputSeed(setInputText);
-  const ai = useTmuxAssistant(agent, draft, content ?? "", refetch, setInputText, submit);
+  const ai = useTmuxAssistant(capture.verifying ? null : agent, draft, content ?? "", refetch, setInputText, submit);
   const [prefixDraft, setPrefixDraft] = useState(false);
   const [hiddenSlash, setHiddenSlash] = useState<string | null>(null);
   const slashCommands = useMemo(

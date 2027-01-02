@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { Keyboard, Platform, type TextInputInstance } from "react-native";
 import { TmuxPaneVerified } from "@/contexts/tmux-pane-verified";
 import { useTmuxAgentStore, type TmuxAgentOrPane } from "@/stores/tmux-agent-store";
-import { stripAnsi } from "@/utils/tmux-option-parser";
+import { promptIsSensitive } from "@/utils/tmux-option-parser";
 import type { TmuxCursor } from "@server/generated/protocol-schemas";
 import type { EntryMode, TmuxGrid } from "@/terminal/runtime/tmux-grid";
 import type { TmuxCapturePaneResult } from "./use-tmux-capture-pane";
@@ -15,13 +15,6 @@ export interface ConsoleProps {
   capture: TmuxCapturePaneResult;
   cursor: TmuxCursor;
   cols: number;
-}
-
-export function promptIsSensitive(content: string, cursor?: TmuxCursor) {
-  const lines = stripAnsi(content).replace(/\n$/, "").split("\n");
-  const index = cursor ? lines.length - cursor.rows + cursor.y : lines.length - 1;
-  const near = lines.slice(Math.max(0, index - 1), index + 1).join(" ");
-  return /password|passphrase|verification code|one.time (code|password)|\botp\b|authentication code|验证码|密码|口令|pin code|2fa|enter.*(token|secret|key)/i.test(near);
 }
 
 export function preferredMode(program: string, agentName: string | undefined, hasDraft: boolean): EntryMode {
@@ -39,8 +32,11 @@ function useEntrySession(program: string, initial: EntryMode, blocked: boolean) 
   const editor = useRef<TextInputInstance>(null);
   const transferToTerminal = useRef(false);
   const mode = state?.program === program ? state.mode : initial;
-  const editing = !blocked && state?.program === program && state.editing;
-  if (state && (state.program !== program || (blocked && state.editing))) setState(undefined);
+  // Compose edits the local draft only. Losing verification must stop live
+  // input without dismissing the editor or moving the cursor in the draft.
+  const locked = blocked && mode !== "compose";
+  const editing = !locked && state?.program === program && state.editing;
+  if (state && (state.program !== program || (locked && state.editing))) setState(undefined);
   const close = useCallback(() => {
     transferToTerminal.current = false;
     setState((prev) => prev && { ...prev, editing: false });
@@ -60,7 +56,7 @@ function useEntrySession(program: string, initial: EntryMode, blocked: boolean) 
     };
   }, [blocked, close, program]);
   function open(next = mode) {
-    if (blocked) return;
+    if (blocked && next !== "compose") return;
     showHistory(false);
     setPanel(null);
     // Android rejects WebView focus while the native editor still owns the IME.
@@ -96,9 +92,9 @@ export function useInputSeed(setText: (value: string) => void) {
 
 export function useTmuxEntry({ agent, capture, cursor, cols }: ConsoleProps) {
   const verified = useContext(TmuxPaneVerified);
-  const sensitive = useMemo(() => promptIsSensitive(capture.content, cursor), [capture.content, cursor]);
+  const sensitive = useMemo(() => capture.sensitive ?? promptIsSensitive(capture.content, cursor), [capture.sensitive, capture.content, cursor]);
   const program = [cursor.program, cursor.alternate, sensitive].join("/");
-  const unavailable = !verified || cursor.blocked || cursor.inMode || cursor.panePid !== agent.panePid || !!capture.error;
+  const unavailable = !verified || !!capture.verifying || cursor.blocked || cursor.inMode || cursor.panePid !== agent.panePid || !!capture.error;
   const input = useTmuxPaneInput(agent, capture.afterInput ?? capture.refetch, { program: cursor.program, guard: program, blocked: unavailable });
   const seed = useInputSeed(input.setInputText);
   const agentName = "agentName" in agent ? agent.agentName : undefined;
@@ -113,11 +109,11 @@ export function useTmuxEntry({ agent, capture, cursor, cols }: ConsoleProps) {
     cursor, cols, mode: session.mode, editing: session.editing, blocked,
   }), [cursor, cols, session.mode, session.editing, blocked]);
   const open = (mode?: EntryMode) => {
-    if (!blocked) {
-      setPrefix(null);
-      capture.setAutoRefresh(true);
-      session.open(mode);
-    }
+    if (sensitive && mode === "compose") return;
+    if (blocked && mode !== "compose") return;
+    setPrefix(null);
+    if (!blocked) capture.setAutoRefresh(true);
+    session.open(mode);
   };
   const paste = (text: string) => {
     if (blocked || !text || !grid.editing || grid.mode !== "terminal") return;

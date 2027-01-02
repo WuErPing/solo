@@ -4,7 +4,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTmuxRecoveryStore } from "@/stores/tmux-recovery-store";
-import { preferredMode, promptIsSensitive, useTmuxEntry, type ConsoleProps } from "./use-tmux-entry";
+import { promptIsSensitive } from "@/utils/tmux-option-parser";
+import { preferredMode, useTmuxEntry, type ConsoleProps } from "./use-tmux-entry";
 
 const host = vi.hoisted(() => ({ grid: true, send: vi.fn(), confirm: vi.fn() }));
 const ime = vi.hoisted(() => ({ hide: () => {}, dismiss: vi.fn() }));
@@ -57,6 +58,30 @@ describe("terminal entry", () => {
     expect(preferredMode("kimi", undefined, false)).toBe("compose");
     expect(preferredMode("bash", undefined, true)).toBe("compose");
     expect(promptIsSensitive("x\nPassword: \nfooter\n", props().cursor)).toBe(true);
+  });
+
+  it("keeps an editable local draft through failed captures and never sends it after recovery", async () => {
+    const data = props();
+    const { result, rerender } = renderHook(useTmuxEntry, { initialProps: data });
+    const failed = { ...data, capture: { ...data.capture, error: "Pane changed" } };
+    rerender(failed);
+    act(() => result.current.open("terminal"));
+    expect(result.current.editing).toBe(false);
+    act(() => result.current.open("compose"));
+    expect(result.current.editing).toBe(true);
+    act(() => { result.current.input.setInputText("local"); });
+    expect(result.current.input.disabled).toBe(true);
+    await act(async () => {
+      result.current.input.submit();
+      result.current.receive("a");
+      await result.current.input.sendKeys("Enter");
+    });
+    rerender(data);
+    expect(result.current.input.disabled).toBe(false);
+    rerender(failed);
+    expect(result.current.editing).toBe(true);
+    expect(result.current.input.inputText).toBe("local");
+    expect(host.send).not.toHaveBeenCalled();
   });
 
   it("cancels a pending paste if a password prompt appears in the same program", async () => {
